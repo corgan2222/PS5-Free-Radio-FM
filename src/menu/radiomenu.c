@@ -367,7 +367,8 @@ int main(int argc, char **argv) {
 
 static pid_t g_pid = -1;
 static FILE *g_log;
-static void say(const char *s) { if (g_log) { fprintf(g_log, "%ld %s\n", (long)time(NULL), s); fflush(g_log); } }
+/* Flushed and synced: the line must be on disk before the step it announces. */
+static void say(const char *s) { if (g_log) { fprintf(g_log, "%ld %s\n", (long)time(NULL), s); fflush(g_log); fsync(fileno(g_log)); } }
 
 static pid_t game_pid(void) {
     int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_PROC };
@@ -390,46 +391,15 @@ static pid_t game_pid(void) {
 static int rd(uint64_t a, void *o, size_t n) { return g_pid > 0 && mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
 static int wr(uint64_t a, const void *i, size_t n) { return g_pid > 0 && mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0; }
 
-/* Writing where the debugger call refuses (the mod's picture buffers are graphics memory): through the game's page
-   table to the physical page, and that through the kernel's direct map. */
-static uint64_t g_dmap, g_cr3;
-static int pt_init(void) {
-    intptr_t proc = kernel_get_proc(g_pid);
-    uint64_t d[2];
-    g_cr3 = 0;
-    if (!proc || !KERNEL_OFFSET_VMSPACE_VM_PMAP) return 0;
-    uint64_t vms = (uint64_t)kernel_getlong(proc + KERNEL_OFFSET_PROC_P_VMSPACE);
-    if (!vms || kernel_copyout((intptr_t)(vms + KERNEL_OFFSET_VMSPACE_VM_PMAP + 32), d, sizeof d)) return 0;
-    g_dmap = d[0] - d[1];                                   /* pm_pml4 (virtual) - pm_cr3 (physical) */
-    g_cr3 = d[1];
-    return g_cr3 != 0;
-}
-/* The physical address of va; *lim gets the end of its page. -1 when it is not mapped. */
-static uint64_t v2p(uint64_t va, uint64_t *lim) {
-    uint64_t e = g_cr3 & 0x000ffffffffff000ull;
-    for (int sh = 39; sh >= 12; sh -= 9) {
-        e = (uint64_t)kernel_getlong((intptr_t)(g_dmap + e + ((va >> sh) & 0x1ff) * 8));
-        if (!(e & 1)) return (uint64_t)-1;
-        if ((e & 0x80) || sh == 12) {                       /* a large page, or the last level */
-            e &= (1ull << 52) - (1ull << sh);
-            e |= va & ((1ull << sh) - 1);
-            *lim = (e | ((1ull << sh) - 1)) + 1;
-            return e;
-        }
-        e &= 0x000ffffffffff000ull;
-    }
-    return (uint64_t)-1;
-}
-static int pt_write(uint64_t va, const void *buf, size_t len) {
+/* The mod's picture buffers are graphics memory: the debugger call refuses to write there. The kernel's own
+   copy into a process does it. Not through the direct map: writing these pages that way took the whole console
+   down (2026-12-08, twice, each time at the first picture). In pieces, so one refused piece ends it early. */
+static int big_write(uint64_t va, const void *buf, size_t len) {
     const uint8_t *p = buf;
-    if (!g_cr3 && !pt_init()) return 0;
-    while (len) {
-        uint64_t lim = 0, pa = v2p(va, &lim);
-        if (pa == (uint64_t)-1 || lim <= pa) return 0;
-        size_t c = (size_t)(lim - pa);
-        if (c > len) c = len;
-        if (kernel_copyin(p, (intptr_t)(g_dmap + pa), c)) return 0;
-        va += c; p += c; len -= c;
+    for (size_t o = 0; o < len;) {
+        size_t k = len - o > 65536 ? 65536 : len - o;
+        if (g_pid <= 0 || kernel_proc_copyin(g_pid, p + o, (intptr_t)(va + o), k) != 0) return 0;
+        o += k;
     }
     return 1;
 }
@@ -506,13 +476,13 @@ int main(void) {
     uint32_t prev = 0;
     int open = 0, back = 0, have = 0, dirty = 0, repeat_at = 0;
     { FILE *o = fopen("/data/gta6-fm/menu.pid", "w"); if (o) { fprintf(o, "%ld\n", (long)getpid()); fclose(o); } }
-    say("radiomenu v3");
+    say("radiomenu v4");
     for (;;) {
         uint64_t now = now_ms();
         if (now - pid_at > 3000) {
             pid_at = now;
             pid_t p = game_pid();
-            if (p != g_pid) { g_pid = p; g_cr3 = 0; have = 0; open = 0; say(p > 0 ? "game found" : "no game"); }
+            if (p != g_pid) { g_pid = p; have = 0; open = 0; say(p > 0 ? "game found" : "no game"); }
             FILE *o = fopen("/data/gta6-fm/menu.pid", "r");   /* a newer copy took over: end */
             long owner = 0;
             if (o) { if (fscanf(o, "%ld", &owner) != 1) owner = 0; fclose(o); }
@@ -557,9 +527,15 @@ int main(void) {
         if (open && dirty) {
             draw();
             to_tiles(col, alpha);
-            say("picture: writing");
             back = b.fm_col_va == b.buf_va[0] ? 1 : 0;
-            if (pt_write(b.buf_va[back], col, sizeof col) && pt_write(b.buf_va[back] + FM_COL_BYTES, alpha, sizeof alpha)) {
+            static int staged;                              /* the first picture step by step, each step logged first */
+            int ok = 1;
+            if (!staged) { say("stage 1: one page into the buffer"); ok = big_write(b.buf_va[back], col, 4096); say(ok ? "stage 1 ok" : "stage 1 refused"); }
+            if (ok && !staged) say("stage 2: the whole picture");
+            ok = ok && big_write(b.buf_va[back], col, sizeof col) && big_write(b.buf_va[back] + FM_COL_BYTES, alpha, sizeof alpha);
+            if (ok && !staged) say("stage 2 ok, stage 3: show it");
+            staged = 1;
+            if (ok) {
                 b.fm_tx0 = TX0; b.fm_ty0 = TY0; b.fm_tw = W / 128; b.fm_th = H / 128;
                 b.fm_col_va = b.buf_va[back]; b.fm_alpha_va = b.buf_va[back] + FM_COL_BYTES;
                 b.fm_alpha = 1.0f; b.fm_hdr = 0; b.fm_active = 1; b.fm_menu_open = 1; b.fm_magic = FM_LAYER_MAGIC; b.fm_seq = ++seq;
