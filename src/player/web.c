@@ -4,6 +4,7 @@
 //   GET  /                the page (<dir>/web/index.html)
 //   GET  /api/state       {"now","paused","vol","mode","folder","pos","tracks","stations":[{name,genre,url}],"profiles":[...]}
 //   GET  /api/tracks      ["Artist - Title", ...]: the SoundCloud list, in order
+//   GET  /api/dates       ["2025-11-30", ...]: the day each of them was published, "" where unknown
 //   GET  /cover?n=N       the picture of SoundCloud track N (covers/<name>.jpg)
 //   POST /api/stations    body = stations.txt, lines "Name|Genre=http..."; an address that is new is tried first,
 //                         and nothing is saved when it does not play: 422 {"error":"Name: reason"}
@@ -94,6 +95,9 @@ static size_t state_json(char *out, size_t cap) {
     char tm[48] = "";
     int elapsed = 0, dur = 0;
     if (ctl("time", tm, sizeof tm) > 0) sscanf(tm, "%d %d", &elapsed, &dur);
+    char op[32] = "", foot[8] = "pause";
+    int notify = 1;
+    if (ctl("opts", op, sizeof op) > 0) sscanf(op, "%7s %d", foot, &notify);
     snprintf(path, sizeof path, "%s/soundcloud.list", g_dir);
     FILE *f = fopen(path, "r");
     if (f) { while (fgets(line, sizeof line, f)) tracks++; fclose(f); }
@@ -102,8 +106,8 @@ static size_t state_json(char *out, size_t cap) {
     o = web_json_str(out, o, cap, now);
     o += (size_t)snprintf(out + o, cap - o, ",\"paused\":%s,\"vol\":%d,\"mode\":", paused ? "true" : "false", vol);
     o = web_json_str(out, o, cap, !strncmp(mode, "custom", 6) ? "custom" : "always");
-    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"elapsed\":%d,\"dur\":%d,\"stations\":[",
-                          folder, pos - 1, tracks, elapsed, dur);
+    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"elapsed\":%d,\"dur\":%d,\"foot\":\"%s\",\"notify\":%s,\"stations\":[",
+                          folder, pos - 1, tracks, elapsed, dur, !strcmp(foot, "play") ? "play" : "pause", notify ? "true" : "false");
     snprintf(path, sizeof path, "%s/stations.txt", g_dir);
     int n = 0;
     if ((f = fopen(path, "r"))) {
@@ -172,6 +176,24 @@ static size_t tracks_json(char *out, size_t cap) {
     return o;
 }
 
+static size_t dates_json(char *out, size_t cap) {
+    char path[256], line[64];
+    size_t o = 0;
+    int n = 0;
+    snprintf(path, sizeof path, "%s/soundcloud.dates", g_dir);
+    FILE *f = fopen(path, "r");
+    out[o++] = '[';
+    while (f && fgets(line, sizeof line, f) && o + 100 < cap) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (n++) out[o++] = ',';
+        o = web_json_str(out, o, cap, line);
+    }
+    if (f) fclose(f);
+    out[o++] = ']';
+    out[o] = 0;
+    return o;
+}
+
 /* Keeps only the lines `keep` accepts and writes them to <dir>/<name> through a temporary file. */
 static int save_lines(const char *name, char *body, int (*keep)(const char *line)) {
     char path[256], tmp[256];
@@ -227,7 +249,7 @@ static int new_station_fails(const char *body, char *err, size_t cap) {
 }
 
 static int cmd_allowed(const char *c) {
-    static const char *const ok[] = { "next", "prev", "pause", "resume", "vol ", "mode ", "play ", "cat ", "goto ", "rescan", NULL };
+    static const char *const ok[] = { "next", "prev", "pause", "resume", "vol ", "mode ", "play ", "cat ", "goto ", "rescan", "foot ", "notify ", NULL };
     for (int i = 0; ok[i]; i++)
         if (!strncmp(c, ok[i], strlen(ok[i]))) return strlen(c) < 40;
     return 0;
@@ -290,6 +312,8 @@ static void serve(int c) {
         else reply(c, "404 Not Found", "text/plain", "page file missing", 17);
     } else if (!post && !strcmp(path, "/api/tracks")) {
         reply(c, "200 OK", "application/json", out, tracks_json(out, sizeof out));
+    } else if (!post && !strcmp(path, "/api/dates")) {
+        reply(c, "200 OK", "application/json", out, dates_json(out, sizeof out));
     } else if (!post && !strncmp(path, "/cover?n=", 9)) {
         char name[256], p[700];
         size_t len = 0;

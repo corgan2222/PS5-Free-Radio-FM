@@ -36,6 +36,7 @@ static void *fake_player(void *arg) {
         if (!strcmp(c, "status")) r = "playing 3/607 vol 35 He said \"hi\" \\ there";
         else if (!strcmp(c, "mode")) r = "custom";
         else if (!strcmp(c, "time")) r = "75 3600";
+        else if (!strcmp(c, "opts")) r = "play 0";
         else snprintf(g_last_cmd, sizeof g_last_cmd, "%s", c);
         if (r) sendto(s, r, strlen(r), 0, (struct sockaddr *)&from, fl);
     }
@@ -110,10 +111,12 @@ int main(int argc, char **argv) {
     assert(http(port, "GET", "/api/state", "", out, sizeof out) == 200);
     assert(strstr(out, "\"now\":\"He said \\\"hi\\\" \\\\ there\""));           /* quotes and backslash escaped */
     assert(strstr(out, "\"paused\":false,\"vol\":35,\"mode\":\"custom\""));
-    assert(strstr(out, "\"elapsed\":75,\"dur\":3600"));
+    assert(strstr(out, "\"elapsed\":75,\"dur\":3600,\"foot\":\"play\",\"notify\":false"));
     assert(strstr(out, "{\"name\":\"DLF\",\"genre\":\"Info\",\"url\":\"https://example.org/a.mp3\"}"));
     assert(strstr(out, "{\"name\":\"Plain\",\"genre\":\"\",\"url\":\"http://example.org/b\"}"));
     assert(!strstr(out, "broken"));
+    assert(http(port, "GET", "/api/dates", "", out, sizeof out) == 200 && strstr(out, "\r\n\r\n[]"));   /* no dates listed yet */
+    assert(http(port, "POST", "/api/cmd", "foot pause", out, sizeof out) == 200);
 
     /* saving keeps stations only: no comment, no script, no line without an address */
     assert(http(port, "POST", "/api/stations", "New|Pop=https://example.org/n\n<script>\nBad=ftp://x\n", out, sizeof out) == 200);

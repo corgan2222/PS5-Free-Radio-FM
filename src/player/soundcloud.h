@@ -10,6 +10,7 @@ int sc_resolve(const char *page, char *out, size_t out_sz, char *title, size_t t
 extern long sc_duration_ms;
 /* Reads the profile addresses in <dir>/soundcloud.txt (one per line) and writes what those pages show - own tracks,
    reposts and the tracks of playlists - to <dir>/soundcloud.list as "Artist - Title=<track page>" lines, in the
-   page's order. Then fetches each track's picture to <dir>/covers/<name>.jpg unless it is there already.
+   page's order, and each track's day of publication to <dir>/soundcloud.dates, one line per track. Then fetches
+   each track's picture to <dir>/covers/<name>.jpg unless it is there already.
    Returns the number of tracks, -1 when nothing could be read (the old list stays). */
 int sc_sync(const char *dir);

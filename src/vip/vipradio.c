@@ -10,7 +10,9 @@
 //     folders 1..15       one per line of <data>/stations.txt
 //   UDP 127.0.0.1:9118    lock: while it is bound, VI-Patch does not start its own player
 //   UDP 9112              control: next | prev | folder N | pause | resume | stop | vol N | status,
-//                         and for the web page: mode | cats | names N | play N | cat N | goto F N | rescan | time
+//                         and for the web page: mode | cats | names N | play N | cat N | goto F N | rescan | time |
+//                         opts | foot pause|play (what a track does while the player is on foot) | notify on|off
+//   <data>/vipradio.txt   those two settings
 //   TCP 9180              the web page (web.c)
 //   /data/vi-patch/radio/folders.txt   what VI-Patch shows per folder; /data/vi-patch/radio/vipradio.log
 //
@@ -48,6 +50,7 @@
 #include "../player/web.h"
 #include "vip_game.h"
 #include "vip_label.h"
+#include "vip_notify.h"
 
 #define DATA "/data/gta6-fm"
 #define VIP "/data/vi-patch/radio"
@@ -141,6 +144,23 @@ static int g_volume = 70, g_paused, g_want_folder = -1, g_want_play = -1;
 static char g_title[200], g_label[192];
 static uint64_t g_played;               /* frames of the current entry handed to the game */
 static int g_dur_s, g_open_failed;      /* its length in seconds (0: a station, or unknown); the last open failed */
+static int g_foot_pause = 1;            /* a track waits while the player is on foot (a station always goes on) */
+static int g_notify = 1, g_note_pending;   /* a PS5 message for every new title, sent once the station is heard */
+
+static void opts_load(void) {
+    char l[64];
+    int v;
+    FILE *f = fopen(DATA "/vipradio.txt", "r");
+    while (f && fgets(l, sizeof l, f)) {
+        if (sscanf(l, "foot_pause=%d", &v) == 1) g_foot_pause = !!v;
+        if (sscanf(l, "notify=%d", &v) == 1) g_notify = !!v;
+    }
+    if (f) fclose(f);
+}
+static void opts_save(void) {
+    FILE *f = fopen(DATA "/vipradio.txt", "w");
+    if (f) { fprintf(f, "foot_pause=%d\nnotify=%d\n", g_foot_pause, g_notify); fclose(f); }
+}
 
 static pid_t game_pid(void) {
     int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_PROC };
@@ -172,6 +192,22 @@ static int g_pad_event;                 /* VIP_PAD_* waiting for poll_cmd */
 static void put_gain(void) { float g = g_on_foot ? 0.0f : (float)g_volume / 100.0f / 32768.0f; wr(RI_STATE + 0x20, &g, 4); }
 static void put_label(void) { if (g_ring) wr(RI_TITLE, g_label, strlen(g_label) + 1); }
 
+/* The PS5's own message for what plays now: title, folder, and for a SoundCloud track its picture. */
+static void send_note(void) {
+    char icon[400] = "", path[400], name[256];
+    struct stat st;
+    g_note_pending = 0;
+    if (!g_notify || !g_nt) return;
+    name_of(g_tracks[cur_index()], name, sizeof name);
+    snprintf(path, sizeof path, DATA "/covers/%s.jpg", name);
+    if (g_fcur == 0 && !stat(path, &st)) {        /* the system UI knows /data as /user/data and must be able to read it */
+        chmod(path, 0644);
+        snprintf(icon, sizeof icon, "/user" DATA "/covers/%s.jpg", name);
+    }
+    int rc = vip_notify(g_title, g_f[g_fcur].name, icon);
+    L("note: \"%s\" (%s)%s", g_title, icon[0] ? "with picture" : "no picture", rc ? ": not sent" : "");
+}
+
 /* Frames queued in the game, -1 while there is no ring (VI-Patch's Custom radio not set up, or no game). */
 static long ri_fill(void) {
     static double pid_at, label_at, tick_at;
@@ -194,10 +230,12 @@ static long ri_fill(void) {
         int foot = 0, heard = vip_game_heard(&foot);
         if (heard != g_heard || foot != g_on_foot) {
             L("game: %s, %s", foot ? "on foot" : "in a vehicle", heard == 1 ? "our station plays" : heard == 0 ? "our station does not play" : "radio unknown");
+            if (heard == 1 && g_paused) { g_paused = 0; L("game: our station is on, the pause ends"); }
             int was_foot = g_on_foot;
             g_heard = heard; g_on_foot = foot;
             if (was_foot != foot && g_ring) put_gain();
         }
+        if (g_note_pending && g_heard == 1 && !g_paused) send_note();
     }
     struct ri_st st;
     if (!rd(RI_STATE, &st, sizeof st) || st.ver != RI_MAGIC || !st.ring) { g_ring = 0; return -1; }
@@ -236,6 +274,8 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     if (!strncmp(c, "pause", 5)) { g_paused = 1; L("ctl: pause"); return C_NONE; }
     if (!strncmp(c, "resume", 6)) { g_paused = 0; L("ctl: resume"); return C_NONE; }
     if (!strncmp(c, "rescan", 6)) return C_RELOAD;
+    if (!strncmp(c, "foot ", 5)) { g_foot_pause = !strncmp(c + 5, "pause", 5); opts_save(); L("ctl: %s", c); return C_NONE; }
+    if (!strncmp(c, "notify ", 7)) { g_notify = !strncmp(c + 7, "on", 2); opts_save(); L("ctl: %s", c); return C_NONE; }
     if (!strncmp(c, "vol", 3)) {
         int v = atoi(c + 3);
         if (v >= 0 && v <= 100) { g_volume = v; if (g_ring) put_gain(); }
@@ -265,6 +305,7 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         m = snprintf(a, sizeof a, "%s %d/%d vol %d %s", g_paused ? "paused" : "playing", g_f[g_fcur].pos + 1, g_f[g_fcur].n, g_volume, g_title);
     else if (!strcmp(c, "mode")) m = snprintf(a, sizeof a, "custom");   /* the game decides where it is heard */
     else if (!strncmp(c, "time", 4)) m = snprintf(a, sizeof a, "%d %d", (int)(g_played / 48000), g_dur_s);
+    else if (!strncmp(c, "opts", 4)) m = snprintf(a, sizeof a, "%s %d", g_foot_pause ? "pause" : "play", g_notify);
     else if (!strncmp(c, "cats", 4)) {
         m = snprintf(a, sizeof a, "%d", g_fcur);
         for (int k = 0; k < g_nf && m < (int)sizeof a - 80; k++) m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", g_f[k].name);
@@ -313,7 +354,7 @@ static int deliver(const int16_t *out, int k, int live) {
         int c = poll_cmd();
         if (c) return c;
         long q = ri_fill();                       /* also while paused: it reads the pad and the game's state */
-        if (g_paused) q = RI_HIGH;
+        if (g_paused || (g_foot_pause && g_on_foot && !live)) q = RI_HIGH;   /* a track waits; a station's audio is dropped below */
         if (q >= 0 && q < RI_HIGH) { ri_write(out, (uint32_t)k); g_played += (uint64_t)k; return C_NONE; }
         if (live) {                               /* no ring, paused, or the station is not heard */
             if (full_since == 0) full_since = now_s();
@@ -344,6 +385,7 @@ static int play(const char *entry, int live) {
     if (rs_open(&rs, rate, CHUNK)) { L("cannot resample %u Hz", rate); vr_stream_close(s); return C_NONE; }
     g_dur_s = live ? 0 : (int)(vr_stream_duration_ms(s) / 1000);
     L("playing %s (%u Hz, %u ch, %d s)", name, rate, ch, g_dur_s);
+    g_note_pending = 1;
     static int16_t in[CHUNK * 8], out[PKT * 2];
     static float outf[PKT * 2];
     char shown[256] = "";
@@ -365,6 +407,7 @@ static int play(const char *entry, int live) {
                 snprintf(g_title, sizeof g_title, "%s", strcmp(t, name) ? t : name);
                 vip_label(g_label, sizeof g_label, g_f[g_fcur].name, strcmp(t, name) ? t : "");
                 put_label();
+                g_note_pending = 1;
             }
         }
     }
@@ -408,7 +451,10 @@ int main(void) {
         usleep(100000);
     }
     g_log = fopen(VIP "/vipradio.log", "w");
-    L("vipradio v14");
+    L("vipradio v15");
+    opts_load();
+    chmod(DATA, 0755);                            /* the system UI reads the pictures for its messages from here */
+    chmod(DATA "/covers", 0755);
     vip_game_init(L);
     g_ctl = socket(AF_INET, SOCK_DGRAM, 0);
     a.sin_port = htons(9112);

@@ -88,7 +88,11 @@
   .tracks li:hover { background: rgba(255, 255, 255, .07); }
   .tracks li.on { background: rgba(255, 46, 136, .28); box-shadow: inset 4px 0 0 var(--pink); }
   .tracks li:focus-visible { outline: 3px solid var(--teal); outline-offset: -3px; }
-  .art { width: 52px; height: 52px; border-radius: 9px; flex: none; background: var(--deep); object-fit: cover; }
+  .artbox { width: 52px; height: 52px; border-radius: 9px; flex: none; background: var(--deep); position: relative; overflow: hidden; }
+  .art { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .art:not([src]) { display: none; }
+  .no { position: absolute; right: 2px; bottom: 2px; font-size: 10px; line-height: 1.4; font-weight: 700; padding: 0 4px; border-radius: 6px; background: rgba(20, 10, 38, .82); color: var(--ink); }
+  li.on .no { background: var(--sun); color: var(--night); }
   .num { font-size: 12px; color: var(--dim); }
   li.on .num { color: var(--sun); }
   .bars { display: none; gap: 3px; align-items: flex-end; height: 22px; flex: none; }
@@ -128,13 +132,20 @@
       <input type="range" id="vol" min="0" max="100" step="5" aria-label="Volume">
     </div>
     <div class="row">
-      <span class="sub">Plays</span>
-      <span class="seg" role="radiogroup" aria-label="Play mode">
-        <input type="radio" name="mode" id="m-always" value="always"><label for="m-always">Always</label>
-        <input type="radio" name="mode" id="m-custom" value="custom"><label for="m-custom">Only on Custom</label>
+      <span class="sub">When you get out</span>
+      <span class="seg" role="radiogroup" aria-label="When you get out of the vehicle">
+        <input type="radio" name="foot" id="f-pause" value="pause"><label for="f-pause">Pause the set</label>
+        <input type="radio" name="foot" id="f-play" value="play"><label for="f-play">Keep it running</label>
       </span>
     </div>
-    <p class="note">Only on Custom: music plays while you sit in a vehicle with the radio tuned to Custom.</p>
+    <div class="row">
+      <span class="sub">PS5 message on a new track</span>
+      <span class="seg" role="radiogroup" aria-label="PS5 message on a new track">
+        <input type="radio" name="notify" id="n-on" value="on"><label for="n-on">On</label>
+        <input type="radio" name="notify" id="n-off" value="off"><label for="n-off">Off</label>
+      </span>
+    </div>
+    <p class="note">You hear it in a vehicle with the radio on your station. Getting in ends a pause.</p>
   </section>
 
   <section class="card" id="c-tracks">
@@ -170,8 +181,8 @@
 </div>
 
 <script>
-var state = { now: "", paused: false, vol: 35, mode: "always", folder: -1, pos: -1, elapsed: 0, dur: 0, stations: [], profiles: [], tracks: 0 };
-var tracks = [], tracksFor = -1;
+var state = { now: "", paused: false, vol: 35, mode: "always", folder: -1, pos: -1, elapsed: 0, dur: 0, foot: "pause", notify: true, stations: [], profiles: [], tracks: 0 };
+var tracks = [], dates = [], tracksFor = -1;
 var demo = false;
 var SAMPLE = {
   now: "Sven Gordon - Grooveable", paused: false, vol: 35, mode: "custom", tracks: 600, folder: 0, pos: 2, elapsed: 1375, dur: 4980,
@@ -205,7 +216,10 @@ function load() {
     if (!demo) { demo = true; state = JSON.parse(JSON.stringify(SAMPLE)); tracks = SAMPLE_TRACKS; $("demo").hidden = false; }
   }).then(function () {
     if (demo || tracksFor === state.tracks) return;          /* the list again only when its length changed */
-    return api("/api/tracks").then(function (t) { if (t) { tracks = t; tracksFor = state.tracks; drawTracks(); } }).catch(function () {});
+    return api("/api/tracks").then(function (t) {
+      if (!t) return;
+      return api("/api/dates").catch(function () { return []; }).then(function (d) { tracks = t; dates = d || []; tracksFor = state.tracks; drawTracks(); });
+    }).catch(function () {});
   }).then(render);
 }
 function drawTracks() {
@@ -215,11 +229,14 @@ function drawTracks() {
     if (q && name.toLowerCase().indexOf(q) < 0) return;
     shown++;
     var li = el("li"); li.tabIndex = 0; li.setAttribute("role", "button"); li.dataset.i = i;
-    var img = el("img", "art"); img.alt = ""; img.loading = "lazy";
+    var box = el("div", "artbox"), img = el("img", "art"); img.alt = ""; img.loading = "lazy";
     if (!demo) { img.src = "/cover?n=" + i; img.onerror = function () { img.removeAttribute("src"); }; }
-    var nm = el("div", "name"); nm.appendChild(el("b", null, name)); nm.appendChild(el("small", "num", String(i + 1)));
+    box.appendChild(img); box.appendChild(el("span", "no", String(i + 1)));
+    var day = dates[i] ? new Date(dates[i] + "T12:00:00") : null;
+    var nm = el("div", "name"); nm.appendChild(el("b", null, name));
+    nm.appendChild(el("small", "num", day && !isNaN(day) ? day.toLocaleDateString() : ""));
     var bars = el("span", "bars"); bars.setAttribute("aria-hidden", "true"); bars.appendChild(el("i")); bars.appendChild(el("i")); bars.appendChild(el("i"));
-    li.appendChild(img); li.appendChild(nm); li.appendChild(bars);
+    li.appendChild(box); li.appendChild(nm); li.appendChild(bars);
     li.onclick = function () { state.folder = 0; state.pos = i; markTrack(); cmd("goto 0 " + i); };
     li.onkeydown = function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); li.onclick(); } };
     ul.appendChild(li);
@@ -250,7 +267,8 @@ function render() {
   if (live !== (cs.nextElementSibling === ct)) { if (live) ct.before(cs); else cs.before(ct); }
   $("nowcard").classList.toggle("paused", !!state.paused);
   if (document.activeElement !== $("vol")) $("vol").value = state.vol;
-  $(state.mode === "custom" ? "m-custom" : "m-always").checked = true;
+  $(state.foot === "play" ? "f-play" : "f-pause").checked = true;
+  $(state.notify ? "n-on" : "n-off").checked = true;
   if (demo && !$("tracks").children.length) drawTracks();
   markTrack();
   var ul = $("stations"); ul.textContent = "";
@@ -317,7 +335,8 @@ $("sync").onclick = function () { $("p-msg").textContent = "Syncing… this take
 $("pause").onclick = function () { state.paused = !state.paused; render(); cmd(state.paused ? "pause" : "resume"); };
 Array.prototype.forEach.call(document.querySelectorAll("[data-cmd]"), function (b) { b.onclick = function () { cmd(b.getAttribute("data-cmd")); }; });
 $("vol").onchange = function () { state.vol = +$("vol").value; cmd("vol " + state.vol); };
-Array.prototype.forEach.call(document.querySelectorAll("input[name=mode]"), function (r) { r.onchange = function () { state.mode = r.value; cmd("mode " + r.value); }; });
+Array.prototype.forEach.call(document.querySelectorAll("input[name=foot]"), function (r) { r.onchange = function () { state.foot = r.value; cmd("foot " + r.value); }; });
+Array.prototype.forEach.call(document.querySelectorAll("input[name=notify]"), function (r) { r.onchange = function () { state.notify = r.value === "on"; cmd("notify " + r.value); }; });
 load();
 setInterval(function () { if (!demo) load(); }, 4000);
 </script>

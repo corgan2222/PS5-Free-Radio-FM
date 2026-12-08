@@ -196,13 +196,40 @@ static void capture_step(void) {
     L("game: text lookup hooked, waiting for the radio wheel to show the station");
 }
 
+/* The wheel shows a track line of the hidden station's own programme under our text. The game's "current track of a
+   station" gets a jump to a few bytes (cave/txt_cave.py) that answer "none" for our station; every caller copes
+   with that (VI-Patch does the same). The jump stays: the station it compares with stands in the game's data. */
+static int g_blank;                 /* 0 not tried, 1 in, -1 refused */
+static void blank_step(void) {
+    unsigned char site[7], cur[TRK_CAVE_LEN];
+    uint64_t st = 0;
+    if (rd(BASE + TRK_SLOT_RVA, &st, 8) && st != g_station) wr(BASE + TRK_SLOT_RVA, &g_station, 8);   /* also after the game cleared it */
+    if (g_blank) return;
+    g_blank = -1;
+    if (!rd(BASE + TRK_SITE_RVA, site, 7) || !rd(BASE + TRK_CAVE_RVA, cur, TRK_CAVE_LEN)) return;
+    if (!memcmp(site, TRK_SITE_JMP, 5)) { g_blank = 1; return; }
+    if (memcmp(site, TRK_SITE_ORIG, 7)) { L("game: the track lookup is changed by something else, the foreign track line stays"); return; }
+    if (memcmp(cur, TRK_CAVE, TRK_CAVE_LEN)) {
+        for (int i = 0; i < TRK_CAVE_LEN; i++)
+            if (cur[i]) { L("game: code padding at %llx is in use, the foreign track line stays", (unsigned long long)TRK_CAVE_RVA); return; }
+        if (!wr_prot(BASE + TRK_CAVE_RVA, TRK_CAVE, TRK_CAVE_LEN) || !rd(BASE + TRK_CAVE_RVA, cur, TRK_CAVE_LEN) || memcmp(cur, TRK_CAVE, TRK_CAVE_LEN)) {
+            L("game: code write for the track lookup failed");
+            return;
+        }
+    }
+    if (!wr_prot(BASE + TRK_SITE_RVA, TRK_SITE_JMP, 5)) { L("game: jump write at the track lookup failed"); return; }
+    g_blank = 1;
+    L("game: the hidden station's own track line is off");
+}
+
 void vip_game_label(const char *label) {
     static char last[VIP_WHEEL_CAP];
     static pid_t for_pid;
     char t[VIP_WHEEL_CAP], now[VIP_WHEEL_CAP];
     uint64_t str = 0, a = BASE + TXT_A, b = BASE + TXT_B;
     if (g_pid <= 0 || !g_station) return;
-    if (for_pid != g_pid) { for_pid = g_pid; last[0] = 0; g_txt = TXT_OBJ; g_cap = 0; }
+    if (for_pid != g_pid) { for_pid = g_pid; last[0] = 0; g_txt = TXT_OBJ; g_cap = 0; g_blank = 0; }
+    blank_step();
     if (!text_ok(g_txt, &str)) { capture_step(); return; }
     int mine = str == a || str == b;
     vip_wheel_text(t, label);

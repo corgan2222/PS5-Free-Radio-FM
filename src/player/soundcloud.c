@@ -231,7 +231,7 @@ static int jstring(const char *val, char *out, size_t cap) {
 
 #define SC_MAX_TRACKS 600
 struct sync {
-    FILE *list;
+    FILE *list, *dates;
     char (*seen)[160];          /* track pages already written */
     char (*art)[2][256];        /* per track: name, picture address */
     int n;
@@ -266,6 +266,10 @@ static void sync_track(struct sync *y, const char *t) {
     else snprintf(name, sizeof name, "%s", title);
     list_name(name);
     fprintf(y->list, "%s=%s\n", name, page);
+    char when[40] = "";                              /* the day it was published, as YYYY-MM-DD */
+    if (!jstring(jmember(t, "display_date"), when, sizeof when)) jstring(jmember(t, "created_at"), when, sizeof when);
+    when[10] = 0;
+    if (y->dates) fprintf(y->dates, "%s\n", when);
     snprintf(y->seen[y->n], sizeof y->seen[0], "%s", page);
     snprintf(y->art[y->n][0], 256, "%s", name);
     snprintf(y->art[y->n][1], 256, "%s", art);
@@ -285,6 +289,10 @@ int sc_sync(const char *dir) {
     y->art = calloc(SC_MAX_TRACKS, sizeof *y->art);
     snprintf(tmp, sizeof tmp, "%s/soundcloud.list.tmp", dir);
     if (!y->seen || !y->art || !(y->list = fopen(tmp, "w"))) goto done;
+    char dtmp[512], dpath[512];
+    snprintf(dtmp, sizeof dtmp, "%s/soundcloud.dates.tmp", dir);
+    snprintf(dpath, sizeof dpath, "%s/soundcloud.dates", dir);
+    y->dates = fopen(dtmp, "w");
 
     while (fgets(line, sizeof line, in)) {
         line[strcspn(line, "\r\n")] = 0;
@@ -321,10 +329,12 @@ int sc_sync(const char *dir) {
     fclose(y->list);
     y->list = NULL;
     total = y->n;
+    if (y->dates) fclose(y->dates);
     if (total > 0) {
         snprintf(path, sizeof path, "%s/soundcloud.list", dir);
         rename(tmp, path);
-    } else remove(tmp);
+        rename(dtmp, dpath);
+    } else { remove(tmp); remove(dtmp); }
 
     snprintf(path, sizeof path, "%s/covers", dir);
     mkdir(path, 0777);
