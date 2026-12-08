@@ -10,7 +10,8 @@
 //   UDP 127.0.0.1:9118    lock: one copy at a time; a new copy asks the old one to stop
 //   UDP 9112              control: next | prev | folder N | pause | resume | stop | vol N | status,
 //                         and for the web page: mode | cats | names N | play N | cat N | goto F N | rescan | time |
-//                         opts | foot pause|play (what a track does while the player is on foot) | notify on|off
+//                         opts | foot pause|play (what a track does while the player is on foot) | notify on|off |
+//                         list F N ("<entries> <playing or -1>", then 8 entry names of folder F from N)
 //   <data>/vipradio.txt   those two settings and the volume
 //   <data>/vipradio.log   one line per step
 //   TCP 9180              the web page (web.c)
@@ -312,6 +313,18 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     else if (!strcmp(c, "mode")) m = snprintf(a, sizeof a, "custom");   /* the game decides where it is heard */
     else if (!strncmp(c, "time", 4)) m = snprintf(a, sizeof a, "%d %d", (int)(g_played / 48000), g_dur_s);
     else if (!strncmp(c, "opts", 4)) m = snprintf(a, sizeof a, "%s %d", g_foot_pause ? "pause" : "play", g_notify);
+    else if (!strncmp(c, "list ", 5)) {
+        int f = -1, first = 0;
+        if (sscanf(c + 5, "%d %d", &f, &first) >= 1 && f >= 0 && f < g_nf) {
+            if (first < 0) first = 0;
+            m = snprintf(a, sizeof a, "%d %d", g_f[f].n, f == g_fcur ? g_f[f].pos : -1);
+            for (int k = first; k < g_f[f].n && k < first + 8 && m < (int)sizeof a - 260; k++) {
+                char nm[256];
+                name_of(g_tracks[g_f[f].first + k], nm, sizeof nm);
+                m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", nm);
+            }
+        }
+    }
     else if (!strncmp(c, "cats", 4)) {
         m = snprintf(a, sizeof a, "%d", g_fcur);
         for (int k = 0; k < g_nf && m < (int)sizeof a - 80; k++) m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", g_f[k].name);
