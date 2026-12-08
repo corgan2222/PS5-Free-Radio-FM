@@ -2,14 +2,19 @@
 //
 // The mod (ps5-mvfg with the bridge, see its native/m3b3/fmradio.inc) keeps a block in the game's memory with two
 // picture buffers and the pad's buttons. This payload draws a 512 x 1024 picture (premultiplied RGBA8, in the display
-// buffers' tile order, plus one alpha byte per texel), writes it into the buffer that is not shown, and then points
-// the block at it. While the menu is open the mod gives the game no buttons.
+// buffers' tile order, plus one alpha byte per texel) and gets it into the buffer that is not shown, then points the
+// block at it. While the menu is open the mod gives the game no buttons.
 //
-// The menu talks to the radio player over its control port (UDP 127.0.0.1:9112): status, mode, cats, names <first>,
-// play N, cat N, mode x. Pictures come from <data>/covers/<name>.jpg, as the player's SoundCloud sync stores them.
+// The picture buffers are graphics memory, which a payload can only write very slowly. So the payload writes the
+// picture into a staging buffer on the game's heap (fast), and a small thread inside the game (cave/rmcopy.c, block
+// in rm_block.h) copies it from there. The thread is started once, when the menu is opened for the first time.
 //
-//   L1 + R1 + left open / close     up / down a track     left / right a page     triangle next category
-//   cross play               square play mode      circle close
+// The menu talks to the radio player over its control port (UDP 127.0.0.1:9112): status, time, cats, names <first>,
+// play N, cat N, pause, resume. Pictures come from <data>/covers/<name>.jpg, as the player's SoundCloud sync stores them.
+//
+//   L1 + R1 + right open / close    up / down a track     left / right a page     triangle next folder
+//   cross play               square pause / resume  circle close
+//   /data/gta6-fm/radiomenu.log     one line per step
 //
 // Host preview:  cc -DHOST -Isrc/third_party -o menu src/menu/radiomenu.c -lm && ./menu <covers dir> out.ppm
 #include <math.h>
@@ -196,7 +201,7 @@ static void pic_draw(const pic *p, int x0, int y0, int size, int rad, rgb fallba
 
 // ---------------- what the menu shows ----------------
 typedef struct {
-    char now[200]; int paused, vol, mode_custom;
+    char now[200]; int paused, vol, elapsed, dur;
     char cats[12][48]; int ncat, cat;
     char names[ROWS][256]; int nnames, first, total, cur;   /* the page of the list that is loaded */
     int sel;                                                /* selected track, index in the list */
@@ -220,8 +225,6 @@ static void draw(void) {
     text("VICE CITY", 28, 26, 22, TEAL, 255);
     int x = text("RADIO", 26, 44, 60, INK, 255);
     text("FM", x + 10, 44, 60, SUN, 255);
-    const char *mode = g_v.mode_custom ? "ON CUSTOM" : "ALWAYS";
-    chip(mode, W - 40 - (int)text_width(mode, 18), 34, 18, g_v.mode_custom ? SUN : DEEP, 255, g_v.mode_custom ? NIGHT : DIM, NULL);
 
     /* on air */
     rrect(20, 124, W - 40, 132, 18, DEEP, 235);
@@ -241,7 +244,10 @@ static void draw(void) {
         text(t, 154, 164, 26, INK, 255);
         if (b[0]) { fit(b, 26, maxw, t, sizeof t); text(t, 154, 196, 26, INK, 255); }
     }
-    snprintf(t, sizeof t, "Volume %d", g_v.vol);
+    if (g_v.dur > 0)
+        snprintf(t, sizeof t, "%d:%02d:%02d / %d:%02d:%02d", g_v.elapsed / 3600, g_v.elapsed / 60 % 60, g_v.elapsed % 60,
+                 g_v.dur / 3600, g_v.dur / 60 % 60, g_v.dur % 60);
+    else snprintf(t, sizeof t, "Live");
     text(t, 154, 230, 17, DIM, 255);
 
     /* categories */
@@ -271,7 +277,7 @@ static void draw(void) {
         snprintf(t, sizeof t, "%d / %d", g_v.sel + 1, g_v.total);
         text(t, W - 28 - (int)text_width(t, 17), H - 50, 17, SUN, 255);
     }
-    text("X play   /\\ category   [ ] mode   O close", 28, H - 50, 17, DIM, 255);
+    text("X play   /\\ folder   [ ] pause   O close", 28, H - 50, 17, DIM, 255);
 }
 
 // ---------------- tile order ----------------
@@ -300,7 +306,7 @@ int main(int argc, char **argv) {
     if (argc < 3 || !stbtt_InitFont(&g_font, g_font_roboto, 0)) return 2;
     snprintf(g_covers, sizeof g_covers, "%s", argv[1]);
     snprintf(g_v.now, sizeof g_v.now, "Sven Gordon - Grooveable");
-    g_v.vol = 35; g_v.mode_custom = 1;
+    g_v.vol = 35; g_v.elapsed = 1375; g_v.dur = 4980;
     const char *cats[] = { "All", "Favorites", "Radio", "SoundCloud" };
     for (int i = 0; i < 4; i++) snprintf(g_v.cats[i], 48, "%s", cats[i]);
     g_v.ncat = 4; g_v.cat = 3;
@@ -337,25 +343,28 @@ int main(int argc, char **argv) {
 // ---------------- on the PS5 ----------------
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <stdarg.h>
+#include <sys/mman.h>
 #include <sys/param.h>
 #include <sys/socket.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
 #include <sys/types.h>
 #include <sys/user.h>
+#include <time.h>
 #include <unistd.h>
 #include <ps5/kernel.h>
 #include <ps5/mdbg.h>
 #include "../player/fm_bridge.h"
+#include "rm_block.h"
+#include "rm_cave.h"
 
 #define BASE 0x400000ULL
-#define B_L3 0x2u
-#define B_R3 0x4u
+#define RB (BASE + RB_RVA)
 #define B_UP 0x10u
 #define B_RIGHT 0x20u
 #define B_DOWN 0x40u
 #define B_LEFT 0x80u
-#define B_R2 0x200u
 #define B_L1 0x400u
 #define B_R1 0x800u
 #define B_TRIANGLE 0x1000u
@@ -364,11 +373,22 @@ int main(int argc, char **argv) {
 #define B_SQUARE 0x8000u
 #define TX0 25u   /* the panel's first tile column of 30: right edge, one tile free */
 #define TY0 4u    /* and its first tile row of 17 */
+_Static_assert(W * H * 5 == FM_BUF_BYTES && W * H * 4 == FM_COL_BYTES, "the picture fills one buffer of the bridge");
 
 static pid_t g_pid = -1;
 static FILE *g_log;
 /* Flushed and synced: the line must be on disk before the step it announces. */
-static void say(const char *s) { if (g_log) { fprintf(g_log, "%ld %s\n", (long)time(NULL), s); fflush(g_log); fsync(fileno(g_log)); } }
+static void say(const char *fmt, ...) {
+    if (!g_log) return;
+    va_list a;
+    va_start(a, fmt);
+    fprintf(g_log, "%ld ", (long)time(NULL));
+    vfprintf(g_log, fmt, a);
+    va_end(a);
+    fputc('\n', g_log);
+    fflush(g_log);
+    fsync(fileno(g_log));
+}
 
 static pid_t game_pid(void) {
     int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_PROC };
@@ -389,19 +409,19 @@ static pid_t game_pid(void) {
     return pid;
 }
 static int rd(uint64_t a, void *o, size_t n) { return g_pid > 0 && mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
-static int wr(uint64_t a, const void *i, size_t n) { return g_pid > 0 && mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0; }
-
-/* The mod's picture buffers are graphics memory: the debugger call refuses to write there. The kernel's own
-   copy into a process does it. Not through the direct map: writing these pages that way took the whole console
-   down (2026-12-08, twice, each time at the first picture). In pieces, so one refused piece ends it early. */
-static int big_write(uint64_t va, const void *buf, size_t len) {
-    const uint8_t *p = buf;
-    for (size_t o = 0; o < len;) {
-        size_t k = len - o > 65536 ? 65536 : len - o;
-        if (g_pid <= 0 || kernel_proc_copyin(g_pid, p + o, (intptr_t)(va + o), k) != 0) return 0;
-        o += k;
+/* The debugger copy first; on this firmware it refuses writes into the game, then the kernel's process copy. */
+static int wr(uint64_t a, const void *i, size_t n) {
+    return g_pid > 0 && (mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0 || kernel_proc_copyin(g_pid, i, (intptr_t)a, n) == 0);
+}
+/* A write into code: the page gets write permission first. */
+static int wr_prot(uint64_t a, const void *i, size_t n) {
+    uint64_t start = a & ~0x3FFFULL, end = (a + n + 0x3FFFULL) & ~0x3FFFULL;
+    int cur = kernel_get_vmem_protection(g_pid, (intptr_t)start, end - start);
+    if (cur < 0 || !(cur & PROT_WRITE)) {
+        int rc = kernel_mprotect(g_pid, (intptr_t)start, end - start, (cur > 0 ? cur : PROT_READ | PROT_EXEC) | PROT_WRITE);
+        if (rc) { say("page %llx not writable (now %x, rc %d)", (unsigned long long)start, cur, rc); return 0; }
     }
-    return 1;
+    return wr(a, i, n);
 }
 static uint64_t now_ms(void) { struct timeval tv; gettimeofday(&tv, NULL); return (uint64_t)tv.tv_sec * 1000 + (uint64_t)tv.tv_usec / 1000; }
 
@@ -436,7 +456,8 @@ static int refresh(int force_list) {
             g_v.vol = vol; g_v.paused = !strcmp(st, "paused"); g_v.cur = cur - 1; g_v.total = total;
         }
     } else { g_v.total = 0; g_v.nnames = 0; snprintf(g_v.now, sizeof g_v.now, "The radio player is not running"); }
-    if (player("mode", r, sizeof r) > 0) g_v.mode_custom = !strncmp(r, "custom", 6);
+    g_v.elapsed = g_v.dur = 0;
+    if (player("time", r, sizeof r) > 0) sscanf(r, "%d %d", &g_v.elapsed, &g_v.dur);
     if (player("cats", r, sizeof r) > 0) {
         g_v.ncat = 0;
         char *line = r, *nl = strchr(r, '\n');
@@ -465,49 +486,173 @@ static int refresh(int force_list) {
     return changed;
 }
 
+// ---------------- the copy thread inside the game ----------------
+static int g_thr;                   /* 0 not asked for, 1 start requested (our jump is in), 2 runs, -1 off for this game */
+static int g_thr_tries;
+static uint64_t g_thr_at, g_thr_retry;
+static struct rm_block g_rb;
+
+static uint64_t sym(const char *const *libs, int n, const char *name) {
+    for (int i = 0; i < n; i++) {
+        uint32_t h = 0;
+        intptr_t p = 0;
+        if (!kernel_dynlib_handle(g_pid, libs[i], &h) && h && (p = kernel_dynlib_dlsym(g_pid, h, name))) return (uint64_t)p;
+    }
+    return 0;
+}
+static void site_back(void) {       /* only when the jump is ours */
+    unsigned char s[8];
+    if (rd(BASE + RM_SITE_RVA, s, 8) && !memcmp(s, RM_SITE_JMP, 5) && !wr_prot(BASE + RM_SITE_RVA, RM_SITE_ORIG, 5))
+        say("thread: text lookup could not be put back");
+}
+#define THR_OFF(...) do { say(__VA_ARGS__); g_thr = -1; return 0; } while (0)
+
+/* One step towards a running copy thread, never waiting. Returns 1 once it runs. */
+static int thread_step(void) {
+    uint64_t now = now_ms();
+    if (g_thr == 2) return 1;
+    if (g_thr < 0 || now < g_thr_retry || !rd(RB, &g_rb, sizeof g_rb)) return 0;
+    if (g_rb.magic == RB_MAGIC && g_rb.stage && g_rb.size) {       /* it runs, perhaps started by an earlier copy of this payload */
+        site_back();
+        if (g_rb.size < FM_BUF_BYTES) THR_OFF("thread: only %llu bytes of staging, the menu needs %u: menu off", (unsigned long long)g_rb.size, (unsigned)FM_BUF_BYTES);
+        g_thr = 2;
+        say("thread: runs, staging %llx (%llu bytes)", (unsigned long long)g_rb.stage, (unsigned long long)g_rb.size);
+        return 1;
+    }
+    unsigned char site[8], cur[RM_CAVE_LEN];
+    if (!rd(BASE + RM_SITE_RVA, site, 8) || !rd(BASE + RM_CAVE_RVA, cur, RM_CAVE_LEN)) return 0;
+    if (g_thr == 1 || !memcmp(site, RM_SITE_JMP, 5)) {             /* asked for: wait for the game to pass the lookup */
+        if (g_thr != 1) { g_thr = 1; g_thr_at = now; }
+        if (g_rb.start_state == 4 || g_rb.status == RB_ST_NO_FUNCTIONS || g_rb.status == RB_ST_NO_MEMORY) {
+            site_back();
+            THR_OFF("thread: did not start (state %u, status %u): menu off", g_rb.start_state, g_rb.status);
+        }
+        if (g_rb.start_state == 2) site_back();                    /* created: its block follows within moments */
+        if (now - g_thr_at > 30000) {
+            site_back();
+            if (++g_thr_tries >= 3) THR_OFF("thread: no start in 30 s, three times: menu off");
+            g_thr = 0;
+            g_thr_retry = now + 20000;
+            say("thread: no start in 30 s (state %u): again in 20 s", g_rb.start_state);
+        }
+        return 0;
+    }
+    if (memcmp(site, RM_SITE_ORIG, 8)) {                           /* another piece holds the lookup for a moment */
+        static int said;
+        if (!said++) say("thread: the text lookup is in use, waiting");
+        g_thr_retry = now + 1000;
+        return 0;
+    }
+    if (memcmp(cur, RM_CAVE, RM_CAVE_LEN)) {
+        for (int i = 0; i < RM_CAVE_LEN; i++)
+            if (cur[i]) THR_OFF("thread: code padding at %llx is in use by something else: menu off", (unsigned long long)RM_CAVE_RVA);
+        if (!wr_prot(BASE + RM_CAVE_RVA, RM_CAVE, RM_CAVE_LEN) || !rd(BASE + RM_CAVE_RVA, cur, RM_CAVE_LEN) || memcmp(cur, RM_CAVE, RM_CAVE_LEN))
+            THR_OFF("thread: code write failed: menu off");
+    }
+    static const char *const kern[] = { "libkernel.sprx", "libkernel_web.sprx", "libkernel_sys.sprx" };
+    static const char *const libc[] = { "libSceLibcInternal.sprx", "libc.prx", "libSceLibcInternal.prx" };
+    struct rm_block nb;
+    memset(&nb, 0, sizeof nb);
+    nb.pcreate = sym(kern, 3, "pthread_create");
+    nb.sleepfn = sym(kern, 3, "usleep");
+    if (!nb.sleepfn) nb.sleepfn = sym(kern, 3, "sceKernelUsleep");
+    nb.mallocfn = sym(libc, 3, "malloc");
+    if (!nb.pcreate || !nb.sleepfn || !nb.mallocfn)
+        THR_OFF("thread: pthread_create %llx, usleep %llx or malloc %llx missing: menu off", (unsigned long long)nb.pcreate,
+                (unsigned long long)nb.sleepfn, (unsigned long long)nb.mallocfn);
+    nb.start_req = 1;
+    if (!wr(RB, &nb, sizeof nb)) THR_OFF("thread: block write failed: menu off");
+    if (!wr_prot(BASE + RM_SITE_RVA, RM_SITE_JMP, 5)) THR_OFF("thread: jump write at the text lookup failed: menu off");
+    g_thr = 1;
+    g_thr_at = now;
+    say("thread: start requested (pthread_create %llx, usleep %llx, malloc %llx)", (unsigned long long)nb.pcreate,
+        (unsigned long long)nb.sleepfn, (unsigned long long)nb.mallocfn);
+    return 0;
+}
+
+/* The picture into the buffer that is not shown, then the bridge points at it. `pic`: colours, then alpha. */
+static int show(const uint8_t *pic, struct fm_bridge *b, uint64_t bridge, uint64_t *seq) {
+    static uint64_t req;
+    static int logged;
+    uint64_t t0 = now_ms(), cur = 0, d[2] = { 0, 0 };
+    for (size_t o = 0; o < FM_BUF_BYTES; o += 262144) {             /* ordinary heap: a few large pieces */
+        size_t k = FM_BUF_BYTES - o > 262144 ? 262144 : FM_BUF_BYTES - o;
+        if (kernel_proc_copyin(g_pid, pic + o, (intptr_t)(g_rb.stage + o), k) != 0) { say("picture: staging write refused at %zu", o); return 0; }
+    }
+    uint64_t t1 = now_ms();
+    int back = b->fm_col_va == b->buf_va[0] ? 1 : 0;
+    rd(RB + __builtin_offsetof(struct rm_block, req), &cur, 8);
+    req = (cur > req ? cur : req) + 1;
+    uint64_t q[3] = { b->buf_va[back], FM_BUF_BYTES, 0 };          /* dst, len, check; the request number last */
+    q[2] = req ^ q[0] ^ q[1] ^ RB_KEY;
+    if (!wr(RB + __builtin_offsetof(struct rm_block, dst), q, sizeof q) || !wr(RB + __builtin_offsetof(struct rm_block, req), &req, 8)) {
+        say("picture: request write failed");
+        return 0;
+    }
+    for (int i = 0; i < 250 && d[0] != req; i++) { usleep(2000); rd(RB + __builtin_offsetof(struct rm_block, done), d, sizeof d); }
+    uint64_t t2 = now_ms();
+    if (d[0] != req || d[1] != RB_DONE_COPIED) {
+        say("picture: not copied (done %llu of %llu, result %llu)", (unsigned long long)d[0], (unsigned long long)req, (unsigned long long)d[1]);
+        return 0;
+    }
+    if (logged < 5 || t2 - t0 > 400) { logged++; say("picture: staging %llu ms, copy in the game %llu ms", (unsigned long long)(t1 - t0), (unsigned long long)(t2 - t1)); }
+    b->fm_tx0 = TX0; b->fm_ty0 = TY0; b->fm_tw = W / 128; b->fm_th = H / 128;
+    b->fm_col_va = b->buf_va[back]; b->fm_alpha_va = b->buf_va[back] + FM_COL_BYTES;
+    b->fm_alpha = 1.0f; b->fm_hdr = 0; b->fm_active = 1; b->fm_menu_open = 1; b->fm_magic = FM_LAYER_MAGIC; b->fm_seq = ++*seq;
+    size_t from = __builtin_offsetof(struct fm_bridge, fm_magic);
+    if (!wr(bridge + from, &b->fm_magic, sizeof *b - from)) { say("picture: bridge write failed"); return 0; }
+    return 1;
+}
+
 int main(void) {
-    g_log = fopen("/data/gta6-fm/menu.log", "w");
+    g_log = fopen("/data/gta6-fm/radiomenu.log", "w");
     if (!stbtt_InitFont(&g_font, g_font_roboto, 0)) { say("font failed"); return 1; }
     tile_init();
-    static uint32_t col[W * H];
-    static uint8_t alpha[W * H];
+    static uint8_t pic[FM_BUF_BYTES];
     struct fm_bridge b;
     uint64_t bridge = BASE + FM_BRIDGE_OFF, seq = 0, pid_at = 0, drawn_at = 0, poll_at = 0;
     uint32_t prev = 0;
-    int open = 0, back = 0, have = 0, dirty = 0, repeat_at = 0;
+    int open = 0, want = 0, have = 0, dirty = 0, fails = 0, repeat_at = 0;
     { FILE *o = fopen("/data/gta6-fm/menu.pid", "w"); if (o) { fprintf(o, "%ld\n", (long)getpid()); fclose(o); } }
-    say("radiomenu v4");
+    say("radiomenu v5");
     for (;;) {
         uint64_t now = now_ms();
         if (now - pid_at > 3000) {
             pid_at = now;
             pid_t p = game_pid();
-            if (p != g_pid) { g_pid = p; have = 0; open = 0; say(p > 0 ? "game found" : "no game"); }
+            if (p != g_pid) { g_pid = p; have = 0; open = want = 0; g_thr = 0; g_thr_tries = 0; g_thr_retry = 0; fails = 0; say(p > 0 ? "game found (pid %d)" : "no game", (int)p); }
             FILE *o = fopen("/data/gta6-fm/menu.pid", "r");   /* a newer copy took over: end */
             long owner = 0;
             if (o) { if (fscanf(o, "%ld", &owner) != 1) owner = 0; fclose(o); }
             if (owner && owner != (long)getpid()) { say("another copy runs: end"); return 0; }
         }
         if (g_pid <= 0 || !rd(bridge, &b, sizeof b) || b.magic != FM_BRIDGE_MAGIC || !b.buf_va[0] || !b.buf_va[1] ||
-            b.buf_bytes < (uint64_t)(W * H * 5)) {
+            b.buf_bytes != FM_BUF_BYTES) {
             if (have) say("bridge gone");
-            have = 0; open = 0;
+            have = 0; open = want = 0;
             usleep(500000);
             continue;
         }
-        if (!have) { have = 1; seq = b.fm_seq; say("bridge found"); }
+        if (!have) { have = 1; seq = b.fm_seq; say("bridge found (buffers %llx, %llx)", (unsigned long long)b.buf_va[0], (unsigned long long)b.buf_va[1]); }
 
         /* pad */
         uint32_t btn = b.pad_buttons, edge = btn & ~prev;
-        const uint32_t OPEN = B_L1 | B_R1 | B_LEFT;
+        const uint32_t OPEN = B_L1 | B_R1 | B_RIGHT;
         int combo = (btn & OPEN) == OPEN, was = (prev & OPEN) == OPEN;
-        if (btn & (B_L1 | B_R1)) edge &= ~B_LEFT;            /* part of the combo, not a page step */
+        if (btn & (B_L1 | B_R1)) edge &= ~B_RIGHT;           /* part of the combo, not a page step */
         if (btn & (B_UP | B_DOWN)) { if (edge & (B_UP | B_DOWN)) repeat_at = (int)(now + 350); else if ((int)now > repeat_at) { edge |= btn & (B_UP | B_DOWN); repeat_at = (int)(now + 90); } }
         prev = btn;
-        if (combo && !was && !b.mvfg_menu_open) { open = !open; dirty = 1; if (open) { refresh(1); g_v.sel = g_v.cur > 0 ? g_v.cur : 0; refresh(1); } say(open ? "open" : "close"); }
-        else if (open) {
+        if (combo && !was && !b.mvfg_menu_open) {
+            want = !(want || open);
+            say(want ? "asked to open" : "close");
+            if (!want && open) { open = 0; dirty = 1; }
+        }
+        if (want && !open) {                                 /* opens once the copy thread runs */
+            if (thread_step()) { open = 1; dirty = 1; refresh(1); g_v.sel = g_v.cur > 0 ? g_v.cur : 0; refresh(1); say("open"); }
+            else if (g_thr < 0) want = 0;
+        } else if (open) {
             char c[40];
-            if (edge & B_CIRCLE) { open = 0; dirty = 1; }
+            if (edge & B_CIRCLE) { open = want = 0; dirty = 1; }
             if ((edge & B_DOWN) && g_v.sel + 1 < g_v.total) { g_v.sel++; dirty = 1; }
             if ((edge & B_UP) && g_v.sel > 0) { g_v.sel--; dirty = 1; }
             if (edge & B_RIGHT) { g_v.sel = g_v.sel + ROWS < g_v.total ? g_v.sel + ROWS : g_v.total - 1; dirty = 1; }
@@ -519,30 +664,16 @@ int main(void) {
                 snprintf(c, sizeof c, "cat %d", k); player(c, NULL, 0);
                 g_v.sel = 0; g_v.nnames = 0; poll_at = 0; usleep(300000);
             }
-            if (edge & B_SQUARE) { player(g_v.mode_custom ? "mode always" : "mode custom", NULL, 0); poll_at = 0; }
+            if (edge & B_SQUARE) { player(g_v.paused ? "resume" : "pause", NULL, 0); poll_at = 0; }
             if (dirty || now - poll_at > 1500) { poll_at = now; if (refresh(0)) dirty = 1; }
         }
 
         /* picture */
         if (open && dirty) {
             draw();
-            to_tiles(col, alpha);
-            back = b.fm_col_va == b.buf_va[0] ? 1 : 0;
-            static int staged;                              /* the first picture step by step, each step logged first */
-            int ok = 1;
-            if (!staged) { say("stage 1: one page into the buffer"); ok = big_write(b.buf_va[back], col, 4096); say(ok ? "stage 1 ok" : "stage 1 refused"); }
-            if (ok && !staged) say("stage 2: the whole picture");
-            ok = ok && big_write(b.buf_va[back], col, sizeof col) && big_write(b.buf_va[back] + FM_COL_BYTES, alpha, sizeof alpha);
-            if (ok && !staged) say("stage 2 ok, stage 3: show it");
-            staged = 1;
-            if (ok) {
-                b.fm_tx0 = TX0; b.fm_ty0 = TY0; b.fm_tw = W / 128; b.fm_th = H / 128;
-                b.fm_col_va = b.buf_va[back]; b.fm_alpha_va = b.buf_va[back] + FM_COL_BYTES;
-                b.fm_alpha = 1.0f; b.fm_hdr = 0; b.fm_active = 1; b.fm_menu_open = 1; b.fm_magic = FM_LAYER_MAGIC; b.fm_seq = ++seq;
-                wr(bridge + __builtin_offsetof(struct fm_bridge, fm_magic), &b.fm_magic, sizeof b - __builtin_offsetof(struct fm_bridge, fm_magic));
-                drawn_at = now;
-                say("picture: shown");
-            } else say("picture write failed");
+            to_tiles((uint32_t *)pic, pic + FM_COL_BYTES);
+            if (show(pic, &b, bridge, &seq)) { drawn_at = now; fails = 0; }
+            else if (++fails >= 3) { say("three pictures failed: menu closed"); open = want = 0; fails = 0; continue; }   /* dirty stays: the close below */
             dirty = 0;
         } else if (open && now - drawn_at > 300) {           /* still here: the mod gives the pad back after a second of silence */
             b.fm_seq = ++seq;
