@@ -40,7 +40,10 @@ static double g_stable_since;
 static uint64_t g_stable_obj;
 
 static int rd(uint64_t a, void *o, size_t n) { return mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
-static int wr(uint64_t a, const void *i, size_t n) { return mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0; }
+/* The debugger copy first; on this firmware it refuses writes into the game, then the kernel's process copy. */
+static int wr(uint64_t a, const void *i, size_t n) {
+    return mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0 || kernel_proc_copyin(g_pid, i, (intptr_t)a, n) == 0;
+}
 /* A write into code or read-only data: the page gets write permission first. */
 static int wr_prot(uint64_t a, const void *i, size_t n) {
     uint64_t start = a & ~0x3FFFULL, end = (a + n + 0x3FFFULL) & ~0x3FFFULL;
@@ -49,12 +52,7 @@ static int wr_prot(uint64_t a, const void *i, size_t n) {
         int rc = kernel_mprotect(g_pid, (intptr_t)start, end - start, (cur > 0 ? cur : PROT_READ | PROT_EXEC) | PROT_WRITE);
         if (rc) { L("game: page %llx not writable (now %x, rc %d)", (unsigned long long)start, cur, rc); return 0; }
     }
-    if (wr(a, i, n)) return 1;
-    /* The debugger copy refuses code pages here. The kernel's process copy writes them (as other mods do for their
-       code in the game); it is used for these few small pieces of ordinary game memory only. */
-    int rc = kernel_proc_copyin(g_pid, i, (intptr_t)a, n);
-    L("game: %zu bytes at %llx through the kernel copy: %s", n, (unsigned long long)a, rc ? "refused" : "written");
-    return rc == 0;
+    return wr(a, i, n);
 }
 
 /* Code, state block and vtable slot. Returns 1 when the hook is in (or was already). */

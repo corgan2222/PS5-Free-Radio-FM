@@ -15,8 +15,8 @@
 //   /data/vi-patch/radio/folders.txt   what VI-Patch shows per folder; /data/vi-patch/radio/vipradio.log
 //
 // VI-Patch only adds Custom when /data/vi-patch/radio holds a music file, so one file stays there.
-// It writes to game memory only where VI-Patch's state block carries its magic number, and only with the debugger
-// copy call: never through the kernel's direct map.
+// It writes to game memory only where the radio's state block carries its magic number: small pieces of ordinary
+// game memory (state, text line, ring), never another mod's graphics buffers.
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -38,6 +38,7 @@
 #include <sys/user.h>
 #include <time.h>
 #include <unistd.h>
+#include <ps5/kernel.h>
 #include <ps5/mdbg.h>
 #define DR_MP3_IMPLEMENTATION
 #include "../third_party/dr_mp3.h"
@@ -158,7 +159,10 @@ static pid_t game_pid(void) {
     return pid;
 }
 static int rd(uint64_t a, void *o, size_t n) { return g_pid > 0 && mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
-static int wr(uint64_t a, const void *i, size_t n) { return g_pid > 0 && mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0; }
+/* The debugger copy first; where it refuses (writes into the game, on this firmware), the kernel's process copy. */
+static int wr(uint64_t a, const void *i, size_t n) {
+    return g_pid > 0 && (mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0 || kernel_proc_copyin(g_pid, i, (intptr_t)a, n) == 0);
+}
 
 static void put_gain(void) { float g = (float)g_volume / 100.0f / 32768.0f; wr(RI_STATE + 0x20, &g, 4); }
 static void put_label(void) { if (g_ring) wr(RI_TITLE, g_label, strlen(g_label) + 1); }
@@ -196,6 +200,8 @@ static void ri_write(const int16_t *frames, uint32_t n) {
         g_w += k; frames += k * 2; n -= k;
     }
     wr(RI_STATE + 0x10, &g_w, 4);
+    static double t0; static long sent; static int told;   /* once: how fast the ring takes audio */
+    if (!told) { if (t0 == 0) t0 = now_s(); sent++; if (sent == 200) { L("ring: 200 packets in %.2f s", now_s() - t0); told = 1; } }
 }
 static void ri_flush(void) { static uint32_t n; n++; wr(RI_STATE + 0x40, &n, 4); }   /* drop what is still queued */
 
@@ -350,7 +356,7 @@ int main(void) {
         usleep(100000);
     }
     g_log = fopen(VIP "/vipradio.log", "w");
-    L("vipradio v3");
+    L("vipradio v4");
     vip_game_init(L);
     g_ctl = socket(AF_INET, SOCK_DGRAM, 0);
     a.sin_port = htons(9112);
