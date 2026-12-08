@@ -165,6 +165,7 @@ static int wr(uint64_t a, const void *i, size_t n) {
 }
 
 static int g_on_foot, g_heard = -1;     /* from the game, four times a second */
+static int g_pad_event;                 /* VIP_PAD_* waiting for poll_cmd */
 /* Silent while the player is on foot: the game keeps a parked car's radio audible, here it stops. */
 static void put_gain(void) { float g = g_on_foot ? 0.0f : (float)g_volume / 100.0f / 32768.0f; wr(RI_STATE + 0x20, &g, 4); }
 static void put_label(void) { if (g_ring) wr(RI_TITLE, g_label, strlen(g_label) + 1); }
@@ -177,6 +178,12 @@ static long ri_fill(void) {
         pid_at = t;
         pid_t p = game_pid();
         if (p != g_pid) { g_pid = p; g_ring = 0; L(p > 0 ? "game: running (pid %d)" : "game: not running", (int)p); }
+    }
+    static double pad_at;
+    if (t - pad_at > 0.05) {                      /* the pad in the radio wheel */
+        pad_at = t;
+        int ev = vip_pad_poll(g_pid, vip_game_station(), g_heard == 1, (long long)(t * 1000.0));
+        if (ev != VIP_PAD_NONE) g_pad_event = ev;
     }
     if (t - tick_at > 0.25) {                     /* the hook and the station, once the game is ready */
         tick_at = t;
@@ -267,6 +274,15 @@ static int poll_cmd(void) {
     socklen_t fl = sizeof from;
     ssize_t n;
     int r = C_NONE;
+    if (g_pad_event) {                            /* a button in the radio wheel */
+        int ev = g_pad_event;
+        g_pad_event = 0;
+        if (ev == VIP_PAD_NEXT) { L("pad: next"); return C_NEXT; }
+        if (ev == VIP_PAD_PREV) { L("pad: previous"); return C_PREV; }
+        int k = g_fcur;
+        for (int i = 0; i < g_nf; i++) { k = (k + 1) % g_nf; if (g_f[k].n) break; }
+        if (k != g_fcur) { g_want_folder = k; L("pad: folder %d (%s)", k, g_f[k].name); return C_FOLDER; }
+    }
     while (r == C_NONE && g_ctl >= 0 && (n = recvfrom(g_ctl, c, sizeof c - 1, MSG_DONTWAIT, (struct sockaddr *)&from, &fl)) > 0) {
         c[n] = 0;
         c[strcspn(c, "\r\n")] = 0;
@@ -366,7 +382,7 @@ int main(void) {
         usleep(100000);
     }
     g_log = fopen(VIP "/vipradio.log", "w");
-    L("vipradio v5");
+    L("vipradio v6");
     vip_game_init(L);
     g_ctl = socket(AF_INET, SOCK_DGRAM, 0);
     a.sin_port = htons(9112);

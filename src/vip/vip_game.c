@@ -137,6 +137,7 @@ static uint64_t unlock(uint64_t obj) {
 }
 
 void vip_game_init(vip_log_fn log) { L = log; }
+uint64_t vip_game_station(void) { return g_station; }
 
 int vip_game_heard(int *on_foot) {
     uint64_t obj = 0, veh = 0, cur = 0;

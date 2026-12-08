@@ -8,3 +8,9 @@ void vip_game_tick(pid_t pid, double now);
 /* Where the player stands: 1 = in a vehicle whose radio is on and tuned to our station, 0 = not, -1 = unknown
    (no game, station not set up yet). `on_foot` gets 1 when there is no vehicle. */
 int vip_game_heard(int *on_foot);
+#include <stdint.h>
+/* Our station in the game's memory, 0 while it is not set up. */
+uint64_t vip_game_station(void);
+enum { VIP_PAD_NONE, VIP_PAD_NEXT, VIP_PAD_PREV, VIP_PAD_FOLDER };
+/* The pad in the radio wheel (vip_pad.c): call every 50 ms; returns VIP_PAD_*. */
+int vip_pad_poll(pid_t pid, uint64_t station, int heard, long long now_ms);
