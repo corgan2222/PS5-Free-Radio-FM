@@ -2,7 +2,7 @@
 //   1. the site's public client id: named in one of the script files its start page loads (cached in a file)
 //   2. api-v2 /resolve?url=<page>          -> the track: title, user, transcodings, track_authorization
 //   3. the "progressive" transcoding's url  -> {"url": "<signed MP3 address>"}
-// Only tracks that offer a progressive MP3 play; a track with HLS only is refused.
+// Most tracks have no progressive MP3; for those the AAC version's HLS playlist is returned (hls_aac.c plays it).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -121,7 +121,7 @@ static void url_encode(const char *in, char *out, size_t cap) {
     out[o] = 0;
 }
 
-int sc_resolve(const char *page, char *out, size_t out_sz, char *title, size_t title_sz) {
+int sc_resolve(const char *page, char *out, size_t out_sz, char *title, size_t title_sz, int *hls) {
     char id[34], enc[1024], req[2048];
     char *json = malloc(JSON_MAX);
     int rc = -1;
@@ -136,6 +136,9 @@ int sc_resolve(const char *page, char *out, size_t out_sz, char *title, size_t t
 
         char auth[768], user[96] = "", name[160] = "", media[512] = "";
         const char *prog = strstr(json, "\"protocol\":\"progressive\"");
+        *hls = !prog;
+        if (!prog) prog = strstr(json, "\"preset\":\"aac_160k\"");
+        if (!prog) prog = strstr(json, "\"preset\":\"aac_96k\"");
         if (!prog || !json_str(json, "track_authorization", auth, sizeof auth)) break;
         for (const char *p = json, *n; (n = strstr(p, "\"url\":\"")) && n < prog; p = n + 1)   /* the last url before it */
             json_str(n, "url", media, sizeof media);

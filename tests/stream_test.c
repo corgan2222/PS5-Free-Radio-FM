@@ -1,6 +1,6 @@
 // Host check of the stream path: opens each address, decodes a few seconds and prints what came out.
 //   cc -DSC_CACHE='"/tmp/sc_client_id.txt"' -DVR_DOH_URL='""' -Isrc/player -o stream_test \
-//      tests/stream_test.c src/player/stream.c src/player/soundcloud.c -lcurl -lpthread -lm
+//      tests/stream_test.c src/player/stream.c src/player/soundcloud.c src/player/hls_aac.c <faad2 objects> -lcurl -lpthread -lm
 //   ./stream_test <address> [more addresses]     exit code 0 = every address gave audio
 #define DR_MP3_IMPLEMENTATION
 #include "../src/third_party/dr_mp3.h"
@@ -12,8 +12,9 @@ int main(int argc, char **argv) {
     int bad = 0;
 #ifdef PS5_TEST   /* on the console: fixed addresses, the result in a file */
     static char *fixed[] = { "", "https://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3", "http://radio.plaza.one/mp3",
-                             "https://soundcloud.com/corgan/fred-the-cat-a2-mukke" };
-    argc = 4; argv = fixed;
+                             "https://soundcloud.com/corgan/fred-the-cat-a2-mukke",
+                             "https://soundcloud.com/jaweniam/jawxn-moodclub-30-11-2025" };
+    argc = 5; argv = fixed;
     mkdir("/data/gta6-fm", 0777);
     if (!freopen("/data/gta6-fm/stream_test.log", "w", stdout)) return 9;
 #endif
