@@ -165,7 +165,7 @@ static int text_ok(uint64_t o, uint64_t *str) {
 #define FIND_CHUNK (256 * 1024)
 #define FIND_LIMIT_S 1500.0
 struct span { uint64_t s, e; };
-static struct { int state, tries, n, i, classes, names; struct span *r; uint64_t at, done; double t0, logged; } F;   /* state 1 = searching */
+static struct { int state, tries, n, i, classes, names, pass, refs; struct span *r; uint64_t at, done, name[8]; double t0, logged; } F;   /* state 1 = searching */
 static uint64_t g_txt = TXT_OBJ;
 static double mono(void) { struct timeval tv; gettimeofday(&tv, NULL); return (double)tv.tv_sec + (double)tv.tv_usec / 1e6; }
 static uint64_t far_from(const struct span *p) { return p->s > TXT_OBJ ? p->s - TXT_OBJ : p->e > TXT_OBJ ? 0 : TXT_OBJ - p->e; }
@@ -185,6 +185,9 @@ static void find_step(void) {
     if (F.state == 0) {
         if (F.tries >= 1) return;
         F.tries++;
+        { uint64_t q[2] = { 0, 0 };
+          int got = rd(TXT_OBJ, q, 16);
+          L("game: the known address %llx reads %s: %llx %llx", (unsigned long long)TXT_OBJ, got ? "fine" : "not at all", (unsigned long long)q[0], (unsigned long long)q[1]); }
         int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_VMMAP, (int)g_pid };
         size_t len = 0;
         if (sysctl(mib, 4, NULL, &len, NULL, 0) || !len) { L("game: the station's text object is not at its usual place and the memory map cannot be read: no text in the wheel"); return; }
@@ -193,11 +196,16 @@ static void find_step(void) {
         if (!map || sysctl(mib, 4, map, &len, NULL, 0)) { free(map); L("game: memory map unreadable, no text in the wheel"); return; }
         F.r = malloc(sizeof(struct span) * 4096);
         F.n = 0;
+        int all = 0, unread = 0;
+        uint64_t top = 0;
         for (size_t at = 0; F.r && at + sizeof(struct kinfo_vmentry) <= len && F.n < 4096;) {
             const struct kinfo_vmentry *e = (const struct kinfo_vmentry *)(map + at);
             if (e->kve_structsize <= 0) break;
+            all++;
+            if (!(e->kve_protection & 1)) unread++;
+            if (e->kve_end > top) top = e->kve_end;
             /* readable data of any size; the game's own image is not where heap objects live */
-            if ((e->kve_protection & 1) && !(e->kve_protection & 4) && e->kve_end > e->kve_start && e->kve_start >= 0x20000000ull)
+            if (!(e->kve_protection & 4) && e->kve_end > e->kve_start && e->kve_start >= 0x20000000ull)
                 F.r[F.n++] = (struct span){ e->kve_start, e->kve_end };
             at += (size_t)e->kve_structsize;
         }
@@ -206,7 +214,8 @@ static void find_step(void) {
         qsort(F.r, (size_t)F.n, sizeof *F.r, by_distance);
         uint64_t total = 0;
         for (int k = 0; k < F.n; k++) total += F.r[k].e - F.r[k].s;
-        F.i = 0; F.at = F.r[0].s; F.done = 0; F.classes = F.names = 0; F.t0 = F.logged = mono(); F.state = 1;
+        F.i = 0; F.at = F.r[0].s; F.done = 0; F.classes = F.names = F.refs = 0; F.pass = 1; F.t0 = F.logged = mono(); F.state = 1;
+        L("game: the memory map has %d areas, %d of them not readable, the highest ends at %llx", all, unread, (unsigned long long)top);
         L("game: the station's text object is not at its usual place: searching %d areas, %llu MB, first %llx..%llx", F.n,
           (unsigned long long)(total >> 20), (unsigned long long)F.r[0].s, (unsigned long long)F.r[0].e);
         return;
@@ -214,7 +223,19 @@ static void find_step(void) {
     double start = mono();
     while (mono() - start < 0.06) {
         if (F.at >= F.r[F.i].e) {
-            if (++F.i >= F.n) { find_end("not found, no text in the wheel"); return; }
+            if (++F.i >= F.n) {
+                if (F.pass == 2 || !F.names) { find_end("not found, no text in the wheel"); return; }
+                F.pass = 2;                       /* nothing of the class holds the name: who points at it? */
+                F.i = 0;
+                for (int j = 0; j < F.names && j < 8; j++) {
+                    unsigned char b[48] = { 0 };
+                    char hex[100] = "";
+                    rd(F.name[j] - 32, b, 48);
+                    for (int x = 0; x < 32; x++) snprintf(hex + x * 3, 4, "%02x ", b[x]);
+                    L("game: before the name at %llx: %s", (unsigned long long)F.name[j], hex);
+                }
+                L("game: second pass, pointers to the name");
+            }
             F.at = F.r[F.i].s;
         }
         uint64_t left = F.r[F.i].e - F.at, n = left < FIND_CHUNK ? left : FIND_CHUNK;
@@ -222,6 +243,17 @@ static void find_step(void) {
             for (uint64_t k = 0; k + 8 <= n; k += 8) {
                 uint64_t v, str;
                 memcpy(&v, buf + k, 8);
+                if (F.pass == 2) {                /* a pointer to the name, or up to 32 bytes before it (a string header) */
+                    for (int j = 0; j < F.names && j < 8; j++) {
+                        if (v > F.name[j] || F.name[j] - v > 32 || F.refs++ >= 24) continue;
+                        uint64_t w[4] = { 0, 0, 0, 0 };
+                        if (k >= 16) memcpy(w, buf + k - 16, 16);
+                        if (k + 24 <= n) memcpy(w + 2, buf + k + 8, 16);
+                        L("game: %llx points at %llx; around it: %llx %llx [.] %llx %llx", (unsigned long long)(F.at + k), (unsigned long long)v,
+                          (unsigned long long)w[0], (unsigned long long)w[1], (unsigned long long)w[2], (unsigned long long)w[3]);
+                    }
+                    continue;
+                }
                 if (v != TXT_CLASS) continue;
                 if (F.classes++ < 12) {           /* what the first few objects of the class say */
                     char s[41] = "";
@@ -240,9 +272,11 @@ static void find_step(void) {
             }
         }
         else memset(buf, 0, n);
-        for (uint64_t k = 0; k + 15 <= n; k++)    /* where the station's name stands, in bytes or in 16-bit characters */
-            if (buf[k] == 'T' && (!memcmp(buf + k, "Thrillbilly Mud", 15) || !memcmp(buf + k, "T\0h\0r\0i\0l\0l\0b\0i", 15)) && F.names++ < 12)
-                L("game: the name stands at %llx (%s)", (unsigned long long)(F.at + k), buf[k + 1] ? "bytes" : "16-bit");
+        for (uint64_t k = 0; F.pass == 1 && k + 15 <= n; k++)    /* where the station's name stands, in bytes or in 16-bit characters */
+            if (buf[k] == 'T' && (!memcmp(buf + k, "Thrillbilly Mud", 15) || !memcmp(buf + k, "T\0h\0r\0i\0l\0l\0b\0i", 15))) {
+                if (F.names < 8) F.name[F.names] = F.at + k;
+                if (F.names++ < 12) L("game: the name stands at %llx (%s)", (unsigned long long)(F.at + k), buf[k + 1] ? "bytes" : "16-bit");
+            }
         F.at += n;
         F.done += n;
     }
