@@ -13,6 +13,7 @@
 // play N, cat N, pause, resume. Pictures come from <data>/covers/<name>.jpg, as the player's SoundCloud sync stores them.
 //
 //   L1 + R1 + right open / close    up / down a track     left / right a page     triangle next folder
+//   up on the first row of a page: the folder row (left / right pick, cross switches, down back to the list)
 //   cross play               square pause / resume  circle close
 //   /data/gta6-fm/radiomenu.log     one line per step
 //
@@ -203,7 +204,8 @@ static void pic_draw(const pic *p, int x0, int y0, int size, int rad, rgb fallba
 // ---------------- what the menu shows ----------------
 typedef struct {
     char now[200]; int paused, vol, elapsed, dur;
-    char cats[12][48]; int ncat, cat;
+    char cats[16][48]; int ncat, cat;
+    int onrow, catsel;                                      /* the folder row has the keys; the folder marked there */
     char names[ROWS][256]; int nnames, first, total, cur;   /* the page of the list that is loaded */
     int sel;                                                /* selected track, index in the list */
 } view;
@@ -254,14 +256,16 @@ static void draw(void) {
 
     /* categories */
     x = 24;
-    for (int i = 0; i < g_v.ncat && x < W - 60; i++) {
+    int from = g_v.onrow ? g_v.catsel : g_v.cat;            /* the row scrolls: the folder before the marked one stays in view */
+    for (int i = from > 0 ? from - 1 : 0; i < g_v.ncat && x < W - 60; i++) {
         int on = i == g_v.cat;
-        chip(g_v.cats[i], x, 276, 20, on ? PINK : DEEP, on ? 255 : 200, on ? NIGHT : DIM, &x);
+        if (g_v.onrow && i == g_v.catsel) rrect(x - 3, 273, (int)text_width(g_v.cats[i], 20) + 30, 38, 19, SUN, 255);
+        chip(g_v.cats[i], x, 276, 20, on ? PINK : DEEP, 255, on ? NIGHT : DIM, &x);
     }
 
     /* tracks */
     for (int i = 0; i < g_v.nnames; i++) {
-        int idx = g_v.first + i, y = LIST_Y + i * ROW_H, sel = idx == g_v.sel, playing = idx == g_v.cur;
+        int idx = g_v.first + i, y = LIST_Y + i * ROW_H, sel = idx == g_v.sel && !g_v.onrow, playing = idx == g_v.cur;
         if (sel) { rrect(14, y, W - 28, ROW_H - 6, 14, HOT, 70); rrect(14, y + 10, 5, ROW_H - 26, 2, PINK, 255); }
         pic_load(&g_row_pic[i], g_v.names[i], 58);
         pic_draw(&g_row_pic[i], 30, y + 6, 58, 9, playing ? HOT : DEEP);
@@ -464,7 +468,7 @@ static int refresh(int force_list) {
         g_v.ncat = 0;
         char *line = r, *nl = strchr(r, '\n');
         g_v.cat = atoi(r);
-        while (nl && g_v.ncat < 12) {
+        while (nl && g_v.ncat < 16) {
             line = nl + 1;
             nl = strchr(line, '\n');
             snprintf(g_v.cats[g_v.ncat++], 48, "%.*s", nl ? (int)(nl - line) : 47, line);
@@ -650,13 +654,32 @@ int main(void) {
             if (!want && open) { open = 0; dirty = 1; }
         }
         if (want && !open) {                                 /* opens once the copy thread runs */
-            if (thread_step()) { open = 1; dirty = 1; refresh(1); g_v.sel = g_v.cur > 0 ? g_v.cur : 0; refresh(1); say("open"); }
+            if (thread_step()) {
+                open = 1; dirty = 1; g_v.onrow = 0;
+                player("direct", NULL, 0);                  /* on foot: the player goes on through the PS5's own audio output */
+                refresh(1); g_v.sel = g_v.cur > 0 ? g_v.cur : 0; refresh(1);
+                say("open");
+            }
             else if (g_thr < 0) want = 0;
         } else if (open) {
             char c[40];
             if (edge & B_CIRCLE) { open = want = 0; dirty = 1; }
+            if (g_v.onrow) {                                 /* the folder row */
+                if ((edge & B_RIGHT) && g_v.catsel + 1 < g_v.ncat) { g_v.catsel++; dirty = 1; }
+                if ((edge & B_LEFT) && g_v.catsel > 0) { g_v.catsel--; dirty = 1; }
+                if (edge & B_DOWN) { g_v.onrow = 0; dirty = 1; }
+                if ((edge & B_CROSS) && g_v.catsel != g_v.cat) {
+                    snprintf(c, sizeof c, "cat %d", g_v.catsel); player(c, NULL, 0);
+                    g_v.sel = 0; g_v.nnames = 0; poll_at = 0; usleep(300000);
+                }
+                edge &= ~(B_CROSS | B_UP | B_DOWN | B_LEFT | B_RIGHT);
+            }
             if ((edge & B_DOWN) && g_v.sel + 1 < g_v.total) { g_v.sel++; dirty = 1; }
-            if ((edge & B_UP) && g_v.sel > 0) { g_v.sel--; dirty = 1; }
+            if (edge & B_UP) {
+                if (g_v.sel % ROWS == 0) { g_v.onrow = 1; g_v.catsel = g_v.cat; }   /* above the first row: the folders */
+                else g_v.sel--;
+                dirty = 1;
+            }
             if (edge & B_RIGHT) { g_v.sel = g_v.sel + ROWS < g_v.total ? g_v.sel + ROWS : g_v.total - 1; dirty = 1; }
             if (edge & B_LEFT) { g_v.sel = g_v.sel >= ROWS ? g_v.sel - ROWS : 0; dirty = 1; }
             if (g_v.sel < 0) g_v.sel = 0;
