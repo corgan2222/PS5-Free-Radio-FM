@@ -1,0 +1,537 @@
+// radiomenu: the radio's in-game menu, drawn into the picture of a frame-generation mod through its fm_bridge.
+//
+// The mod (ps5-mvfg with the bridge, see its native/m3b3/fmradio.inc) keeps a block in the game's memory with two
+// picture buffers and the pad's buttons. This payload draws a 512 x 1024 picture (premultiplied RGBA8, in the display
+// buffers' tile order, plus one alpha byte per texel), writes it into the buffer that is not shown, and then points
+// the block at it. While the menu is open the mod gives the game no buttons.
+//
+// The menu talks to the radio player over its control port (UDP 127.0.0.1:9112): status, mode, cats, names <first>,
+// play N, cat N, mode x. Pictures come from <data>/covers/<name>.jpg, as the player's SoundCloud sync stores them.
+//
+//   L3 + R3 open / close     up / down a track     left / right a page     L1 / R1 category
+//   cross play               square play mode      circle close
+//
+// Host preview:  cc -DHOST -Isrc/third_party -o menu src/menu/radiomenu.c -lm && ./menu <covers dir> out.ppm
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define STB_TRUETYPE_IMPLEMENTATION
+#define STBTT_STATIC
+#include "stb_truetype.h"
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_PNG
+#define STBI_NO_STDIO
+#define STB_IMAGE_STATIC
+#include "stb_image.h"
+#include "../player/font_roboto.h"
+
+#define W 512
+#define H 1024
+#define TILE_TEXELS 16384u
+#define ROWS 8
+#define ROW_H 76
+#define LIST_Y 330
+
+// ---------------- canvas: premultiplied RGBA8, R in the low byte ----------------
+static uint32_t g_canvas[W * H];
+typedef struct { uint8_t r, g, b; } rgb;
+static const rgb NIGHT = { 20, 10, 38 }, DEEP = { 44, 20, 78 }, PINK = { 255, 79, 163 }, HOT = { 255, 46, 136 },
+                 ORANGE = { 255, 154, 60 }, SUN = { 255, 209, 102 }, TEAL = { 45, 226, 230 }, INK = { 255, 243, 251 },
+                 DIM = { 201, 179, 230 };
+
+static void px(int x, int y, rgb c, unsigned a) {            /* source over, a = 0..255 */
+    if ((unsigned)x >= W || (unsigned)y >= H || !a) return;
+    uint32_t d = g_canvas[y * W + x];
+    unsigned ia = 255 - a;
+    unsigned r = (c.r * a + (d & 0xFF) * ia + 127) / 255, g = (c.g * a + ((d >> 8) & 0xFF) * ia + 127) / 255,
+             b = (c.b * a + ((d >> 16) & 0xFF) * ia + 127) / 255, o = a + ((d >> 24) * ia + 127) / 255;
+    g_canvas[y * W + x] = r | g << 8 | b << 16 | (o > 255 ? 255 : o) << 24;
+}
+
+/* A filled rectangle with rounded corners (radius 0 = square), edges smoothed over one pixel. */
+static void rrect(int x0, int y0, int w, int h, int rad, rgb c, unsigned a) {
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            float cov = 1;
+            int cx = x < rad ? rad : x >= w - rad ? w - rad - 1 : x, cy = y < rad ? rad : y >= h - rad ? h - rad - 1 : y;
+            if (cx != x && cy != y) {
+                float d = sqrtf((float)((x - cx) * (x - cx) + (y - cy) * (y - cy)));
+                cov = (float)rad + 0.5f - d;
+                cov = cov < 0 ? 0 : cov > 1 ? 1 : cov;
+            }
+            px(x0 + x, y0 + y, c, (unsigned)((float)a * cov));
+        }
+}
+static void frame(int x0, int y0, int w, int h, int rad, int t, rgb c, unsigned a, rgb in, unsigned ia) {
+    rrect(x0, y0, w, h, rad, c, a);
+    for (int y = t; y < h - t; y++)                         /* cut the inside out again, then fill it */
+        for (int x = t; x < w - t; x++) g_canvas[(y0 + y) * W + x0 + x] = 0;
+    rrect(x0 + t, y0 + t, w - 2 * t, h - 2 * t, rad > t ? rad - t : 0, in, ia);
+}
+
+// ---------------- text ----------------
+static stbtt_fontinfo g_font;
+static unsigned utf8(const char **s) {
+    const unsigned char *p = (const unsigned char *)*s;
+    unsigned c = *p++;
+    if (c >= 0xF0 && p[0] && p[1] && p[2]) { c = (c & 7) << 18 | (p[0] & 63) << 12 | (p[1] & 63) << 6 | (p[2] & 63); p += 3; }
+    else if (c >= 0xE0 && p[0] && p[1]) { c = (c & 15) << 12 | (p[0] & 63) << 6 | (p[1] & 63); p += 2; }
+    else if (c >= 0xC0 && p[0]) { c = (c & 31) << 6 | (p[0] & 63); p += 1; }
+    *s = (const char *)p;
+    return c;
+}
+static float text_width(const char *s, float size) {
+    float sc = stbtt_ScaleForPixelHeight(&g_font, size), w = 0;
+    while (*s) {
+        int adv, lsb;
+        stbtt_GetCodepointHMetrics(&g_font, (int)utf8(&s), &adv, &lsb);
+        w += (float)adv * sc;
+    }
+    return w;
+}
+/* Draws s with its top at y. Returns the x after the last glyph. */
+static int text(const char *s, int x, int y, float size, rgb c, unsigned a) {
+    float sc = stbtt_ScaleForPixelHeight(&g_font, size), pen = (float)x;
+    int asc, desc, gap;
+    stbtt_GetFontVMetrics(&g_font, &asc, &desc, &gap);
+    int base = y + (int)((float)asc * sc);
+    while (*s) {
+        int cp = (int)utf8(&s), adv, lsb, gw, gh, xo, yo;
+        unsigned char *bm = stbtt_GetCodepointBitmap(&g_font, sc, sc, cp, &gw, &gh, &xo, &yo);
+        if (bm) {
+            for (int j = 0; j < gh; j++)
+                for (int i = 0; i < gw; i++) px((int)pen + xo + i, base + yo + j, c, bm[j * gw + i] * a / 255);
+            stbtt_FreeBitmap(bm, NULL);
+        }
+        stbtt_GetCodepointHMetrics(&g_font, cp, &adv, &lsb);
+        pen += (float)adv * sc;
+    }
+    return (int)pen;
+}
+/* Copies s into out, cut at a character boundary with "..." when it is wider than maxw. */
+static void fit(const char *s, float size, float maxw, char *out, size_t cap) {
+    snprintf(out, cap, "%s", s);
+    if (text_width(out, size) <= maxw) return;
+    size_t n = strlen(out);
+    while (n > 1) {
+        do n--; while (n > 0 && ((unsigned char)out[n] & 0xC0) == 0x80);
+        if (n + 4 > cap) continue;
+        memcpy(out + n, "...", 4);
+        if (text_width(out, size) <= maxw) return;
+    }
+}
+
+// ---------------- pictures ----------------
+typedef struct { char name[256]; int size, ok; uint32_t *px; } pic;
+static char g_covers[256] = "/data/gta6-fm/covers";
+
+static void file_name(char *s) {                            /* the same replacements the player makes for file names */
+    for (; *s; s++)
+        if (*s == '/' || *s == '\\' || *s == ':' || *s == '*' || *s == '?' || *s == '"' || *s == '<' || *s == '>' || *s == '|') *s = '_';
+}
+/* Loads <covers>/<name>.jpg (or .png) scaled to size x size into p, unless p already holds it. */
+static void pic_load(pic *p, const char *name, int size) {
+    if (p->size == size && !strcmp(p->name, name)) return;
+    snprintf(p->name, sizeof p->name, "%s", name);
+    p->size = size;
+    p->ok = 0;
+    if (!p->px && !(p->px = malloc(128 * 128 * 4))) return;
+    char safe[256], path[600];
+    snprintf(safe, sizeof safe, "%s", name);
+    file_name(safe);
+    static const char *const ext[] = { ".jpg", ".png", NULL };
+    for (int e = 0; ext[e] && !p->ok; e++) {
+        snprintf(path, sizeof path, "%s/%s%s", g_covers, safe, ext[e]);
+        FILE *f = fopen(path, "rb");
+        if (!f) continue;
+        fseek(f, 0, SEEK_END);
+        long n = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        unsigned char *raw = n > 0 && n < (8 << 20) ? malloc((size_t)n) : NULL;
+        int w = 0, h = 0, ch = 0;
+        unsigned char *img = raw && fread(raw, 1, (size_t)n, f) == (size_t)n ? stbi_load_from_memory(raw, (int)n, &w, &h, &ch, 3) : NULL;
+        fclose(f);
+        free(raw);
+        if (!img) continue;
+        int side = w < h ? w : h, ox = (w - side) / 2, oy = (h - side) / 2;   /* centre square, box filter down */
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++) {
+                int x0 = ox + x * side / size, x1 = ox + (x + 1) * side / size, y0 = oy + y * side / size, y1 = oy + (y + 1) * side / size;
+                if (x1 <= x0) x1 = x0 + 1;
+                if (y1 <= y0) y1 = y0 + 1;
+                unsigned r = 0, g = 0, b = 0, cnt = 0;
+                for (int yy = y0; yy < y1; yy++)
+                    for (int xx = x0; xx < x1; xx++) { const unsigned char *q = img + (yy * w + xx) * 3; r += q[0]; g += q[1]; b += q[2]; cnt++; }
+                p->px[y * size + x] = (r / cnt) | (g / cnt) << 8 | (b / cnt) << 16;
+            }
+        stbi_image_free(img);
+        p->ok = 1;
+    }
+}
+/* The picture with rounded corners, or a placeholder tile when there is none. */
+static void pic_draw(const pic *p, int x0, int y0, int size, int rad, rgb fallback) {
+    for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++) {
+            int cx = x < rad ? rad : x >= size - rad ? size - rad - 1 : x, cy = y < rad ? rad : y >= size - rad ? size - rad - 1 : y;
+            float cov = 1;
+            if (cx != x && cy != y) {
+                cov = (float)rad + 0.5f - sqrtf((float)((x - cx) * (x - cx) + (y - cy) * (y - cy)));
+                cov = cov < 0 ? 0 : cov > 1 ? 1 : cov;
+            }
+            rgb c = fallback;
+            if (p && p->ok && p->size == size) { uint32_t v = p->px[y * size + x]; c.r = v & 0xFF; c.g = (v >> 8) & 0xFF; c.b = (v >> 16) & 0xFF; }
+            px(x0 + x, y0 + y, c, (unsigned)(255.0f * cov));
+        }
+    if (!p || !p->ok) {                                      /* placeholder: three bars */
+        int u = size / 8;
+        rrect(x0 + 2 * u, y0 + 4 * u, u, 2 * u, 2, INK, 200);
+        rrect(x0 + 7 * u / 2, y0 + 2 * u, u, 4 * u, 2, INK, 200);
+        rrect(x0 + 5 * u, y0 + 3 * u, u, 3 * u, 2, INK, 200);
+    }
+}
+
+// ---------------- what the menu shows ----------------
+typedef struct {
+    char now[200]; int paused, vol, mode_custom;
+    char cats[12][48]; int ncat, cat;
+    char names[ROWS][256]; int nnames, first, total, cur;   /* the page of the list that is loaded */
+    int sel;                                                /* selected track, index in the list */
+} view;
+static view g_v;
+static pic g_now_pic, g_row_pic[ROWS];
+
+static void chip(const char *s, int x, int y, float size, rgb bg, unsigned ba, rgb fg, int *x_after) {
+    int w = (int)text_width(s, size) + 24, h = (int)size + 12;
+    rrect(x, y, w, h, h / 2, bg, ba);
+    text(s, x + 12, y + 5, size, fg, 255);
+    if (x_after) *x_after = x + w + 8;
+}
+
+static void draw(void) {
+    char t[300];
+    memset(g_canvas, 0, sizeof g_canvas);
+    frame(0, 0, W, H, 28, 3, HOT, 255, NIGHT, 236);
+
+    /* header */
+    text("VICE CITY", 28, 26, 22, TEAL, 255);
+    int x = text("RADIO", 26, 44, 60, INK, 255);
+    text("FM", x + 10, 44, 60, SUN, 255);
+    const char *mode = g_v.mode_custom ? "ON CUSTOM" : "ALWAYS";
+    chip(mode, W - 40 - (int)text_width(mode, 18), 34, 18, g_v.mode_custom ? SUN : DEEP, 255, g_v.mode_custom ? NIGHT : DIM, NULL);
+
+    /* on air */
+    rrect(20, 124, W - 40, 132, 18, DEEP, 235);
+    pic_load(&g_now_pic, g_v.now, 104);
+    pic_draw(&g_now_pic, 34, 138, 104, 14, HOT);
+    text(g_v.paused ? "PAUSED" : "ON AIR", 154, 140, 17, g_v.paused ? DIM : PINK, 255);
+    {   /* the title on up to two lines, broken at a space */
+        char a[300], b[300] = "";
+        snprintf(a, sizeof a, "%s", g_v.now[0] ? g_v.now : "Nothing playing");
+        float maxw = (float)(W - 154 - 34);
+        if (text_width(a, 26) > maxw) {
+            size_t cut = strlen(a);
+            while (cut > 0 && (a[cut] != ' ' || text_width((a[cut] = 0, a), 26) > maxw)) { a[cut] = g_v.now[cut]; cut--; }
+            if (cut > 0) snprintf(b, sizeof b, "%s", g_v.now + cut + 1); else snprintf(a, sizeof a, "%s", g_v.now);
+        }
+        fit(a, 26, maxw, t, sizeof t);
+        text(t, 154, 164, 26, INK, 255);
+        if (b[0]) { fit(b, 26, maxw, t, sizeof t); text(t, 154, 196, 26, INK, 255); }
+    }
+    snprintf(t, sizeof t, "Volume %d", g_v.vol);
+    text(t, 154, 230, 17, DIM, 255);
+
+    /* categories */
+    x = 24;
+    for (int i = 0; i < g_v.ncat && x < W - 60; i++) {
+        int on = i == g_v.cat;
+        chip(g_v.cats[i], x, 276, 20, on ? PINK : DEEP, on ? 255 : 200, on ? NIGHT : DIM, &x);
+    }
+
+    /* tracks */
+    for (int i = 0; i < g_v.nnames; i++) {
+        int idx = g_v.first + i, y = LIST_Y + i * ROW_H, sel = idx == g_v.sel, playing = idx == g_v.cur;
+        if (sel) { rrect(14, y, W - 28, ROW_H - 6, 14, HOT, 70); rrect(14, y + 10, 5, ROW_H - 26, 2, PINK, 255); }
+        pic_load(&g_row_pic[i], g_v.names[i], 58);
+        pic_draw(&g_row_pic[i], 30, y + 6, 58, 9, playing ? HOT : DEEP);
+        fit(g_v.names[i], 23, (float)(W - 104 - (playing ? 64 : 30)), t, sizeof t);
+        text(t, 104, y + 9, 23, sel ? INK : DIM, 255);
+        snprintf(t, sizeof t, "%d", idx + 1);
+        text(t, 104, y + 40, 16, playing ? SUN : DIM, playing ? 255 : 150);
+        if (playing) for (int k = 0; k < 3; k++) rrect(W - 62 + k * 10, y + 22 + (k == 1 ? 0 : 10), 6, k == 1 ? 26 : 16, 2, k == 1 ? SUN : ORANGE, 255);
+    }
+    if (!g_v.nnames) text(g_v.total ? "Loading..." : "The radio player is not running", 34, LIST_Y + 20, 22, DIM, 255);
+
+    /* footer */
+    rrect(24, H - 64, W - 48, 2, 1, PINK, 120);
+    if (g_v.total > 0) {
+        snprintf(t, sizeof t, "%d / %d", g_v.sel + 1, g_v.total);
+        text(t, W - 28 - (int)text_width(t, 17), H - 50, 17, SUN, 255);
+    }
+    text("X play    L1 R1 category    [ ] mode    O close", 28, H - 50, 17, DIM, 255);
+}
+
+// ---------------- tile order ----------------
+static uint32_t g_dx[128], g_dy[128];
+static void tile_init(void) {                               /* the display buffers' 64 KiB tile layout (128 x 128 texels) */
+    for (uint32_t i = 0; i < 128; i++) {
+        g_dx[i] = ((i << 2) & 0x0Cu) ^ ((i << 5) & 0x380u) ^ ((i << 4) & 0x400u) ^ ((i << 6) & 0x800u) ^ ((i << 9) & 0xA000u);
+        g_dy[i] = ((i << 4) & 0x70u) ^ ((i << 5) & 0xF00u) ^ ((i << 9) & 0x1000u) ^ ((i << 8) & 0x4000u);
+    }
+}
+static uint32_t tile_index(uint32_t x, uint32_t y) {
+    return ((y >> 7) * (W / 128) + (x >> 7)) * TILE_TEXELS + ((g_dx[x & 127] ^ g_dy[y & 127]) >> 2);
+}
+static void to_tiles(uint32_t *col, uint8_t *alpha) {
+    for (uint32_t y = 0; y < H; y++)
+        for (uint32_t x = 0; x < W; x++) {
+            uint32_t v = g_canvas[y * W + x], i = tile_index(x, y);
+            col[i] = v;
+            alpha[i] = (uint8_t)(v >> 24);
+        }
+}
+
+#ifdef HOST
+// ---------------- preview on a PC ----------------
+int main(int argc, char **argv) {
+    if (argc < 3 || !stbtt_InitFont(&g_font, g_font_roboto, 0)) return 2;
+    snprintf(g_covers, sizeof g_covers, "%s", argv[1]);
+    snprintf(g_v.now, sizeof g_v.now, "Sven Gordon - Grooveable");
+    g_v.vol = 35; g_v.mode_custom = 1;
+    const char *cats[] = { "All", "Favorites", "Radio", "SoundCloud" };
+    for (int i = 0; i < 4; i++) snprintf(g_v.cats[i], 48, "%s", cats[i]);
+    g_v.ncat = 4; g_v.cat = 3;
+    FILE *l = argc > 3 ? fopen(argv[3], "r") : NULL;        /* a soundcloud.list for real names */
+    char line[768];
+    while (l && g_v.nnames < ROWS && fgets(line, sizeof line, l)) {
+        char *eq = strstr(line, "=http");
+        if (eq) { *eq = 0; snprintf(g_v.names[g_v.nnames++], 256, "%s", line); }
+    }
+    if (l) fclose(l);
+    if (!g_v.nnames) { snprintf(g_v.names[0], 256, "Sven Gordon - Grooveable"); g_v.nnames = 1; }
+    g_v.first = 0; g_v.total = 600; g_v.cur = 2; g_v.sel = 3;
+    if (g_v.nnames > 2) snprintf(g_v.now, sizeof g_v.now, "%s", g_v.names[2]);
+    draw();
+
+    /* the tile conversion must place every pixel exactly once */
+    static uint32_t col[W * H]; static uint8_t alpha[W * H], seen[W * H];
+    tile_init();
+    to_tiles(col, alpha);
+    for (uint32_t y = 0; y < H; y++) for (uint32_t x = 0; x < W; x++) { uint32_t i = tile_index(x, y); if (i >= W * H || seen[i]++) return 3; }
+
+    FILE *f = fopen(argv[2], "wb");                         /* over a mid-grey "game" so the transparency shows */
+    fprintf(f, "P6\n%d %d\n255\n", W, H);
+    for (int i = 0; i < W * H; i++) {
+        uint32_t v = g_canvas[i]; unsigned ia = 255 - (v >> 24);
+        fputc((int)((v & 0xFF) + 96 * ia / 255), f); fputc((int)(((v >> 8) & 0xFF) + 110 * ia / 255), f); fputc((int)(((v >> 16) & 0xFF) + 120 * ia / 255), f);
+    }
+    fclose(f);
+    puts("ok");
+    return 0;
+}
+
+#else
+// ---------------- on the PS5 ----------------
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/param.h>
+#include <sys/socket.h>
+#include <sys/sysctl.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <sys/user.h>
+#include <unistd.h>
+#include <ps5/mdbg.h>
+#include "../player/fm_bridge.h"
+
+#define BASE 0x400000ULL
+#define B_L3 0x2u
+#define B_R3 0x4u
+#define B_UP 0x10u
+#define B_RIGHT 0x20u
+#define B_DOWN 0x40u
+#define B_LEFT 0x80u
+#define B_L1 0x400u
+#define B_R1 0x800u
+#define B_CIRCLE 0x2000u
+#define B_CROSS 0x4000u
+#define B_SQUARE 0x8000u
+#define TX0 25u   /* the panel's first tile column of 30: right edge, one tile free */
+#define TY0 4u    /* and its first tile row of 17 */
+
+static pid_t g_pid = -1;
+static FILE *g_log;
+static void say(const char *s) { if (g_log) { fprintf(g_log, "%ld %s\n", (long)time(NULL), s); fflush(g_log); } }
+
+static pid_t game_pid(void) {
+    int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_PROC };
+    size_t size = 0;
+    if (sysctl(mib, 3, NULL, &size, NULL, 0) != 0 || size == 0) return -1;
+    size += size / 4;
+    unsigned char *buf = malloc(size);
+    if (!buf) return -1;
+    pid_t pid = -1;
+    if (sysctl(mib, 3, buf, &size, NULL, 0) == 0) {
+        size_t stride = (size_t)((const struct kinfo_proc *)buf)->ki_structsize;
+        for (size_t at = 0; stride && at + stride <= size; at += stride) {
+            const struct kinfo_proc *p = (const struct kinfo_proc *)(buf + at);
+            if (strncmp(p->ki_comm, "eboot.bin", COMMLEN) == 0) { pid = p->ki_pid; break; }
+        }
+    }
+    free(buf);
+    return pid;
+}
+static int rd(uint64_t a, void *o, size_t n) { return g_pid > 0 && mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
+static int wr(uint64_t a, const void *i, size_t n) {
+    const uint8_t *p = i;
+    for (size_t o = 0; o < n;) {                            /* in pieces: one call for megabytes may be refused */
+        size_t k = n - o > 262144 ? 262144 : n - o;
+        if (g_pid <= 0 || mdbg_copyin(g_pid, p + o, (intptr_t)(a + o), k) != 0) return 0;
+        o += k;
+    }
+    return 1;
+}
+static uint64_t now_ms(void) { struct timeval tv; gettimeofday(&tv, NULL); return (uint64_t)tv.tv_sec * 1000 + (uint64_t)tv.tv_usec / 1000; }
+
+static int player(const char *cmd, char *reply, size_t cap) {
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) return -1;
+    struct sockaddr_in to;
+    memset(&to, 0, sizeof to);
+    to.sin_family = AF_INET;
+    to.sin_port = htons(9112);
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sendto(s, cmd, strlen(cmd), 0, (struct sockaddr *)&to, sizeof to);
+    int n = 0;
+    if (reply && cap > 1) {
+        struct timeval tv = { 0, 200 * 1000 };
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        n = (int)recv(s, reply, cap - 1, 0);
+        reply[n > 0 ? n : 0] = 0;
+    }
+    close(s);
+    return n;
+}
+
+/* Fills the view from the player. Returns 1 when something on screen changed. */
+static int refresh(int force_list) {
+    static view old;
+    char r[2400];
+    if (player("status", r, sizeof r) > 0) {
+        char st[16] = ""; int vol = 0, off = 0, cur = 0, total = 0;
+        if (sscanf(r, "%15s %d/%d vol %d %n", st, &cur, &total, &vol, &off) >= 4 && off > 0) {
+            snprintf(g_v.now, sizeof g_v.now, "%s", r + off);
+            g_v.vol = vol; g_v.paused = !strcmp(st, "paused"); g_v.cur = cur - 1; g_v.total = total;
+        }
+    } else { g_v.total = 0; g_v.nnames = 0; snprintf(g_v.now, sizeof g_v.now, "The radio player is not running"); }
+    if (player("mode", r, sizeof r) > 0) g_v.mode_custom = !strncmp(r, "custom", 6);
+    if (player("cats", r, sizeof r) > 0) {
+        g_v.ncat = 0;
+        char *line = r, *nl = strchr(r, '\n');
+        g_v.cat = atoi(r);
+        while (nl && g_v.ncat < 12) {
+            line = nl + 1;
+            nl = strchr(line, '\n');
+            snprintf(g_v.cats[g_v.ncat++], 48, "%.*s", nl ? (int)(nl - line) : 47, line);
+        }
+    }
+    if (g_v.sel >= g_v.total) g_v.sel = g_v.total ? g_v.total - 1 : 0;
+    int first = g_v.sel - g_v.sel % ROWS;
+    if (force_list || first != g_v.first || !g_v.nnames) {
+        char c[32];
+        snprintf(c, sizeof c, "names %d", first);
+        g_v.nnames = 0;
+        g_v.first = first;
+        if (g_v.total && player(c, r, sizeof r) > 0)
+            for (char *line = r, *nl; line && *line && g_v.nnames < ROWS; line = nl ? nl + 1 : NULL) {
+                nl = strchr(line, '\n');
+                snprintf(g_v.names[g_v.nnames++], 256, "%.*s", nl ? (int)(nl - line) : 255, line);
+            }
+    }
+    int changed = memcmp(&old, &g_v, sizeof g_v) != 0;
+    old = g_v;
+    return changed;
+}
+
+int main(void) {
+    g_log = fopen("/data/gta6-fm/menu.log", "w");
+    if (!stbtt_InitFont(&g_font, g_font_roboto, 0)) { say("font failed"); return 1; }
+    tile_init();
+    static uint32_t col[W * H];
+    static uint8_t alpha[W * H];
+    struct fm_bridge b;
+    uint64_t bridge = BASE + FM_BRIDGE_OFF, seq = 0, pid_at = 0, drawn_at = 0, poll_at = 0;
+    uint32_t prev = 0;
+    int open = 0, back = 0, have = 0, dirty = 0, repeat_at = 0;
+    say("radiomenu v1");
+    for (;;) {
+        uint64_t now = now_ms();
+        if (now - pid_at > 3000) {
+            pid_at = now;
+            pid_t p = game_pid();
+            if (p != g_pid) { g_pid = p; have = 0; open = 0; say(p > 0 ? "game found" : "no game"); }
+        }
+        if (g_pid <= 0 || !rd(bridge, &b, sizeof b) || b.magic != FM_BRIDGE_MAGIC || !b.buf_va[0] || !b.buf_va[1] ||
+            b.buf_bytes < (uint64_t)(W * H * 5)) {
+            if (have) say("bridge gone");
+            have = 0; open = 0;
+            usleep(500000);
+            continue;
+        }
+        if (!have) { have = 1; seq = b.fm_seq; say("bridge found"); }
+
+        /* pad */
+        uint32_t btn = b.pad_buttons, edge = btn & ~prev;
+        int combo = (btn & (B_L3 | B_R3)) == (B_L3 | B_R3), was = (prev & (B_L3 | B_R3)) == (B_L3 | B_R3);
+        if (btn & (B_UP | B_DOWN)) { if (edge & (B_UP | B_DOWN)) repeat_at = (int)(now + 350); else if ((int)now > repeat_at) { edge |= btn & (B_UP | B_DOWN); repeat_at = (int)(now + 90); } }
+        prev = btn;
+        if (combo && !was && !b.mvfg_menu_open) { open = !open; dirty = 1; if (open) { refresh(1); g_v.sel = g_v.cur > 0 ? g_v.cur : 0; refresh(1); } say(open ? "open" : "close"); }
+        else if (open) {
+            char c[40];
+            if (edge & B_CIRCLE) { open = 0; dirty = 1; }
+            if ((edge & B_DOWN) && g_v.sel + 1 < g_v.total) { g_v.sel++; dirty = 1; }
+            if ((edge & B_UP) && g_v.sel > 0) { g_v.sel--; dirty = 1; }
+            if (edge & B_RIGHT) { g_v.sel = g_v.sel + ROWS < g_v.total ? g_v.sel + ROWS : g_v.total - 1; dirty = 1; }
+            if (edge & B_LEFT) { g_v.sel = g_v.sel >= ROWS ? g_v.sel - ROWS : 0; dirty = 1; }
+            if (g_v.sel < 0) g_v.sel = 0;
+            if (edge & B_CROSS) { snprintf(c, sizeof c, "play %d", g_v.sel); player(c, NULL, 0); poll_at = 0; }
+            if ((edge & (B_L1 | B_R1)) && g_v.ncat > 0) {
+                int k = (g_v.cat + ((edge & B_R1) ? 1 : g_v.ncat - 1)) % g_v.ncat;
+                snprintf(c, sizeof c, "cat %d", k); player(c, NULL, 0);
+                g_v.sel = 0; g_v.nnames = 0; poll_at = 0; usleep(300000);
+            }
+            if (edge & B_SQUARE) { player(g_v.mode_custom ? "mode always" : "mode custom", NULL, 0); poll_at = 0; }
+            if (dirty || now - poll_at > 1500) { poll_at = now; if (refresh(0)) dirty = 1; }
+        }
+
+        /* picture */
+        if (open && dirty) {
+            draw();
+            to_tiles(col, alpha);
+            back = b.fm_col_va == b.buf_va[0] ? 1 : 0;
+            if (wr(b.buf_va[back], col, sizeof col) && wr(b.buf_va[back] + FM_COL_BYTES, alpha, sizeof alpha)) {
+                b.fm_tx0 = TX0; b.fm_ty0 = TY0; b.fm_tw = W / 128; b.fm_th = H / 128;
+                b.fm_col_va = b.buf_va[back]; b.fm_alpha_va = b.buf_va[back] + FM_COL_BYTES;
+                b.fm_alpha = 1.0f; b.fm_hdr = 0; b.fm_active = 1; b.fm_menu_open = 1; b.fm_magic = FM_LAYER_MAGIC; b.fm_seq = ++seq;
+                wr(bridge + __builtin_offsetof(struct fm_bridge, fm_magic), &b.fm_magic, sizeof b - __builtin_offsetof(struct fm_bridge, fm_magic));
+                drawn_at = now;
+            } else say("picture write failed");
+            dirty = 0;
+        } else if (open && now - drawn_at > 300) {           /* still here: the mod gives the pad back after a second of silence */
+            b.fm_seq = ++seq;
+            wr(bridge + __builtin_offsetof(struct fm_bridge, fm_seq), &b.fm_seq, 8);
+            drawn_at = now;
+        } else if (!open && dirty) {
+            uint32_t off[2] = { 0, 0 };                      /* fm_active, fm_menu_open */
+            wr(bridge + __builtin_offsetof(struct fm_bridge, fm_active), off, 8);
+            b.fm_seq = ++seq;
+            wr(bridge + __builtin_offsetof(struct fm_bridge, fm_seq), &b.fm_seq, 8);
+            dirty = 0;
+        }
+        usleep(open ? 16000 : 50000);
+    }
+}
+#endif
