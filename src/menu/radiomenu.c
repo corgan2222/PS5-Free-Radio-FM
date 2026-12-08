@@ -8,7 +8,7 @@
 // The menu talks to the radio player over its control port (UDP 127.0.0.1:9112): status, mode, cats, names <first>,
 // play N, cat N, mode x. Pictures come from <data>/covers/<name>.jpg, as the player's SoundCloud sync stores them.
 //
-//   L3 + R3 open / close     up / down a track     left / right a page     L1 / R1 category
+//   L1 + R2 + left open / close     up / down a track     left / right a page     L1 / R1 category
 //   cross play               square play mode      circle close
 //
 // Host preview:  cc -DHOST -Isrc/third_party -o menu src/menu/radiomenu.c -lm && ./menu <covers dir> out.ppm
@@ -271,7 +271,7 @@ static void draw(void) {
         snprintf(t, sizeof t, "%d / %d", g_v.sel + 1, g_v.total);
         text(t, W - 28 - (int)text_width(t, 17), H - 50, 17, SUN, 255);
     }
-    text("X play    L1 R1 category    [ ] mode    O close", 28, H - 50, 17, DIM, 255);
+    text("X play   L1 R1 category   [ ] mode   O close", 28, H - 50, 17, DIM, 255);
 }
 
 // ---------------- tile order ----------------
@@ -344,6 +344,7 @@ int main(int argc, char **argv) {
 #include <sys/types.h>
 #include <sys/user.h>
 #include <unistd.h>
+#include <ps5/kernel.h>
 #include <ps5/mdbg.h>
 #include "../player/fm_bridge.h"
 
@@ -354,6 +355,7 @@ int main(int argc, char **argv) {
 #define B_RIGHT 0x20u
 #define B_DOWN 0x40u
 #define B_LEFT 0x80u
+#define B_R2 0x200u
 #define B_L1 0x400u
 #define B_R1 0x800u
 #define B_CIRCLE 0x2000u
@@ -385,12 +387,48 @@ static pid_t game_pid(void) {
     return pid;
 }
 static int rd(uint64_t a, void *o, size_t n) { return g_pid > 0 && mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
-static int wr(uint64_t a, const void *i, size_t n) {
-    const uint8_t *p = i;
-    for (size_t o = 0; o < n;) {                            /* in pieces: one call for megabytes may be refused */
-        size_t k = n - o > 262144 ? 262144 : n - o;
-        if (g_pid <= 0 || mdbg_copyin(g_pid, p + o, (intptr_t)(a + o), k) != 0) return 0;
-        o += k;
+static int wr(uint64_t a, const void *i, size_t n) { return g_pid > 0 && mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0; }
+
+/* Writing where the debugger call refuses (the mod's picture buffers are graphics memory): through the game's page
+   table to the physical page, and that through the kernel's direct map. */
+static uint64_t g_dmap, g_cr3;
+static int pt_init(void) {
+    intptr_t proc = kernel_get_proc(g_pid);
+    uint64_t d[2];
+    g_cr3 = 0;
+    if (!proc || !KERNEL_OFFSET_VMSPACE_VM_PMAP) return 0;
+    uint64_t vms = (uint64_t)kernel_getlong(proc + KERNEL_OFFSET_PROC_P_VMSPACE);
+    if (!vms || kernel_copyout((intptr_t)(vms + KERNEL_OFFSET_VMSPACE_VM_PMAP + 32), d, sizeof d)) return 0;
+    g_dmap = d[0] - d[1];                                   /* pm_pml4 (virtual) - pm_cr3 (physical) */
+    g_cr3 = d[1];
+    return g_cr3 != 0;
+}
+/* The physical address of va; *lim gets the end of its page. -1 when it is not mapped. */
+static uint64_t v2p(uint64_t va, uint64_t *lim) {
+    uint64_t e = g_cr3 & 0x000ffffffffff000ull;
+    for (int sh = 39; sh >= 12; sh -= 9) {
+        e = (uint64_t)kernel_getlong((intptr_t)(g_dmap + e + ((va >> sh) & 0x1ff) * 8));
+        if (!(e & 1)) return (uint64_t)-1;
+        if ((e & 0x80) || sh == 12) {                       /* a large page, or the last level */
+            e &= (1ull << 52) - (1ull << sh);
+            e |= va & ((1ull << sh) - 1);
+            *lim = (e | ((1ull << sh) - 1)) + 1;
+            return e;
+        }
+        e &= 0x000ffffffffff000ull;
+    }
+    return (uint64_t)-1;
+}
+static int pt_write(uint64_t va, const void *buf, size_t len) {
+    const uint8_t *p = buf;
+    if (!g_cr3 && !pt_init()) return 0;
+    while (len) {
+        uint64_t lim = 0, pa = v2p(va, &lim);
+        if (pa == (uint64_t)-1 || lim <= pa) return 0;
+        size_t c = (size_t)(lim - pa);
+        if (c > len) c = len;
+        if (kernel_copyin(p, (intptr_t)(g_dmap + pa), c)) return 0;
+        va += c; p += c; len -= c;
     }
     return 1;
 }
@@ -466,13 +504,18 @@ int main(void) {
     uint64_t bridge = BASE + FM_BRIDGE_OFF, seq = 0, pid_at = 0, drawn_at = 0, poll_at = 0;
     uint32_t prev = 0;
     int open = 0, back = 0, have = 0, dirty = 0, repeat_at = 0;
-    say("radiomenu v1");
+    { FILE *o = fopen("/data/gta6-fm/menu.pid", "w"); if (o) { fprintf(o, "%ld\n", (long)getpid()); fclose(o); } }
+    say("radiomenu v2");
     for (;;) {
         uint64_t now = now_ms();
         if (now - pid_at > 3000) {
             pid_at = now;
             pid_t p = game_pid();
-            if (p != g_pid) { g_pid = p; have = 0; open = 0; say(p > 0 ? "game found" : "no game"); }
+            if (p != g_pid) { g_pid = p; g_cr3 = 0; have = 0; open = 0; say(p > 0 ? "game found" : "no game"); }
+            FILE *o = fopen("/data/gta6-fm/menu.pid", "r");   /* a newer copy took over: end */
+            long owner = 0;
+            if (o) { if (fscanf(o, "%ld", &owner) != 1) owner = 0; fclose(o); }
+            if (owner && owner != (long)getpid()) { say("another copy runs: end"); return 0; }
         }
         if (g_pid <= 0 || !rd(bridge, &b, sizeof b) || b.magic != FM_BRIDGE_MAGIC || !b.buf_va[0] || !b.buf_va[1] ||
             b.buf_bytes < (uint64_t)(W * H * 5)) {
@@ -485,7 +528,9 @@ int main(void) {
 
         /* pad */
         uint32_t btn = b.pad_buttons, edge = btn & ~prev;
-        int combo = (btn & (B_L3 | B_R3)) == (B_L3 | B_R3), was = (prev & (B_L3 | B_R3)) == (B_L3 | B_R3);
+        const uint32_t OPEN = B_L1 | B_R2 | B_LEFT;
+        int combo = (btn & OPEN) == OPEN, was = (prev & OPEN) == OPEN;
+        if (btn & (B_L1 | B_R2)) edge &= ~(B_LEFT | B_L1);   /* part of the combo, not a page or category step */
         if (btn & (B_UP | B_DOWN)) { if (edge & (B_UP | B_DOWN)) repeat_at = (int)(now + 350); else if ((int)now > repeat_at) { edge |= btn & (B_UP | B_DOWN); repeat_at = (int)(now + 90); } }
         prev = btn;
         if (combo && !was && !b.mvfg_menu_open) { open = !open; dirty = 1; if (open) { refresh(1); g_v.sel = g_v.cur > 0 ? g_v.cur : 0; refresh(1); } say(open ? "open" : "close"); }
@@ -512,7 +557,7 @@ int main(void) {
             draw();
             to_tiles(col, alpha);
             back = b.fm_col_va == b.buf_va[0] ? 1 : 0;
-            if (wr(b.buf_va[back], col, sizeof col) && wr(b.buf_va[back] + FM_COL_BYTES, alpha, sizeof alpha)) {
+            if (pt_write(b.buf_va[back], col, sizeof col) && pt_write(b.buf_va[back] + FM_COL_BYTES, alpha, sizeof alpha)) {
                 b.fm_tx0 = TX0; b.fm_ty0 = TY0; b.fm_tw = W / 128; b.fm_th = H / 128;
                 b.fm_col_va = b.buf_va[back]; b.fm_alpha_va = b.buf_va[back] + FM_COL_BYTES;
                 b.fm_alpha = 1.0f; b.fm_hdr = 0; b.fm_active = 1; b.fm_menu_open = 1; b.fm_magic = FM_LAYER_MAGIC; b.fm_seq = ++seq;
