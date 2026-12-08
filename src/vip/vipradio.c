@@ -4,7 +4,7 @@
 // VI-Patch's radio inject). vip_game.c puts the hook and the station into the running game; this file fills the ring
 // from streams.
 //
-//   Anywhere: L3 + D-pad right / left = next / previous entry, L3 + D-pad down = pause / resume.
+//   Anywhere: R3 (or L3) + D-pad right / left = next / previous entry, + D-pad down = pause / resume.
 //   Folders in the radio wheel (L3 = next folder, R2 / L2 = next / previous entry):
 //     folder 0            "SoundCloud": the tracks in <data>/soundcloud.list
 //     folders 1..15       one per line of <data>/stations.txt
@@ -13,7 +13,8 @@
 //                         and for the web page: mode | cats | names N | play N | cat N | goto F N | rescan | time |
 //                         opts | foot pause|play (what a track does while the player is on foot) | notify on|off |
 //                         list F N ("<entries> <playing or -1>", then 8 entry names of folder F from N)
-//                         direct (on foot: go on through the PS5's own audio output, until a vehicle is entered)
+//                         direct (on foot: go on through the PS5's own audio output, until a vehicle is entered) |
+//                         volstep N (the volume that counts right now, by N; answers "<1 on foot> <volume>")
 //   <data>/vipradio.txt   those two settings and the volume
 //   <data>/vipradio.log   one line per step
 //   TCP 9180              the web page (web.c)
@@ -336,7 +337,12 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     else if (!strcmp(c, "mode")) m = snprintf(a, sizeof a, "custom");   /* the game decides where it is heard */
     else if (!strncmp(c, "time", 4)) m = snprintf(a, sizeof a, "%d %d", (int)(g_played / 48000), g_dur_s);
     else if (!strncmp(c, "opts", 4)) m = snprintf(a, sizeof a, "%s %d %d", g_foot_pause ? "pause" : "play", g_notify, g_foot_vol);
-    else if (!strncmp(c, "list ", 5)) {
+    else if (!strncmp(c, "volstep ", 8)) {         /* on foot the direct output's own volume, else the radio's */
+        int *v = g_on_foot ? &g_foot_vol : &g_volume, d = atoi(c + 8);
+        *v = *v + d < 0 ? 0 : *v + d > 100 ? 100 : *v + d;
+        if (d) { if (!g_on_foot && g_ring) put_gain(); opts_save(); }
+        m = snprintf(a, sizeof a, "%d %d", g_on_foot, *v);
+    } else if (!strncmp(c, "list ", 5)) {
         int f = -1, first = 0;
         if (sscanf(c + 5, "%d %d", &f, &first) >= 1 && f >= 0 && f < g_nf) {
             if (first < 0) first = 0;
@@ -474,6 +480,29 @@ static int play(const char *entry, int live) {
     return cmd;                                   /* C_NONE: it ended by itself */
 }
 
+/* For the web page: a station's picture from an address into <data>/icons/<name>.png or .jpg (what the menu and the
+   wheel show for it). Only PNG and JPEG, at most 600 KB. Returns 0 when it is stored. */
+static int fetch_icon(const char *name, const char *url) {
+    static char buf[600 * 1024];
+    size_t len = 0;
+    void *keep = NULL;
+    char path[400];
+    if (!name[0] || strlen(name) > 120 || strpbrk(name, "/\\:*?\"<>|") || strstr(name, "..")) return -1;
+    if (strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) return -1;
+    long st = vr_http_fetch(&keep, url, buf, sizeof buf, &len);
+    vr_http_done(&keep);
+    const unsigned char *b = (const unsigned char *)buf;
+    int png = len > 8 && !memcmp(b, "\x89PNG", 4), jpg = len > 3 && b[0] == 0xFF && b[1] == 0xD8;
+    if (st != 200 || (!png && !jpg)) { L("icon for %s: not stored (status %ld, %zu bytes, %s)", name, st, len, png || jpg ? "ok" : "neither PNG nor JPEG"); return -1; }
+    snprintf(path, sizeof path, DATA "/icons/%s.%s", name, png ? "png" : "jpg");
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    size_t w = fwrite(buf, 1, len, f);
+    fclose(f);
+    L("icon for %s: %zu bytes stored", name, w);
+    return w == len ? 0 : -1;
+}
+
 /* For the web page: does this address play? Opens it beside what is playing and closes it again. */
 static int check_station(const char *url, char *why, size_t cap) {
     unsigned rate = 0, ch = 0;
@@ -522,6 +551,7 @@ int main(void) {
     load_list();
     { pthread_t t; if (!pthread_create(&t, NULL, sync_thread, NULL)) pthread_detach(t); }
     web_check_station = check_station;
+    web_fetch_icon = fetch_icon;
     if (web_start(DATA, 9180)) L("web: could not start"); else L("web: page on port 9180");
     if (!g_nt) { L("nothing to play: " DATA "/stations.txt and soundcloud.list are empty"); }
 

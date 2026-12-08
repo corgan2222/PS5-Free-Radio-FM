@@ -14,9 +14,9 @@
 // player's sync stores them) and the stations (pictures from <data>/icons/<name>.jpg or .png, genres from
 // <data>/stations.txt).
 //
-//   L1 + R1 + right open / close    up / down an entry    left / right a page     triangle the other tab
+//   L1 + R1 + right open / close    up / down an entry    left / right a page     L1 / R1 the other tab
+//   cross play    triangle (or square) pause / resume    L2 / R2 volume down / up    circle close
 //   up on the first row of a page: the tab row (left / right switch, down back to the list)
-//   cross play               square pause / resume  circle close
 //   /data/gta6-fm/radiomenu.log     one line per step
 //
 // Host preview:  cc -DHOST -Isrc/third_party -o menu src/menu/radiomenu.c -lm && ./menu <covers dir> out.ppm
@@ -206,7 +206,7 @@ static void pic_draw(const pic *p, int x0, int y0, int size, int rad, rgb fallba
 
 // ---------------- what the menu shows ----------------
 typedef struct {
-    char now[200]; int paused, vol, elapsed, dur;
+    char now[200]; int paused, vol, volfoot, elapsed, dur;   /* vol: the one that counts now; volfoot: it is the on-foot one */
     char cats[16][48]; int ncat, cat;
     int onrow, tab;                                         /* the tab row has the keys; 0 = SoundCloud, 1 = stations */
     char names[ROWS][256]; int nnames, first, total, cur;   /* the page of the list that is loaded */
@@ -258,6 +258,8 @@ static void draw(void) {
                  g_v.dur / 3600, g_v.dur / 60 % 60, g_v.dur % 60);
     else snprintf(t, sizeof t, "Live");
     text(t, 154, 230, 17, DIM, 255);
+    snprintf(t, sizeof t, g_v.volfoot ? "Vol on foot %d" : "Vol %d", g_v.vol);
+    text(t, W - 34 - (int)text_width(t, 17), 230, 17, DIM, 255);
 
     /* categories */
     static const char *const tabs[2] = { "SoundCloud", "Stations" };
@@ -289,7 +291,7 @@ static void draw(void) {
         snprintf(t, sizeof t, "%d / %d", g_v.sel + 1, g_v.total);
         text(t, W - 28 - (int)text_width(t, 17), H - 50, 17, SUN, 255);
     }
-    text("X play   /\\ tab   [ ] pause   O close", 28, H - 50, 17, DIM, 255);
+    text("X play  /\\ pause  L1 R1 tab  L2 R2 vol  O close", 28, H - 48, 14, DIM, 255);
 }
 
 // ---------------- tile order ----------------
@@ -384,6 +386,8 @@ int main(int argc, char **argv) {
 #define B_RIGHT 0x20u
 #define B_DOWN 0x40u
 #define B_LEFT 0x80u
+#define B_L2 0x100u
+#define B_R2 0x200u
 #define B_L1 0x400u
 #define B_R1 0x800u
 #define B_TRIANGLE 0x1000u
@@ -494,6 +498,7 @@ static int refresh(int force_list) {
     } else { g_v.total = 0; g_v.nnames = 0; snprintf(g_v.now, sizeof g_v.now, "The radio player is not running"); }
     g_v.elapsed = g_v.dur = 0;
     if (player("time", r, sizeof r) > 0) sscanf(r, "%d %d", &g_v.elapsed, &g_v.dur);
+    if (player("volstep 0", r, sizeof r) > 0) sscanf(r, "%d %d", &g_v.volfoot, &g_v.vol);
     if (player("cats", r, sizeof r) > 0) {
         g_v.ncat = 0;
         char *line = r, *nl = strchr(r, '\n');
@@ -725,7 +730,14 @@ int main(void) {
         } else if (open) {
             char c[40];
             if (edge & B_CIRCLE) { open = want = 0; dirty = 1; }
-            if ((edge & B_TRIANGLE) || (g_v.onrow && (edge & (B_LEFT | B_RIGHT)))) {   /* the other tab */
+            if (edge & (B_L2 | B_R2)) {                      /* the volume that counts where the player stands */
+                char r[64];
+                snprintf(c, sizeof c, "volstep %d", edge & B_R2 ? 5 : -5);
+                if (player(c, r, sizeof r) > 0) sscanf(r, "%d %d", &g_v.volfoot, &g_v.vol);
+                dirty = 1;
+            }
+            /* the other tab: one shoulder button alone (both together are the way out), or left / right on the tab row */
+            if (((edge & B_L1) && !(btn & B_R1)) || ((edge & B_R1) && !(btn & B_L1)) || (g_v.onrow && (edge & (B_LEFT | B_RIGHT)))) {
                 g_v.tab = !g_v.tab; g_v.sel = 0; g_v.nnames = 0;
                 refresh(1); g_v.sel = g_v.cur > 0 ? g_v.cur : 0;
                 dirty = 1; poll_at = 0;
@@ -748,7 +760,7 @@ int main(void) {
                 player(c, NULL, 0);
                 poll_at = 0;
             }
-            if (edge & B_SQUARE) { player(g_v.paused ? "resume" : "pause", NULL, 0); poll_at = 0; }
+            if (edge & (B_TRIANGLE | B_SQUARE)) { player(g_v.paused ? "resume" : "pause", NULL, 0); poll_at = 0; }
             if (dirty || now - poll_at > 1500) { poll_at = now; if (refresh(0)) dirty = 1; }
         }
 

@@ -43,6 +43,8 @@ static void *fake_player(void *arg) {
     return NULL;
 }
 
+static char g_icon[200];
+static int icon(const char *name, const char *url) { snprintf(g_icon, sizeof g_icon, "%s|%s", name, url); return strstr(url, "bad") ? -1 : 0; }
 static int g_checked;
 static int check(const char *url, char *why, size_t cap) {
     g_checked++;
@@ -141,6 +143,15 @@ int main(int argc, char **argv) {
     assert(http(port, "POST", "/api/stations", "New|Pop=https://example.org/n\nFine=http://ok.example/s\n", out, sizeof out) == 200);
     assert(g_checked == 2);
     web_check_station = NULL;
+
+    /* a station's picture: name and address reach the player's fetch; without both, or when it fails, an error */
+    assert(http(port, "POST", "/api/icon", "DLF\nhttps://example.org/i.png\n", out, sizeof out) == 400);   /* no fetch set */
+    web_fetch_icon = icon;
+    assert(http(port, "POST", "/api/icon", "DLF\r\nhttps://example.org/i.png\r\n", out, sizeof out) == 200);
+    assert(!strcmp(g_icon, "DLF|https://example.org/i.png"));
+    assert(http(port, "POST", "/api/icon", "DLF\nhttps://example.org/bad.png", out, sizeof out) == 422);
+    assert(http(port, "POST", "/api/icon", "only a name", out, sizeof out) == 400);
+    web_fetch_icon = NULL;
 
     assert(http(port, "POST", "/api/cmd", "vol 50", out, sizeof out) == 200);
     usleep(100000);

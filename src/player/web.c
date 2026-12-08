@@ -8,6 +8,8 @@
 //   GET  /cover?n=N       the picture of SoundCloud track N (covers/<name>.jpg)
 //   POST /api/stations    body = stations.txt, lines "Name|Genre=http..."; an address that is new is tried first,
 //                         and nothing is saved when it does not play: 422 {"error":"Name: reason"}
+//   POST /api/icon        body = station name, newline, address of a PNG or JPEG: the PS5 fetches it as that
+//                         station's picture; 422 when it could not
 //   POST /api/soundcloud  body = soundcloud.txt, one profile address per line
 //   POST /api/sync        lists the SoundCloud profiles again (in the background)
 //   POST /api/cmd         body = one control command (next, prev, pause, resume, vol N, mode x, play N, cat N)
@@ -32,6 +34,7 @@
 
 static char g_dir[128];
 int (*web_check_station)(const char *url, char *why, size_t cap);
+int (*web_fetch_icon)(const char *name, const char *url);
 static volatile int g_syncing;
 
 static int ctl(const char *cmd, char *reply, size_t cap) {
@@ -345,6 +348,12 @@ static void serve(int c) {
             ctl("rescan", NULL, 0);
             reply(c, rc ? "500 Internal Server Error" : "200 OK", "application/json", "{}", 2);
         }
+    } else if (post && !strcmp(path, "/api/icon")) {
+        char *url = strchr(body, '\n');
+        if (url) { *url++ = 0; url[strcspn(url, "\r\n")] = 0; body[strcspn(body, "\r")] = 0; }
+        if (!url || !web_fetch_icon) reply(c, "400 Bad Request", "text/plain", "name and address expected", 25);
+        else if (web_fetch_icon(body, url)) reply(c, "422 Unprocessable Content", "application/json", "{}", 2);
+        else reply(c, "200 OK", "application/json", "{}", 2);
     } else if (post && !strcmp(path, "/api/soundcloud")) {
         int rc = save_lines("soundcloud.txt", body, keep_profile);
         reply(c, rc ? "500 Internal Server Error" : "200 OK", "application/json", "{}", 2);

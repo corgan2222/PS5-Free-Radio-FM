@@ -163,6 +163,13 @@
   <section class="card" id="c-stations">
     <h2>Stations</h2>
     <ul id="stations"></ul>
+    <form class="add" id="findstation">
+      <input type="text" class="url" id="f-q" placeholder="Find a station by name, e.g. techno or BBC" aria-label="Find a station in the directory" required>
+      <button type="submit">Search the directory</button>
+    </form>
+    <ul id="found"></ul>
+    <div class="msg" id="f-msg" role="status"></div>
+    <p class="note">The search asks the free community directory radio-browser.info. Only MP3 stations are listed. Or add an address yourself:</p>
     <form class="add" id="addstation">
       <input type="text" id="s-name" placeholder="Name" aria-label="Station name" required>
       <input type="text" id="s-genre" placeholder="Genre (optional)" aria-label="Genre">
@@ -330,6 +337,44 @@ $("addstation").onsubmit = function (ev) {
   state.stations.push({ name: name, genre: genre, url: url });
   $("s-name").value = $("s-url").value = $("s-genre").value = "";
   saveStations("Added " + name, true);
+};
+/* The station directory: the first of its servers that answers. */
+var DIRECTORY = ["https://de1.api.radio-browser.info", "https://de2.api.radio-browser.info", "https://all.api.radio-browser.info"];
+function findStations(q, i) {
+  i = i || 0;
+  var url = DIRECTORY[i] + "/json/stations/search?limit=20&hidebroken=true&codec=MP3&order=clickcount&reverse=true&name=" + encodeURIComponent(q);
+  return fetch(url).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).catch(function (e) {
+    if (i + 1 < DIRECTORY.length) return findStations(q, i + 1);
+    throw e;
+  });
+}
+$("findstation").onsubmit = function (ev) {
+  ev.preventDefault();
+  var q = $("f-q").value.trim(), ul = $("found");
+  if (!q) return;
+  ul.textContent = ""; $("f-msg").textContent = "Searching…";
+  findStations(q).then(function (list) {
+    $("f-msg").textContent = list.length ? "" : "Nothing found.";
+    list.forEach(function (s) {
+      var addr = s.url_resolved || s.url;
+      if (!/^https?:\/\//i.test(addr || "")) return;
+      var li = el("li"), box = el("div", "artbox"), img = el("img", "art"); img.alt = ""; img.loading = "lazy";
+      if (/^https?:\/\//i.test(s.favicon || "")) { img.src = s.favicon; img.onerror = function () { img.removeAttribute("src"); }; }
+      box.appendChild(img);
+      var name = clean(s.name || "").slice(0, 40), genre = clean((s.tags || "").split(",")[0] || "").slice(0, 20);
+      var info = [genre, s.countrycode, s.bitrate ? s.bitrate + " kbit/s" : ""].filter(Boolean).join(" · ");
+      var nm = el("div", "name"); nm.appendChild(el("b", null, name)); nm.appendChild(el("small", null, info));
+      var add = el("button", "go", "Add"); add.setAttribute("aria-label", "Add " + name);
+      add.onclick = function () {
+        if (!name) return;
+        state.stations.push({ name: name, genre: genre, url: addr });
+        saveStations("Added " + name, true);
+        if (img.hasAttribute("src")) api("/api/icon", name + "\n" + s.favicon).catch(function () {});   /* its picture, when the PS5 can use it */
+        add.disabled = true;
+      };
+      li.appendChild(box); li.appendChild(nm); li.appendChild(add); ul.appendChild(li);
+    });
+  }).catch(function () { $("f-msg").textContent = "The directory does not answer right now. Try again later, or add an address below."; });
 };
 $("addprofile").onsubmit = function (ev) {
   ev.preventDefault();
