@@ -73,6 +73,21 @@ static int install(void) {
         L("game: wave player slot reads %llx, not %llx: another game version or another mod, radio off", (unsigned long long)slot, (unsigned long long)genf);
         return 0;
     }
+    /* A first start in this game: everything the radio keeps in the tail of the game's data must still be unused.
+       Another mod, or another version of one, may keep its own data there; then nothing is written at all. */
+    uint32_t have = 0;
+    rd(BASE + RI_ST + 0x2C, &have, 4);
+    if (have != RI_MAGIC) {
+        static unsigned char tail[0xC40];             /* 0xE7C63C0..0xE7C7000 */
+        if (!rd(BASE + 0xE7C63C0ULL, tail, sizeof tail)) { L("game: the data tail is unreadable, radio off"); return 0; }
+        for (unsigned i = 0; i < sizeof tail; i++) {
+            if (i >= 0x140 && i < 0x240) continue;    /* the menu's own block: the menu checks that itself */
+            if (!tail[i]) continue;
+            L("game: the data the radio needs is in use at %llx, by another mod or another version of one: radio off",
+              (unsigned long long)(0xE7C63C0ULL + i));
+            return 0;
+        }
+    }
     if (!rd(cave, cur, RI_CAVE_LEN)) { L("game: code padding unreadable"); return 0; }
     if (memcmp(cur, RI_CAVE, RI_CAVE_LEN)) {
         for (int i = 0; i < RI_CAVE_LEN; i++)

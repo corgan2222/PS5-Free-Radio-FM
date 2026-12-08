@@ -112,6 +112,10 @@ int vip_out_ready(pid_t pid) {
         OFF("out: a function is missing (pthread_create %llx, usleep %llx, malloc %llx, open %llx, output %llx): no sound on foot",
             (unsigned long long)nb.pcreate, (unsigned long long)nb.sleepfn, (unsigned long long)nb.mallocfn,
             (unsigned long long)nb.openfn, (unsigned long long)nb.outfn);
+    /* the block must be unused, or hold an earlier start of ours: never write over something else's data */
+    static const struct out_block none;
+    if (memcmp(&B, &none, sizeof B) && (B.pcreate != nb.pcreate || B.outfn != nb.outfn))
+        OFF("out: its data block is in use by something else: no sound on foot");
     nb.start_req = 1;
     if (!wr(OB, &nb, sizeof nb)) OFF("out: block write failed: no sound on foot");
     if (!wr_prot(BASE + OUT_SITE_RVA, OUT_SITE_JMP, 5)) OFF("out: jump write at the text lookup failed: no sound on foot");

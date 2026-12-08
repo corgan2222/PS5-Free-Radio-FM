@@ -613,6 +613,10 @@ static int thread_step(void) {
     if (!nb.pcreate || !nb.sleepfn || !nb.mallocfn)
         THR_OFF("thread: pthread_create %llx, usleep %llx or malloc %llx missing: menu off", (unsigned long long)nb.pcreate,
                 (unsigned long long)nb.sleepfn, (unsigned long long)nb.mallocfn);
+    /* the block must be unused, or hold an earlier start of ours: never write over something else's data */
+    static const struct rm_block none;
+    if (memcmp(&g_rb, &none, sizeof g_rb) && (g_rb.pcreate != nb.pcreate || g_rb.mallocfn != nb.mallocfn))
+        THR_OFF("thread: its data block is in use by something else: menu off");
     nb.start_req = 1;
     if (!wr(RB, &nb, sizeof nb)) THR_OFF("thread: block write failed: menu off");
     if (!wr_prot(BASE + RM_SITE_RVA, RM_SITE_JMP, 5)) THR_OFF("thread: jump write at the text lookup failed: menu off");
@@ -665,7 +669,7 @@ int main(void) {
     struct fm_bridge b;
     uint64_t bridge = BASE + FM_BRIDGE_OFF, seq = 0, pid_at = 0, drawn_at = 0, poll_at = 0;
     uint32_t prev = 0;
-    int open = 0, want = 0, have = 0, dirty = 0, fails = 0, repeat_at = 0;
+    int open = 0, want = 0, have = 0, dirty = 0, fails = 0, repeat_at = 0, told = 0;
     { FILE *o = fopen("/data/gta6-fm/menu.pid", "w"); if (o) { fprintf(o, "%ld\n", (long)getpid()); fclose(o); } }
     say("radiomenu " RADIO_VERSION);
     for (;;) {
@@ -673,15 +677,24 @@ int main(void) {
         if (now - pid_at > 3000) {
             pid_at = now;
             pid_t p = game_pid();
-            if (p != g_pid) { g_pid = p; have = 0; open = want = 0; g_thr = 0; g_thr_tries = 0; g_thr_retry = 0; fails = 0; say(p > 0 ? "game found (pid %d)" : "no game", (int)p); }
+            if (p != g_pid) { g_pid = p; have = 0; open = want = 0; g_thr = 0; g_thr_tries = 0; g_thr_retry = 0; fails = 0; told = 0; say(p > 0 ? "game found (pid %d)" : "no game", (int)p); }
             FILE *o = fopen("/data/gta6-fm/menu.pid", "r");   /* a newer copy took over: end */
             long owner = 0;
             if (o) { if (fscanf(o, "%ld", &owner) != 1) owner = 0; fclose(o); }
             if (owner && owner != (long)getpid()) { say("another copy runs: end"); return 0; }
         }
-        if (g_pid <= 0 || !rd(bridge, &b, sizeof b) || b.magic != FM_BRIDGE_MAGIC || !b.buf_va[0] || !b.buf_va[1] ||
-            b.buf_bytes != FM_BUF_BYTES) {
+        /* Without ps5-mvfg, or with a version whose bridge is not exactly the one this menu was built for, nothing is
+           written and no key opens the menu: the keys themselves come through the bridge. */
+        memset(&b, 0, sizeof b);
+        int fits = g_pid > 0 && rd(bridge, &b, sizeof b) && b.magic == FM_BRIDGE_MAGIC && b.buf_va[0] && b.buf_va[1] && b.buf_bytes == FM_BUF_BYTES;
+        if (fits) {                                          /* two buffers that do not overlap */
+            uint64_t apart = b.buf_va[0] > b.buf_va[1] ? b.buf_va[0] - b.buf_va[1] : b.buf_va[1] - b.buf_va[0];
+            fits = apart >= FM_BUF_BYTES;
+        }
+        if (!fits) {
             if (have) say("bridge gone");
+            if (g_pid > 0 && !told++) say("no ps5-mvfg bridge of the expected kind in this game (magic %llx, buffer size %llu): the menu stays closed",
+                                          (unsigned long long)b.magic, (unsigned long long)b.buf_bytes);
             have = 0; open = want = 0;
             usleep(500000);
             continue;
