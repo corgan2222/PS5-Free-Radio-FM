@@ -6,6 +6,8 @@
 #include "../src/third_party/dr_mp3.h"
 #include <stdio.h>
 #include <sys/stat.h>
+#include <string.h>
+#include "soundcloud.h"
 #include "stream.h"
 
 int main(int argc, char **argv) {
@@ -17,7 +19,16 @@ int main(int argc, char **argv) {
     argc = 5; argv = fixed;
     mkdir("/data/gta6-fm", 0777);
     if (!freopen("/data/gta6-fm/stream_test.log", "w", stdout)) return 9;
+#ifdef PS5_SYNC   /* instead: list the SoundCloud pages named in soundcloud.txt */
+    printf("sync: %d tracks\n", sc_sync("/data/gta6-fm"));
+    return 0;
 #endif
+#endif
+    if (argc == 3 && !strcmp(argv[1], "--sync")) {   /* --sync <dir>: the profiles in <dir>/soundcloud.txt as a list */
+        int n = sc_sync(argv[2]);
+        printf("sync: %d tracks\n", n);
+        return n > 0 ? 0 : 1;
+    }
     for (int i = 1; i < argc; i++) {
         unsigned rate = 0, ch = 0;
         char title[256] = "";

@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include "soundcloud.h"
 #include "stream.h"
@@ -156,4 +157,187 @@ int sc_resolve(const char *page, char *out, size_t out_sz, char *title, size_t t
     }
     free(json);
     return rc;
+}
+
+// ---- a profile page as a track list ----
+// Just enough JSON reading to walk the API's answer: skip a value, find a direct member, step through an array.
+
+static const char *jws(const char *p) { while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t') p++; return p; }
+static const char *jskip_str(const char *p) {            /* p at the opening quote; returns after the closing one */
+    for (p++; *p && *p != '"'; p++) if (*p == '\\' && p[1]) p++;
+    return *p ? p + 1 : p;
+}
+static const char *jskip(const char *p) {                /* returns after the value at p */
+    p = jws(p);
+    if (*p == '"') return jskip_str(p);
+    if (*p == '{' || *p == '[') {
+        int depth = 0;
+        do {
+            if (*p == '"') { p = jskip_str(p); continue; }
+            if (*p == '{' || *p == '[') depth++;
+            else if (*p == '}' || *p == ']') depth--;
+            p++;
+        } while (*p && depth > 0);
+        return p;
+    }
+    while (*p && *p != ',' && *p != '}' && *p != ']') p++;
+    return p;
+}
+/* The value of a direct member of the object at `obj`, or NULL. */
+static const char *jmember(const char *obj, const char *key) {
+    if (!obj) return NULL;
+    const char *p = jws(obj);
+    if (*p != '{') return NULL;
+    size_t kl = strlen(key);
+    for (p = jws(p + 1); *p == '"';) {
+        const char *k = p + 1, *ke = jskip_str(p);
+        p = jws(ke);
+        if (*p != ':') return NULL;
+        p = jws(p + 1);
+        if ((size_t)(ke - 1 - k) == kl && !memcmp(k, key, kl)) return p;
+        p = jws(jskip(p));
+        if (*p != ',') return NULL;
+        p = jws(p + 1);
+    }
+    return NULL;
+}
+static const char *jfirst(const char *arr) {
+    if (!arr) return NULL;
+    const char *p = jws(arr);
+    if (*p != '[') return NULL;
+    p = jws(p + 1);
+    return *p == ']' || !*p ? NULL : p;
+}
+static const char *jnext(const char *elem) {
+    const char *p = jws(jskip(elem));
+    return *p == ',' ? jws(p + 1) : NULL;
+}
+static int jstring(const char *val, char *out, size_t cap) {
+    out[0] = 0;
+    if (!val || *val != '"') return 0;
+    const char *e = jskip_str(val) - 1;
+    size_t n = (size_t)(e - val - 1);
+    if (n >= cap) n = cap - 1;
+    memcpy(out, val + 1, n);
+    out[n] = 0;
+    unescape(out);
+    return out[0] != 0;
+}
+
+#define SC_MAX_TRACKS 600
+struct sync {
+    FILE *list;
+    char (*seen)[160];          /* track pages already written */
+    char (*art)[2][256];        /* per track: name, picture address */
+    int n;
+    char ids[SC_MAX_TRACKS][24]; int nids;   /* playlist tracks the answer only names by id */
+    int ids_done;
+};
+
+/* A name as it may stand left of "=" in the list and as a file name: no = | and no path characters. */
+static void list_name(char *s) {
+    for (; *s; s++)
+        if (*s == '=' || *s == '|' || *s == '/' || *s == '\\' || *s == ':' || *s == '*' || *s == '?' || *s == '"' || *s == '<' ||
+            *s == '>' || (unsigned char)*s < 0x20)
+            *s = '_';
+}
+
+static void sync_track(struct sync *y, const char *t) {
+    char title[160], user[80], page[160], art[256], name[256];
+    if (y->n >= SC_MAX_TRACKS) return;
+    if (!jstring(jmember(t, "title"), title, sizeof title)) {      /* only an id: ask for the track later */
+        const char *id = jmember(t, "id");
+        if (id && !y->ids_done && y->nids < SC_MAX_TRACKS) snprintf(y->ids[y->nids++], sizeof y->ids[0], "%.*s", (int)(jskip(id) - id), id);
+        return;
+    }
+    if (!jstring(jmember(t, "permalink_url"), page, sizeof page)) return;
+    for (int i = 0; i < y->n; i++) if (!strcmp(y->seen[i], page)) return;
+    const char *u = jmember(t, "user");
+    jstring(jmember(u, "username"), user, sizeof user);
+    if (!jstring(jmember(t, "artwork_url"), art, sizeof art)) jstring(jmember(u, "avatar_url"), art, sizeof art);
+    char *lg = strstr(art, "-large.");
+    if (lg && strlen(art) + 4 < sizeof art) { memmove(lg + 9, lg + 6, strlen(lg + 6) + 1); memcpy(lg, "-t300x300", 9); }
+    if (user[0] && strncasecmp(title, user, strlen(user))) snprintf(name, sizeof name, "%s - %s", user, title);
+    else snprintf(name, sizeof name, "%s", title);
+    list_name(name);
+    fprintf(y->list, "%s=%s\n", name, page);
+    snprintf(y->seen[y->n], sizeof y->seen[0], "%s", page);
+    snprintf(y->art[y->n][0], 256, "%s", name);
+    snprintf(y->art[y->n][1], 256, "%s", art);
+    y->n++;
+}
+
+int sc_sync(const char *dir) {
+    char path[512], tmp[512], line[512], id[34], req[2048], uid[32] = "";
+    struct sync *y = calloc(1, sizeof *y);
+    char *json = malloc(8u << 20);
+    void *keep = NULL;
+    int total = -1;
+    snprintf(path, sizeof path, "%s/soundcloud.txt", dir);
+    FILE *in = fopen(path, "r");
+    if (!y || !json || !in || client_id(id, 0)) goto done;
+    y->seen = calloc(SC_MAX_TRACKS, sizeof *y->seen);
+    y->art = calloc(SC_MAX_TRACKS, sizeof *y->art);
+    snprintf(tmp, sizeof tmp, "%s/soundcloud.list.tmp", dir);
+    if (!y->seen || !y->art || !(y->list = fopen(tmp, "w"))) goto done;
+
+    while (fgets(line, sizeof line, in)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (!sc_is_soundcloud(line)) continue;
+        char enc[1024];
+        url_encode(line, enc, sizeof enc);
+        snprintf(req, sizeof req, SC_API "/resolve?url=%s&client_id=%s", enc, id);
+        if (vr_http_fetch(&keep, req, json, 8u << 20, NULL) != 200) continue;
+        const char *v = jmember(json, "id");
+        if (!v) continue;
+        snprintf(uid, sizeof uid, "%.*s", (int)(jskip(v) - v), v);
+        snprintf(req, sizeof req, SC_API "/stream/users/%s?limit=100&client_id=%s", uid, id);
+        for (int page = 0; page < 6 && req[0]; page++) {
+            if (vr_http_fetch(&keep, req, json, 8u << 20, NULL) != 200) break;
+            for (const char *it = jfirst(jmember(json, "collection")); it; it = jnext(it)) {
+                const char *t = jmember(it, "track"), *pl = jmember(it, "playlist");
+                if (t) sync_track(y, t);
+                for (const char *pt = jfirst(jmember(pl, "tracks")); pt; pt = jnext(pt)) sync_track(y, pt);
+            }
+            char next[1024];
+            req[0] = 0;
+            if (jstring(jmember(json, "next_href"), next, sizeof next))
+                snprintf(req, sizeof req, "%s%sclient_id=%s", next, strchr(next, '?') ? "&" : "?", id);
+        }
+    }
+    int nids = y->nids;
+    y->ids_done = 1;                                  /* a track without a title in these answers is not asked for again */
+    for (int i = 0; i < nids && y->n < SC_MAX_TRACKS;) {   /* the playlist tracks that came as ids, 40 per request */
+        int o = snprintf(req, sizeof req, SC_API "/tracks?client_id=%s&ids=", id);
+        for (int k = 0; k < 40 && i < nids; k++, i++) o += snprintf(req + o, sizeof req - (size_t)o, "%s%s", k ? "%2C" : "", y->ids[i]);
+        if (vr_http_fetch(&keep, req, json, 8u << 20, NULL) != 200) continue;
+        for (const char *t = jfirst(json); t; t = jnext(t)) sync_track(y, t);
+    }
+    fclose(y->list);
+    y->list = NULL;
+    total = y->n;
+    if (total > 0) {
+        snprintf(path, sizeof path, "%s/soundcloud.list", dir);
+        rename(tmp, path);
+    } else remove(tmp);
+
+    snprintf(path, sizeof path, "%s/covers", dir);
+    mkdir(path, 0777);
+    for (int i = 0; i < y->n; i++) {                  /* pictures: only what is missing */
+        if (!y->art[i][1][0]) continue;
+        snprintf(path, sizeof path, "%s/covers/%s.jpg", dir, y->art[i][0]);
+        if (!access(path, F_OK)) continue;
+        size_t len = 0;
+        if (vr_http_fetch(&keep, y->art[i][1], json, 8u << 20, &len) != 200 || len < 100) continue;
+        FILE *f = fopen(path, "wb");
+        if (f) { fwrite(json, 1, len, f); fclose(f); }
+    }
+done:
+    if (in) fclose(in);
+    if (y && y->list) fclose(y->list);
+    vr_http_done(&keep);
+    if (y) { free(y->seen); free(y->art); }
+    free(y);
+    free(json);
+    return total;
 }
