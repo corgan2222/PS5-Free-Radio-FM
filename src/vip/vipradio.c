@@ -50,7 +50,9 @@
 #include "../player/web.h"
 #include "vip_game.h"
 #include "vip_label.h"
+#include "vip_icon.h"
 #include "vip_notify.h"
+#include "vip_pic.h"
 
 #define DATA "/data/gta6-fm"
 #define VIP "/data/vi-patch/radio"
@@ -192,6 +194,19 @@ static int g_pad_event;                 /* VIP_PAD_* waiting for poll_cmd */
 static void put_gain(void) { float g = g_on_foot ? 0.0f : (float)g_volume / 100.0f / 32768.0f; wr(RI_STATE + 0x20, &g, 4); }
 static void put_label(void) { if (g_ring) wr(RI_TITLE, g_label, strlen(g_label) + 1); }
 
+/* The picture the wheel shows for our station: a track's cover, a station's own file <data>/icons/<name>.jpg or
+   .png, else a plain tile. */
+static unsigned char g_pic[VIP_PIC_BYTES];
+static unsigned g_pic_ver;
+static void set_pic(const char *name) {
+    char path[400];
+    snprintf(path, sizeof path, g_fcur == 0 ? DATA "/covers/%s.jpg" : DATA "/icons/%s.jpg", name);
+    int ok = vip_pic_load(path, g_pic);
+    if (!ok && g_fcur > 0) { snprintf(path, sizeof path, DATA "/icons/%s.png", name); ok = vip_pic_load(path, g_pic); }
+    if (!ok) vip_pic_default(g_pic);
+    g_pic_ver++;
+}
+
 /* The PS5's own message for what plays now: title, folder, and for a SoundCloud track its picture. */
 static void send_note(void) {
     char icon[400] = "", path[400], name[256];
@@ -227,6 +242,7 @@ static long ri_fill(void) {
         tick_at = t;
         vip_game_tick(g_pid, t);
         vip_game_label(g_label);
+        vip_icon_tick(g_pid, vip_game_station(), g_pic_ver ? g_pic : NULL, g_pic_ver);
         int foot = 0, heard = vip_game_heard(&foot);
         if (heard != g_heard || foot != g_on_foot) {
             L("game: %s, %s", foot ? "on foot" : "in a vehicle", heard == 1 ? "our station plays" : heard == 0 ? "our station does not play" : "radio unknown");
@@ -369,6 +385,7 @@ static int play(const char *entry, int live) {
     char stitle[256] = "", name[256];
     name_of(entry, name, sizeof name);
     snprintf(g_title, sizeof g_title, "%s", name);
+    set_pic(name);
     vip_label(g_label, sizeof g_label, g_f[g_fcur].name, live ? "" : name);
     put_label();
     L("open %s", url_of(entry));
@@ -451,11 +468,13 @@ int main(void) {
         usleep(100000);
     }
     g_log = fopen(VIP "/vipradio.log", "w");
-    L("vipradio v15");
+    L("vipradio v16");
     opts_load();
     chmod(DATA, 0755);                            /* the system UI reads the pictures for its messages from here */
     chmod(DATA "/covers", 0755);
     vip_game_init(L);
+    vip_icon_init(L);
+    mkdir(DATA "/icons", 0755);
     g_ctl = socket(AF_INET, SOCK_DGRAM, 0);
     a.sin_port = htons(9112);
     a.sin_addr.s_addr = htonl(INADDR_ANY);

@@ -45,6 +45,10 @@ static int g_said;                  /* the current state's waiting line is logge
 static uint64_t g_key, g_img, g_tex, g_grc, g_hash;
 static unsigned g_ver;              /* version of the pixels in our picture */
 static int g_px_said, g_cleared;    /* lines logged once per game */
+static unsigned char g_px_buf[PX_BYTES];   /* the picture being written into the texture, row by row */
+static int g_px_row = -1;           /* its next row, -1 = none under way */
+static uint64_t g_px_mem;
+static long long g_px_t0;
 static long long g_t_log;
 
 /* A refusal: one line, then nothing more for this game. */
@@ -163,10 +167,27 @@ static void live_pixels(const unsigned char *rgba, unsigned version) {
         if (!(g_px_said & 2)) { g_px_said |= 2; L("icon: memory %llx does not hold our last picture: the picture stays", (unsigned long long)mem); }
         return;
     }
-    if (!wr(mem, rgba, PX_BYTES)) { L("icon: picture write failed"); return; }
-    g_hash = fnv(rgba, PX_BYTES);
+    memcpy(g_px_buf, rgba, PX_BYTES);   /* a copy: the caller's picture may change before the last row is in */
+    g_px_mem = mem;
+    g_px_row = 0;
+    g_px_t0 = now_ms();
+}
+/* The rows of that copy, for at most 40 ms a call: texture memory can be slow to write and the music must keep its turn. */
+static void live_rows(void) {
+    long long t0 = now_ms();
+    while (g_px_row < 128 && now_ms() - t0 < 40) {
+        if (!wr(g_px_mem + (uint64_t)g_px_row * 512, g_px_buf + g_px_row * 512, 512)) {
+            L("icon: picture write failed at row %d: the picture stays as it is", g_px_row);
+            g_px_row = -1;
+            return;
+        }
+        g_px_row++;
+    }
+    if (g_px_row < 128) return;
+    g_px_row = -1;
+    g_hash = fnv(g_px_buf, PX_BYTES);
     wr(D + IP_HASH, &g_hash, 8);
-    L("icon: new picture in the wheel");
+    L("icon: new picture in the wheel (%lld ms)", now_ms() - g_px_t0);
 }
 
 static void start(void) {
@@ -337,7 +358,8 @@ static void live(const unsigned char *rgba, unsigned version) {
         OFF("icon: our picture was dropped by the game: the donor's icon from now on");
     }
     if (put_data() && !g_cleared++) L("icon: image hook data written again (the game had cleared it)");
-    if (rgba && version != g_ver) live_pixels(rgba, version);
+    if (g_px_row >= 0) live_rows();
+    else if (rgba && version != g_ver) live_pixels(rgba, version);
     if (now_ms() - g_t_log > 30000) {
         uint32_t c[4] = { 0, 0, 0, 0 };
         uint64_t last = 0;
@@ -354,7 +376,7 @@ static void live(const unsigned char *rgba, unsigned version) {
 void vip_icon_init(vip_log_fn log) { L = log; }
 
 void vip_icon_tick(pid_t pid, uint64_t station, const unsigned char *rgba, unsigned version) {
-    if (pid != g_pid) { g_pid = pid; go(S_START); g_key = g_img = g_tex = g_grc = g_hash = 0; g_ver = 0; g_px_said = g_cleared = 0; g_t_log = 0; }
+    if (pid != g_pid) { g_pid = pid; go(S_START); g_key = g_img = g_tex = g_grc = g_hash = 0; g_ver = 0; g_px_said = g_cleared = 0; g_t_log = 0; g_px_row = -1; }
     if (g_pid <= 0 || !station || g_s == S_OFF) return;
     switch (g_s) {
     case S_START: if (rgba) start(); break;
