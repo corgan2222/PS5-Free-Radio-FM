@@ -1,0 +1,260 @@
+// A small web page for the radio: stations, SoundCloud profiles, play mode, transport.
+// One thread, one request at a time, HTTP/1.0 style answers. Everything it changes goes through files in the data
+// folder or through the player's own control port (UDP 127.0.0.1:9112), so it shares no state with the player.
+//   GET  /                the page (<dir>/web/index.html)
+//   GET  /api/state       {"now","paused","vol","mode","tracks","stations":[{name,genre,url}],"profiles":[...]}
+//   POST /api/stations    body = stations.txt, lines "Name|Genre=http..."
+//   POST /api/soundcloud  body = soundcloud.txt, one profile address per line
+//   POST /api/sync        lists the SoundCloud profiles again (in the background)
+//   POST /api/cmd         body = one control command (next, prev, pause, resume, vol N, mode x, play N, cat N)
+// No login: it listens on the LAN like the control port does.
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "soundcloud.h"
+#include "web.h"
+
+#define BODY_MAX 65536
+#define CTL_PORT 9112
+
+static char g_dir[128];
+static volatile int g_syncing;
+
+static int ctl(const char *cmd, char *reply, size_t cap) {
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) return -1;
+    struct sockaddr_in to;
+    memset(&to, 0, sizeof to);
+    to.sin_family = AF_INET;
+    to.sin_port = htons(CTL_PORT);
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sendto(s, cmd, strlen(cmd), 0, (struct sockaddr *)&to, sizeof to);
+    int n = 0;
+    if (reply && cap > 1) {
+        struct timeval tv = { 0, 400 * 1000 };
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        n = (int)recv(s, reply, cap - 1, 0);
+        reply[n > 0 ? n : 0] = 0;
+    }
+    close(s);
+    return n;
+}
+
+/* Appends s as a JSON string. Returns the new length (stops silently when the buffer is full). */
+size_t web_json_str(char *out, size_t o, size_t cap, const char *s) {
+    if (o + 2 < cap) out[o++] = '"';
+    for (; *s && o + 8 < cap; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\') { out[o++] = '\\'; out[o++] = (char)c; }
+        else if (c < 0x20) o += (size_t)snprintf(out + o, cap - o, "\\u%04x", c);
+        else out[o++] = (char)c;
+    }
+    if (o + 1 < cap) out[o++] = '"';
+    out[o] = 0;
+    return o;
+}
+
+/* "Name|Genre=http..." into its three parts (in place). Returns 0 when the line is no station. */
+int web_split_station(char *line, char **name, char **genre, char **url) {
+    line[strcspn(line, "\r\n")] = 0;
+    if (!line[0] || line[0] == '#') return 0;
+    char *u = strstr(line, "=http");
+    if (!u) return 0;
+    *u = 0;
+    *url = u + 1;
+    *name = line;
+    char *bar = strchr(line, '|');
+    if (bar) { *bar = 0; *genre = bar + 1; } else *genre = u;   /* u points at the terminator now: empty */
+    return (*name)[0] != 0;
+}
+
+static size_t state_json(char *out, size_t cap) {
+    char r[512] = "", mode[32] = "always", path[256], line[768];
+    int vol = 0, off = 0, paused = 0, tracks = 0;
+    const char *now = "";
+    if (ctl("status", r, sizeof r) > 0) {
+        char st[16] = "";
+        if (sscanf(r, "%15s %*d/%*d vol %d %n", st, &vol, &off) >= 2 && off > 0) now = r + off;
+        paused = !strcmp(st, "paused");
+    }
+    ctl("mode", mode, sizeof mode);
+    snprintf(path, sizeof path, "%s/soundcloud.list", g_dir);
+    FILE *f = fopen(path, "r");
+    if (f) { while (fgets(line, sizeof line, f)) tracks++; fclose(f); }
+
+    size_t o = (size_t)snprintf(out, cap, "{\"now\":");
+    o = web_json_str(out, o, cap, now);
+    o += (size_t)snprintf(out + o, cap - o, ",\"paused\":%s,\"vol\":%d,\"mode\":", paused ? "true" : "false", vol);
+    o = web_json_str(out, o, cap, !strncmp(mode, "custom", 6) ? "custom" : "always");
+    o += (size_t)snprintf(out + o, cap - o, ",\"tracks\":%d,\"stations\":[", tracks);
+    snprintf(path, sizeof path, "%s/stations.txt", g_dir);
+    int n = 0;
+    if ((f = fopen(path, "r"))) {
+        char *name, *genre, *url;
+        while (fgets(line, sizeof line, f) && o + 1200 < cap) {
+            if (!web_split_station(line, &name, &genre, &url)) continue;
+            o += (size_t)snprintf(out + o, cap - o, "%s{\"name\":", n++ ? "," : "");
+            o = web_json_str(out, o, cap, name);
+            o += (size_t)snprintf(out + o, cap - o, ",\"genre\":");
+            o = web_json_str(out, o, cap, genre);
+            o += (size_t)snprintf(out + o, cap - o, ",\"url\":");
+            o = web_json_str(out, o, cap, url);
+            o += (size_t)snprintf(out + o, cap - o, "}");
+        }
+        fclose(f);
+    }
+    o += (size_t)snprintf(out + o, cap - o, "],\"profiles\":[");
+    snprintf(path, sizeof path, "%s/soundcloud.txt", g_dir);
+    n = 0;
+    if ((f = fopen(path, "r"))) {
+        while (fgets(line, sizeof line, f) && o + 600 < cap) {
+            line[strcspn(line, "\r\n")] = 0;
+            if (!sc_is_soundcloud(line)) continue;
+            if (n++) out[o++] = ',';
+            o = web_json_str(out, o, cap, line);
+        }
+        fclose(f);
+    }
+    o += (size_t)snprintf(out + o, cap - o, "]}");
+    return o;
+}
+
+/* Keeps only the lines `keep` accepts and writes them to <dir>/<name> through a temporary file. */
+static int save_lines(const char *name, char *body, int (*keep)(const char *line)) {
+    char path[256], tmp[256];
+    snprintf(path, sizeof path, "%s/%s", g_dir, name);
+    snprintf(tmp, sizeof tmp, "%s/%s.tmp", g_dir, name);
+    FILE *f = fopen(tmp, "w");
+    if (!f) return -1;
+    for (char *l = body, *e; l && *l; l = e) {
+        e = strchr(l, '\n');
+        if (e) *e++ = 0;
+        l[strcspn(l, "\r")] = 0;
+        if (keep(l)) fprintf(f, "%s\n", l);
+    }
+    fclose(f);
+    return rename(tmp, path);
+}
+static int keep_station(const char *l) {
+    const char *u = strstr(l, "=http");
+    return l[0] && l[0] != '#' && u && u != l && strlen(l) < 700 && (!strncmp(u + 1, "http://", 7) || !strncmp(u + 1, "https://", 8));
+}
+static int keep_profile(const char *l) { return sc_is_soundcloud(l) && strlen(l) < 300; }
+
+static int cmd_allowed(const char *c) {
+    static const char *const ok[] = { "next", "prev", "pause", "resume", "vol ", "mode ", "play ", "cat ", "rescan", NULL };
+    for (int i = 0; ok[i]; i++)
+        if (!strncmp(c, ok[i], strlen(ok[i]))) return strlen(c) < 40;
+    return 0;
+}
+
+static void *sync_thread(void *arg) {
+    (void)arg;
+    sc_sync(g_dir);
+    ctl("rescan", NULL, 0);
+    g_syncing = 0;
+    return NULL;
+}
+
+static void reply(int c, const char *status, const char *type, const char *body, size_t len) {
+    char h[256];
+    int n = snprintf(h, sizeof h, "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                     status, type, len);
+    send(c, h, (size_t)n, 0);
+    for (size_t o = 0; o < len;) {
+        ssize_t k = send(c, body + o, len - o, 0);
+        if (k <= 0) break;
+        o += (size_t)k;
+    }
+}
+
+static void serve(int c) {
+    static char req[BODY_MAX + 4096], out[BODY_MAX];
+    size_t n = 0;
+    char *body = NULL;
+    long clen = 0;
+    struct timeval tv = { 5, 0 };
+    setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    while (n < sizeof req - 1) {                    /* headers, then as much body as Content-Length says */
+        ssize_t k = recv(c, req + n, sizeof req - 1 - n, 0);
+        if (k <= 0) break;
+        n += (size_t)k;
+        req[n] = 0;
+        if (!body && (body = strstr(req, "\r\n\r\n"))) {
+            *body = 0;
+            body += 4;
+            for (char *h = req; (h = strchr(h, '\n')); h++)
+                if (!strncasecmp(h + 1, "Content-Length:", 15)) clen = atol(h + 16);
+            if (clen < 0 || clen > BODY_MAX) { reply(c, "413 Payload Too Large", "text/plain", "too large", 9); return; }
+        }
+        if (body && (long)(n - (size_t)(body - req)) >= clen) break;
+    }
+    if (!body) return;
+    body[clen] = 0;
+    char method[8] = "", path[64] = "";
+    sscanf(req, "%7s %63s", method, path);
+    int post = !strcmp(method, "POST");
+
+    if (!post && (!strcmp(path, "/") || !strcmp(path, "/index.html"))) {
+        char p[256];
+        snprintf(p, sizeof p, "%s/web/index.html", g_dir);
+        FILE *f = fopen(p, "rb");
+        size_t len = f ? fread(out, 1, sizeof out, f) : 0;
+        if (f) fclose(f);
+        if (len) reply(c, "200 OK", "text/html; charset=utf-8", out, len);
+        else reply(c, "404 Not Found", "text/plain", "page file missing", 17);
+    } else if (!post && !strcmp(path, "/api/state")) {
+        reply(c, "200 OK", "application/json", out, state_json(out, sizeof out));
+    } else if (post && !strcmp(path, "/api/stations")) {
+        int rc = save_lines("stations.txt", body, keep_station);
+        ctl("rescan", NULL, 0);
+        reply(c, rc ? "500 Internal Server Error" : "200 OK", "application/json", "{}", 2);
+    } else if (post && !strcmp(path, "/api/soundcloud")) {
+        int rc = save_lines("soundcloud.txt", body, keep_profile);
+        reply(c, rc ? "500 Internal Server Error" : "200 OK", "application/json", "{}", 2);
+    } else if (post && !strcmp(path, "/api/sync")) {
+        pthread_t t;
+        if (!__atomic_exchange_n(&g_syncing, 1, __ATOMIC_ACQ_REL)) {
+            if (pthread_create(&t, NULL, sync_thread, NULL)) g_syncing = 0; else pthread_detach(t);
+        }
+        reply(c, "200 OK", "application/json", "{}", 2);
+    } else if (post && !strcmp(path, "/api/cmd")) {
+        body[strcspn(body, "\r\n")] = 0;
+        if (cmd_allowed(body)) { ctl(body, NULL, 0); reply(c, "200 OK", "application/json", "{}", 2); }
+        else reply(c, "400 Bad Request", "text/plain", "unknown command", 15);
+    } else reply(c, "404 Not Found", "text/plain", "not found", 9);
+}
+
+static void *web_thread(void *arg) {
+    int port = (int)(intptr_t)arg, on = 1;
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons((uint16_t)port);
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+    if (s < 0 || bind(s, (struct sockaddr *)&a, sizeof a) || listen(s, 4)) { if (s >= 0) close(s); return NULL; }
+    for (;;) {
+        int c = accept(s, NULL, NULL);
+        if (c < 0) { usleep(100000); continue; }
+        serve(c);
+        close(c);
+    }
+    return NULL;
+}
+
+int web_start(const char *dir, int port) {
+    pthread_t t;
+    snprintf(g_dir, sizeof g_dir, "%s", dir);
+    if (pthread_create(&t, NULL, web_thread, (void *)(intptr_t)port)) return -1;
+    pthread_detach(t);
+    return 0;
+}

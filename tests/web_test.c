@@ -1,0 +1,112 @@
+// Host check of the web server: starts it on a data folder, plays the player's control port, and talks HTTP to it.
+//   cc -Isrc/player -o web_test tests/web_test.c src/player/web.c tests/sc_stub.c -lpthread && ./web_test <empty dir>
+// Uses port 19180 + (pid % 500) so two runs on one machine do not collide.
+#include <arpa/inet.h>
+#include <assert.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "web.h"
+
+static char g_last_cmd[64];
+
+/* The player's side of the control port: answers status and mode, remembers the rest. */
+static void *fake_player(void *arg) {
+    (void)arg;
+    int s = socket(AF_INET, SOCK_DGRAM, 0), on = 1;
+    struct sockaddr_in a, from;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(9112);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+    assert(bind(s, (struct sockaddr *)&a, sizeof a) == 0);
+    for (;;) {
+        char c[128];
+        socklen_t fl = sizeof from;
+        ssize_t n = recvfrom(s, c, sizeof c - 1, 0, (struct sockaddr *)&from, &fl);
+        if (n <= 0) continue;
+        c[n] = 0;
+        const char *r = NULL;
+        if (!strcmp(c, "status")) r = "playing 3/607 vol 35 He said \"hi\" \\ there";
+        else if (!strcmp(c, "mode")) r = "custom";
+        else snprintf(g_last_cmd, sizeof g_last_cmd, "%s", c);
+        if (r) sendto(s, r, strlen(r), 0, (struct sockaddr *)&from, fl);
+    }
+    return NULL;
+}
+
+static int http(int port, const char *method, const char *path, const char *body, char *out, size_t cap) {
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons((uint16_t)port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    for (int i = 0; connect(s, (struct sockaddr *)&a, sizeof a); i++) { assert(i < 50); usleep(50000); }
+    char req[4096];
+    int n = snprintf(req, sizeof req, "%s %s HTTP/1.1\r\nHost: x\r\nContent-Length: %zu\r\n\r\n%s", method, path, strlen(body), body);
+    send(s, req, (size_t)n, 0);
+    size_t o = 0;
+    for (ssize_t k; o < cap - 1 && (k = recv(s, out + o, cap - 1 - o, 0)) > 0;) o += (size_t)k;
+    out[o] = 0;
+    close(s);
+    int status = 0;
+    sscanf(out, "HTTP/1.1 %d", &status);
+    return status;
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    const char *dir = argv[1];
+    int port = 19180 + (int)(getpid() % 500);
+    char p[512], out[70000];
+    snprintf(p, sizeof p, "%s/web", dir);
+    mkdir(p, 0777);
+    snprintf(p, sizeof p, "%s/web/index.html", dir);
+    FILE *f = fopen(p, "w");
+    fputs("<h1>page</h1>", f);
+    fclose(f);
+    snprintf(p, sizeof p, "%s/stations.txt", dir);
+    f = fopen(p, "w");
+    fputs("# comment\nDLF|Info=https://example.org/a.mp3\nPlain=http://example.org/b\nbroken line\n", f);
+    fclose(f);
+
+    pthread_t t;
+    pthread_create(&t, NULL, fake_player, NULL);
+    assert(web_start(dir, port) == 0);
+
+    assert(http(port, "GET", "/", "", out, sizeof out) == 200 && strstr(out, "<h1>page</h1>"));
+    assert(http(port, "GET", "/api/state", "", out, sizeof out) == 200);
+    assert(strstr(out, "\"now\":\"He said \\\"hi\\\" \\\\ there\""));           /* quotes and backslash escaped */
+    assert(strstr(out, "\"paused\":false,\"vol\":35,\"mode\":\"custom\""));
+    assert(strstr(out, "{\"name\":\"DLF\",\"genre\":\"Info\",\"url\":\"https://example.org/a.mp3\"}"));
+    assert(strstr(out, "{\"name\":\"Plain\",\"genre\":\"\",\"url\":\"http://example.org/b\"}"));
+    assert(!strstr(out, "broken"));
+
+    /* saving keeps stations only: no comment, no script, no line without an address */
+    assert(http(port, "POST", "/api/stations", "New|Pop=https://example.org/n\n<script>\nBad=ftp://x\n", out, sizeof out) == 200);
+    f = fopen(p, "r");
+    char file[256] = "";
+    fread(file, 1, sizeof file - 1, f);
+    fclose(f);
+    assert(!strcmp(file, "New|Pop=https://example.org/n\n"));
+    usleep(100000);
+    assert(!strcmp(g_last_cmd, "rescan"));
+
+    assert(http(port, "POST", "/api/cmd", "vol 50", out, sizeof out) == 200);
+    usleep(100000);
+    assert(!strcmp(g_last_cmd, "vol 50"));
+    assert(http(port, "POST", "/api/cmd", "stop", out, sizeof out) == 400);            /* not on the list */
+    assert(http(port, "GET", "/../etc/passwd", "", out, sizeof out) == 404);
+
+    assert(http(port, "POST", "/api/soundcloud", "https://soundcloud.com/someone\nhttps://evil.example/x\n", out, sizeof out) == 200);
+    assert(http(port, "GET", "/api/state", "", out, sizeof out) == 200 && strstr(out, "\"profiles\":[\"https://soundcloud.com/someone\"]"));
+    puts("ok");
+    return 0;
+}

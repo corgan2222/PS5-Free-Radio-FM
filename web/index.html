@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vice City FM</title>
+<style>
+  :root {
+    --night: #140a26; --deep: #24103f; --pink: #ff4fa3; --hot: #ff2e88; --orange: #ff9a3c;
+    --sun: #ffd166; --teal: #2de2e6; --ink: #fff3fb; --dim: #c9b3e6; --line: rgba(255, 255, 255, .12);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    min-height: 100vh; color: var(--ink); font: 16px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: linear-gradient(180deg, #2a0f52 0%, #7b1f7a 38%, #ff4f8b 68%, #ff9a3c 88%, #ffd166 100%) fixed;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 28px 16px 64px; }
+  header { text-align: center; padding: 8px 0 22px; }
+  h1 {
+    margin: 0; font-size: clamp(40px, 11vw, 76px); line-height: .95; font-weight: 900; font-style: italic;
+    letter-spacing: -1px; text-transform: uppercase; color: var(--ink);
+    text-shadow: 3px 3px 0 var(--hot), 6px 6px 0 rgba(20, 10, 38, .55);
+  }
+  h1 span { color: var(--sun); }
+  .tag { margin-top: 10px; font-size: 13px; letter-spacing: 4px; text-transform: uppercase; color: var(--teal); }
+  .card {
+    background: rgba(20, 10, 38, .78); border: 1px solid var(--line); border-radius: 16px; padding: 16px;
+    margin-top: 16px; backdrop-filter: blur(6px);
+  }
+  .card h2 { margin: 0 0 12px; font-size: 13px; letter-spacing: 3px; text-transform: uppercase; color: var(--teal); font-weight: 700; }
+  .now { display: flex; gap: 14px; align-items: center; }
+  .eq { display: flex; gap: 4px; align-items: flex-end; height: 44px; width: 44px; flex: none; }
+  .eq i { flex: 1; background: var(--pink); border-radius: 2px; animation: eq 1s ease-in-out infinite; }
+  .eq i:nth-child(2) { animation-delay: .2s; background: var(--orange); }
+  .eq i:nth-child(3) { animation-delay: .4s; background: var(--sun); }
+  .eq i:nth-child(4) { animation-delay: .1s; background: var(--teal); }
+  .paused .eq i { animation: none; height: 20%; }
+  @keyframes eq { 0%, 100% { height: 25%; } 50% { height: 100%; } }
+  @media (prefers-reduced-motion: reduce) { .eq i { animation: none; height: 60%; } }
+  .title { font-size: 20px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+  .sub { font-size: 13px; color: var(--dim); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
+  button, .seg label {
+    font: inherit; font-weight: 700; color: var(--ink); background: rgba(255, 255, 255, .08); border: 1px solid var(--line);
+    border-radius: 999px; padding: 9px 16px; cursor: pointer;
+  }
+  button:hover { background: rgba(255, 255, 255, .16); }
+  button:focus-visible, input:focus-visible, .seg input:focus-visible + label { outline: 3px solid var(--teal); outline-offset: 2px; }
+  button.go { background: var(--hot); border-color: var(--hot); }
+  button.go:hover { background: var(--pink); }
+  button.icon { padding: 9px 12px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+  .seg input { position: absolute; opacity: 0; }
+  .seg label { border: 0; border-radius: 0; background: transparent; color: var(--dim); }
+  .seg input:checked + label { background: var(--sun); color: var(--night); }
+  input[type=text], input[type=url] {
+    font: inherit; color: var(--ink); background: rgba(255, 255, 255, .07); border: 1px solid var(--line);
+    border-radius: 10px; padding: 9px 12px; min-width: 0;
+  }
+  input::placeholder { color: rgba(255, 243, 251, .45); }
+  input[type=range] { accent-color: var(--pink); flex: 1; min-width: 120px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; gap: 8px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+  li:first-child { border-top: 0; }
+  li .name { flex: 1; min-width: 0; }
+  li .name b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li .name small { display: block; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .genre { font-size: 12px; color: var(--night); background: var(--teal); border-radius: 999px; padding: 2px 10px; font-weight: 700; flex: none; }
+  .add { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+  .add .url { grid-column: 1 / -1; }
+  .add button { grid-column: 1 / -1; }
+  .note { font-size: 13px; color: var(--dim); margin: 10px 0 0; }
+  .msg { min-height: 22px; font-size: 13px; color: var(--sun); margin-top: 8px; }
+  .demo { text-align: center; font-size: 12px; color: var(--night); background: var(--sun); border-radius: 999px; padding: 4px 12px; display: inline-block; margin-top: 12px; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Vice City <span>FM</span></h1>
+    <div class="tag">Your stations · your PS5</div>
+    <div class="demo" id="demo" hidden>Preview with sample data</div>
+  </header>
+
+  <section class="card" id="nowcard" aria-live="polite">
+    <h2>On air</h2>
+    <div class="now">
+      <div class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div>
+        <div class="title" id="now">…</div>
+        <div class="sub" id="nowsub"></div>
+      </div>
+    </div>
+    <div class="row">
+      <button class="icon" data-cmd="prev" aria-label="Previous">⏮</button>
+      <button class="icon" id="pause" aria-label="Pause or resume">⏯</button>
+      <button class="icon" data-cmd="next" aria-label="Next">⏭</button>
+      <input type="range" id="vol" min="0" max="100" step="5" aria-label="Volume">
+    </div>
+    <div class="row">
+      <span class="sub">Plays</span>
+      <span class="seg" role="radiogroup" aria-label="Play mode">
+        <input type="radio" name="mode" id="m-always" value="always"><label for="m-always">Always</label>
+        <input type="radio" name="mode" id="m-custom" value="custom"><label for="m-custom">Only on Custom</label>
+      </span>
+    </div>
+    <p class="note">Only on Custom: music plays while you sit in a vehicle with the radio tuned to Custom.</p>
+  </section>
+
+  <section class="card">
+    <h2>Stations</h2>
+    <ul id="stations"></ul>
+    <form class="add" id="addstation">
+      <input type="text" id="s-name" placeholder="Name" aria-label="Station name" required>
+      <input type="text" id="s-genre" placeholder="Genre (optional)" aria-label="Genre">
+      <input type="url" class="url" id="s-url" placeholder="https://… stream address" aria-label="Stream address" required>
+      <button class="go" type="submit">Add station</button>
+    </form>
+    <div class="msg" id="s-msg" role="status"></div>
+  </section>
+
+  <section class="card">
+    <h2>SoundCloud</h2>
+    <ul id="profiles"></ul>
+    <form class="add" id="addprofile">
+      <input type="url" class="url" id="p-url" placeholder="https://soundcloud.com/your-name" aria-label="SoundCloud profile address" required>
+      <button class="go" type="submit">Add profile</button>
+    </form>
+    <p class="note">Tracks, reposts and playlists of a profile show up in the SoundCloud category after the next sync.</p>
+    <div class="row"><button id="sync">Sync now</button><span class="sub" id="sc-count"></span></div>
+    <div class="msg" id="p-msg" role="status"></div>
+  </section>
+</div>
+
+<script>
+var state = { now: "", paused: false, vol: 35, mode: "always", stations: [], profiles: [], tracks: 0 };
+var demo = false;
+var SAMPLE = {
+  now: "Deutschlandfunk", paused: false, vol: 35, mode: "custom", tracks: 600,
+  stations: [
+    { name: "Deutschlandfunk", genre: "Info", url: "https://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3" },
+    { name: "Techno Livesets Radio", genre: "Techno", url: "https://hearthis.at/technolivesets/live/stream.mp3?s=Yjy" },
+    { name: "Nightwave Plaza", genre: "Synth", url: "http://radio.plaza.one/mp3" },
+    { name: "Bassdrive DnB", genre: "DnB", url: "http://bassdrive.radioca.st:8702/" }
+  ],
+  profiles: ["https://soundcloud.com/corgan"]
+};
+function $(id) { return document.getElementById(id); }
+function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+function api(path, body) {
+  if (demo) return Promise.resolve(null);
+  return fetch(path, body == null ? {} : { method: "POST", body: body }).then(function (r) {
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  });
+}
+function load() {
+  return api("/api/state").then(function (s) { if (s) state = s; }).catch(function () {
+    if (!demo) { demo = true; state = JSON.parse(JSON.stringify(SAMPLE)); $("demo").hidden = false; }
+  }).then(render);
+}
+function render() {
+  $("now").textContent = state.now || "Nothing playing";
+  $("nowsub").textContent = state.paused ? "Paused" : "Playing";
+  $("nowcard").classList.toggle("paused", !!state.paused);
+  if (document.activeElement !== $("vol")) $("vol").value = state.vol;
+  $(state.mode === "custom" ? "m-custom" : "m-always").checked = true;
+  var ul = $("stations"); ul.textContent = "";
+  state.stations.forEach(function (s, i) {
+    var li = el("li"), name = el("div", "name");
+    name.appendChild(el("b", null, s.name)); name.appendChild(el("small", null, s.url));
+    li.appendChild(name);
+    if (s.genre) li.appendChild(el("span", "genre", s.genre));
+    var up = el("button", "icon", "↑"); up.setAttribute("aria-label", "Move " + s.name + " up"); up.disabled = i === 0;
+    up.onclick = function () { state.stations.splice(i - 1, 0, state.stations.splice(i, 1)[0]); saveStations("Order saved"); };
+    var del = el("button", "icon", "✕"); del.setAttribute("aria-label", "Remove " + s.name);
+    del.onclick = function () { state.stations.splice(i, 1); saveStations("Removed " + s.name); };
+    li.appendChild(up); li.appendChild(del); ul.appendChild(li);
+  });
+  if (!state.stations.length) ul.appendChild(el("li", "sub", "No stations yet."));
+  var pl = $("profiles"); pl.textContent = "";
+  state.profiles.forEach(function (p, i) {
+    var li = el("li"), name = el("div", "name"); name.appendChild(el("b", null, p)); li.appendChild(name);
+    var del = el("button", "icon", "✕"); del.setAttribute("aria-label", "Remove " + p);
+    del.onclick = function () { state.profiles.splice(i, 1); saveProfiles("Removed"); };
+    li.appendChild(del); pl.appendChild(li);
+  });
+  if (!state.profiles.length) pl.appendChild(el("li", "sub", "No profile yet."));
+  $("sc-count").textContent = state.tracks ? state.tracks + " tracks listed" : "";
+}
+function stationsText() {
+  return state.stations.map(function (s) { return s.name + (s.genre ? "|" + s.genre : "") + "=" + s.url; }).join("\n") + "\n";
+}
+function saveStations(msg) {
+  render();
+  api("/api/stations", stationsText()).then(function () { $("s-msg").textContent = msg; }).catch(function (e) { $("s-msg").textContent = "Could not save: " + e.message; });
+}
+function saveProfiles(msg) {
+  render();
+  api("/api/soundcloud", state.profiles.join("\n") + "\n").then(function () { $("p-msg").textContent = msg; }).catch(function (e) { $("p-msg").textContent = "Could not save: " + e.message; });
+}
+function clean(s) { return s.replace(/[=|\r\n]/g, " ").trim(); }
+function cmd(c) { return api("/api/cmd", c).then(load).catch(function () {}); }
+
+$("addstation").onsubmit = function (ev) {
+  ev.preventDefault();
+  var name = clean($("s-name").value), url = $("s-url").value.trim(), genre = clean($("s-genre").value);
+  if (!name || !/^https?:\/\//i.test(url)) { $("s-msg").textContent = "Enter a name and an http or https address."; return; }
+  state.stations.push({ name: name, genre: genre, url: url });
+  $("s-name").value = $("s-url").value = $("s-genre").value = "";
+  saveStations("Added " + name);
+};
+$("addprofile").onsubmit = function (ev) {
+  ev.preventDefault();
+  var url = $("p-url").value.trim();
+  if (!/^https:\/\/(www\.|m\.)?soundcloud\.com\/[^\/\s]+/i.test(url)) { $("p-msg").textContent = "Enter a soundcloud.com profile address."; return; }
+  state.profiles.push(url); $("p-url").value = "";
+  saveProfiles("Added. Press Sync now to list its tracks.");
+};
+$("sync").onclick = function () { $("p-msg").textContent = "Syncing… this takes a minute or two."; api("/api/sync", "1").catch(function () {}); };
+$("pause").onclick = function () { state.paused = !state.paused; render(); cmd(state.paused ? "pause" : "resume"); };
+Array.prototype.forEach.call(document.querySelectorAll("[data-cmd]"), function (b) { b.onclick = function () { cmd(b.getAttribute("data-cmd")); }; });
+$("vol").onchange = function () { state.vol = +$("vol").value; cmd("vol " + state.vol); };
+Array.prototype.forEach.call(document.querySelectorAll("input[name=mode]"), function (r) { r.onchange = function () { state.mode = r.value; cmd("mode " + r.value); }; });
+load();
+setInterval(function () { if (!demo) load(); }, 4000);
+</script>
+</body>
+</html>
