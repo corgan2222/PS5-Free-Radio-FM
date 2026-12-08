@@ -312,7 +312,8 @@ static int deliver(const int16_t *out, int k, int live) {
     for (;;) {
         int c = poll_cmd();
         if (c) return c;
-        long q = g_paused ? RI_HIGH : ri_fill();
+        long q = ri_fill();                       /* also while paused: it reads the pad and the game's state */
+        if (g_paused) q = RI_HIGH;
         if (q >= 0 && q < RI_HIGH) { ri_write(out, (uint32_t)k); g_played += (uint64_t)k; return C_NONE; }
         if (live) {                               /* no ring, paused, or the station is not heard */
             if (full_since == 0) full_since = now_s();
@@ -407,7 +408,7 @@ int main(void) {
         usleep(100000);
     }
     g_log = fopen(VIP "/vipradio.log", "w");
-    L("vipradio v12");
+    L("vipradio v13");
     vip_game_init(L);
     g_ctl = socket(AF_INET, SOCK_DGRAM, 0);
     a.sin_port = htons(9112);
