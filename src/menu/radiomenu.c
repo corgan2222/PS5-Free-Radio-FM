@@ -8,7 +8,7 @@
 // The menu talks to the radio player over its control port (UDP 127.0.0.1:9112): status, mode, cats, names <first>,
 // play N, cat N, mode x. Pictures come from <data>/covers/<name>.jpg, as the player's SoundCloud sync stores them.
 //
-//   L1 + R2 + left open / close     up / down a track     left / right a page     L1 / R1 category
+//   L1 + R1 + left open / close     up / down a track     left / right a page     triangle next category
 //   cross play               square play mode      circle close
 //
 // Host preview:  cc -DHOST -Isrc/third_party -o menu src/menu/radiomenu.c -lm && ./menu <covers dir> out.ppm
@@ -271,7 +271,7 @@ static void draw(void) {
         snprintf(t, sizeof t, "%d / %d", g_v.sel + 1, g_v.total);
         text(t, W - 28 - (int)text_width(t, 17), H - 50, 17, SUN, 255);
     }
-    text("X play   L1 R1 category   [ ] mode   O close", 28, H - 50, 17, DIM, 255);
+    text("X play   /\\ category   [ ] mode   O close", 28, H - 50, 17, DIM, 255);
 }
 
 // ---------------- tile order ----------------
@@ -358,6 +358,7 @@ int main(int argc, char **argv) {
 #define B_R2 0x200u
 #define B_L1 0x400u
 #define B_R1 0x800u
+#define B_TRIANGLE 0x1000u
 #define B_CIRCLE 0x2000u
 #define B_CROSS 0x4000u
 #define B_SQUARE 0x8000u
@@ -505,7 +506,7 @@ int main(void) {
     uint32_t prev = 0;
     int open = 0, back = 0, have = 0, dirty = 0, repeat_at = 0;
     { FILE *o = fopen("/data/gta6-fm/menu.pid", "w"); if (o) { fprintf(o, "%ld\n", (long)getpid()); fclose(o); } }
-    say("radiomenu v2");
+    say("radiomenu v3");
     for (;;) {
         uint64_t now = now_ms();
         if (now - pid_at > 3000) {
@@ -528,9 +529,9 @@ int main(void) {
 
         /* pad */
         uint32_t btn = b.pad_buttons, edge = btn & ~prev;
-        const uint32_t OPEN = B_L1 | B_R2 | B_LEFT;
+        const uint32_t OPEN = B_L1 | B_R1 | B_LEFT;
         int combo = (btn & OPEN) == OPEN, was = (prev & OPEN) == OPEN;
-        if (btn & (B_L1 | B_R2)) edge &= ~(B_LEFT | B_L1);   /* part of the combo, not a page or category step */
+        if (btn & (B_L1 | B_R1)) edge &= ~B_LEFT;            /* part of the combo, not a page step */
         if (btn & (B_UP | B_DOWN)) { if (edge & (B_UP | B_DOWN)) repeat_at = (int)(now + 350); else if ((int)now > repeat_at) { edge |= btn & (B_UP | B_DOWN); repeat_at = (int)(now + 90); } }
         prev = btn;
         if (combo && !was && !b.mvfg_menu_open) { open = !open; dirty = 1; if (open) { refresh(1); g_v.sel = g_v.cur > 0 ? g_v.cur : 0; refresh(1); } say(open ? "open" : "close"); }
@@ -543,8 +544,8 @@ int main(void) {
             if (edge & B_LEFT) { g_v.sel = g_v.sel >= ROWS ? g_v.sel - ROWS : 0; dirty = 1; }
             if (g_v.sel < 0) g_v.sel = 0;
             if (edge & B_CROSS) { snprintf(c, sizeof c, "play %d", g_v.sel); player(c, NULL, 0); poll_at = 0; }
-            if ((edge & (B_L1 | B_R1)) && g_v.ncat > 0) {
-                int k = (g_v.cat + ((edge & B_R1) ? 1 : g_v.ncat - 1)) % g_v.ncat;
+            if ((edge & B_TRIANGLE) && g_v.ncat > 0) {
+                int k = (g_v.cat + 1) % g_v.ncat;
                 snprintf(c, sizeof c, "cat %d", k); player(c, NULL, 0);
                 g_v.sel = 0; g_v.nnames = 0; poll_at = 0; usleep(300000);
             }
@@ -556,6 +557,7 @@ int main(void) {
         if (open && dirty) {
             draw();
             to_tiles(col, alpha);
+            say("picture: writing");
             back = b.fm_col_va == b.buf_va[0] ? 1 : 0;
             if (pt_write(b.buf_va[back], col, sizeof col) && pt_write(b.buf_va[back] + FM_COL_BYTES, alpha, sizeof alpha)) {
                 b.fm_tx0 = TX0; b.fm_ty0 = TY0; b.fm_tw = W / 128; b.fm_th = H / 128;
@@ -563,6 +565,7 @@ int main(void) {
                 b.fm_alpha = 1.0f; b.fm_hdr = 0; b.fm_active = 1; b.fm_menu_open = 1; b.fm_magic = FM_LAYER_MAGIC; b.fm_seq = ++seq;
                 wr(bridge + __builtin_offsetof(struct fm_bridge, fm_magic), &b.fm_magic, sizeof b - __builtin_offsetof(struct fm_bridge, fm_magic));
                 drawn_at = now;
+                say("picture: shown");
             } else say("picture write failed");
             dirty = 0;
         } else if (open && now - drawn_at > 300) {           /* still here: the mod gives the pad back after a second of silence */
