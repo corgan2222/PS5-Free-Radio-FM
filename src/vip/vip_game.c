@@ -6,8 +6,8 @@
 //   3. a station the game has but does not show ("hidden", hash 0xFD094486) is put on the radio wheel; its sound id
 //      becomes the target.
 // Nothing here is permanent: it lives in the running game's memory only.
-// All writes go through the debugger copy call, after the page is made writable where needed. Never the kernel's
-// direct map.
+// Writes go through the debugger copy call. Code and the vtable are read-only: there the page is made writable and,
+// where the debugger copy still refuses, the kernel's process copy writes these few hundred bytes.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -49,7 +49,12 @@ static int wr_prot(uint64_t a, const void *i, size_t n) {
         int rc = kernel_mprotect(g_pid, (intptr_t)start, end - start, (cur > 0 ? cur : PROT_READ | PROT_EXEC) | PROT_WRITE);
         if (rc) { L("game: page %llx not writable (now %x, rc %d)", (unsigned long long)start, cur, rc); return 0; }
     }
-    return wr(a, i, n);
+    if (wr(a, i, n)) return 1;
+    /* The debugger copy refuses code pages here. The kernel's process copy writes them (as other mods do for their
+       code in the game); it is used for these few small pieces of ordinary game memory only. */
+    int rc = kernel_proc_copyin(g_pid, i, (intptr_t)a, n);
+    L("game: %zu bytes at %llx through the kernel copy: %s", n, (unsigned long long)a, rc ? "refused" : "written");
+    return rc == 0;
 }
 
 /* Code, state block and vtable slot. Returns 1 when the hook is in (or was already). */
