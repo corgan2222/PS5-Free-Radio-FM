@@ -10,7 +10,7 @@
 //     folders 1..15       one per line of <data>/stations.txt
 //   UDP 127.0.0.1:9118    lock: while it is bound, VI-Patch does not start its own player
 //   UDP 9112              control: next | prev | folder N | pause | resume | stop | vol N | status,
-//                         and for the web page: mode | cats | names N | play N | cat N | goto F N | rescan
+//                         and for the web page: mode | cats | names N | play N | cat N | goto F N | rescan | time
 //   TCP 9180              the web page (web.c)
 //   /data/vi-patch/radio/folders.txt   what VI-Patch shows per folder; /data/vi-patch/radio/vipradio.log
 //
@@ -139,6 +139,8 @@ static uint64_t g_ring;
 static uint32_t g_w;
 static int g_volume = 70, g_paused, g_want_folder = -1, g_want_play = -1;
 static char g_title[200], g_label[192];
+static uint64_t g_played;               /* frames of the current entry handed to the game */
+static int g_dur_s, g_open_failed;      /* its length in seconds (0: a station, or unknown); the last open failed */
 
 static pid_t game_pid(void) {
     int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_PROC };
@@ -188,6 +190,7 @@ static long ri_fill(void) {
     if (t - tick_at > 0.25) {                     /* the hook and the station, once the game is ready */
         tick_at = t;
         vip_game_tick(g_pid, t);
+        vip_game_label(g_label);
         int foot = 0, heard = vip_game_heard(&foot);
         if (heard != g_heard || foot != g_on_foot) {
             L("game: %s, %s", foot ? "on foot" : "in a vehicle", heard == 1 ? "our station plays" : heard == 0 ? "our station does not play" : "radio unknown");
@@ -261,6 +264,7 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     if (!strncmp(c, "status", 6))
         m = snprintf(a, sizeof a, "%s %d/%d vol %d %s", g_paused ? "paused" : "playing", g_f[g_fcur].pos + 1, g_f[g_fcur].n, g_volume, g_title);
     else if (!strcmp(c, "mode")) m = snprintf(a, sizeof a, "custom");   /* the game decides where it is heard */
+    else if (!strncmp(c, "time", 4)) m = snprintf(a, sizeof a, "%d %d", (int)(g_played / 48000), g_dur_s);
     else if (!strncmp(c, "cats", 4)) {
         m = snprintf(a, sizeof a, "%d", g_fcur);
         for (int k = 0; k < g_nf && m < (int)sizeof a - 80; k++) m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", g_f[k].name);
@@ -309,7 +313,7 @@ static int deliver(const int16_t *out, int k, int live) {
         int c = poll_cmd();
         if (c) return c;
         long q = g_paused ? RI_HIGH : ri_fill();
-        if (q >= 0 && q < RI_HIGH) { ri_write(out, (uint32_t)k); return C_NONE; }
+        if (q >= 0 && q < RI_HIGH) { ri_write(out, (uint32_t)k); g_played += (uint64_t)k; return C_NONE; }
         if (live) {                               /* no ring, paused, or the station is not heard */
             if (full_since == 0) full_since = now_s();
             if (now_s() - full_since > 0.08) return C_NONE;   /* about one packet's time: drop it and read on */
@@ -326,15 +330,19 @@ static int play(const char *entry, int live) {
     vip_label(g_label, sizeof g_label, g_f[g_fcur].name, live ? "" : name);
     put_label();
     L("open %s", url_of(entry));
+    g_played = 0;
+    g_dur_s = 0;
     vr_stream *s = vr_stream_open(url_of(entry), &rate, &ch, stitle, sizeof stitle);
+    g_open_failed = !s;
     if (!s) {
-        L("cannot open");
+        L("cannot open: %s", vr_stream_error());
         for (int i = 0; i < 30; i++) { int c = poll_cmd(); if (c) return c; usleep(100000); }   /* not a busy loop on a dead address */
         return C_NONE;
     }
     rs_t rs;
     if (rs_open(&rs, rate, CHUNK)) { L("cannot resample %u Hz", rate); vr_stream_close(s); return C_NONE; }
-    L("playing %s (%u Hz, %u ch)", name, rate, ch);
+    g_dur_s = live ? 0 : (int)(vr_stream_duration_ms(s) / 1000);
+    L("playing %s (%u Hz, %u ch, %d s)", name, rate, ch, g_dur_s);
     static int16_t in[CHUNK * 8], out[PKT * 2];
     static float outf[PKT * 2];
     char shown[256] = "";
@@ -364,6 +372,15 @@ static int play(const char *entry, int live) {
     return cmd;                                   /* C_NONE: it ended by itself */
 }
 
+/* For the web page: does this address play? Opens it beside what is playing and closes it again. */
+static int check_station(const char *url, char *why, size_t cap) {
+    unsigned rate = 0, ch = 0;
+    vr_stream *s = vr_stream_open(url, &rate, &ch, NULL, 0);
+    if (!s) { snprintf(why, cap, "%s", vr_stream_error()); L("check %s: %s", url, why); return -1; }
+    vr_stream_close(s);
+    return 0;
+}
+
 static void *sync_thread(void *arg) {
     (void)arg;
     int n = sc_sync(DATA);
@@ -390,7 +407,7 @@ int main(void) {
         usleep(100000);
     }
     g_log = fopen(VIP "/vipradio.log", "w");
-    L("vipradio v7");
+    L("vipradio v8");
     vip_game_init(L);
     g_ctl = socket(AF_INET, SOCK_DGRAM, 0);
     a.sin_port = htons(9112);
@@ -401,10 +418,11 @@ int main(void) {
       if (f) fclose(f); }
     load_list();
     { pthread_t t; if (!pthread_create(&t, NULL, sync_thread, NULL)) pthread_detach(t); }
+    web_check_station = check_station;
     if (web_start(DATA, 9180)) L("web: could not start"); else L("web: page on port 9180");
     if (!g_nt) { L("nothing to play: " DATA "/stations.txt and soundcloud.list are empty"); }
 
-    for (;;) {
+    for (int fails = 0;;) {
         if (!g_nt) { int c = poll_cmd(); if (c == C_STOP) break; if (c == C_RELOAD) load_list(); usleep(200000); continue; }
         int live = g_fcur > 0;
         int c = play(g_tracks[cur_index()], live);
@@ -413,7 +431,13 @@ int main(void) {
         if (c == C_RELOAD) { load_list(); continue; }
         if (c == C_FOLDER && g_want_folder >= 0) { g_fcur = g_want_folder; g_want_folder = -1; continue; }
         if (c == C_PLAY && g_want_play >= 0) { f->pos = g_want_play; g_want_play = -1; continue; }
-        if (c == C_NONE && f->n == 1) continue;     /* a station's stream ended or failed: the same station again */
+        if (!g_open_failed || c != C_NONE) fails = 0;
+        if (c == C_NONE && f->n == 1) {             /* a station's stream ended or failed: the same station again, */
+            if (!g_open_failed || ++fails < 2) continue;
+            L("%s does not answer: on to the next", f->name);   /* but not for ever on a dead address */
+            fails = 0;
+            c = C_NEXT;
+        }
         if (f->n > 1) f->pos = c == C_PREV ? (f->pos + f->n - 1) % f->n : (f->pos + 1) % f->n;
         else if (c == C_NEXT || c == C_PREV) {      /* a station has one entry: next / previous change the station */
             int k = g_fcur;

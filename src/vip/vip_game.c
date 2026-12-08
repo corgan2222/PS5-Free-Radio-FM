@@ -16,6 +16,7 @@
 #include <ps5/mdbg.h>
 #include "ri_cave.h"
 #include "vip_game.h"
+#include "vip_label.h"
 
 #define BASE 0x400000ULL
 #define RI_ST 0xE7C6E00ULL          /* the state block (struct RS in cave/ri.c), 0x80 bytes cleared */
@@ -31,6 +32,13 @@
 #define HIDDEN_HASH 0xFD094486u
 #define ICON_DONOR 0x914C61B6u      /* a station that is not on the wheel; ours borrows its icon */
 #define FX_REF 0x0020283Cu          /* the hidden station's effect, which plays the left input on both sides */
+/* The hidden station's name in the wheel is a text object {class, char *} on the game's heap; VI-Patch found it at
+   the same address on every start. Its string pointer goes to one of two buffers in the tail of the game's data. */
+#define TXT_OBJ 0x80616726D10ULL
+#define TXT_CLASS 0xA7B7D20ULL      /* absolute, with the game at BASE */
+#define TXT_NAME "Thrillbilly Mud Club Radio"
+#define TXT_A 0xE7C6D80ULL
+#define TXT_B 0xE7C6E80ULL
 
 static vip_log_fn L;
 static pid_t g_pid = -1;
@@ -137,6 +145,34 @@ static uint64_t unlock(uint64_t obj) {
 }
 
 void vip_game_init(vip_log_fn log) { L = log; }
+
+void vip_game_label(const char *label) {
+    static char last[VIP_WHEEL_CAP];
+    static pid_t for_pid, warned;
+    char t[VIP_WHEEL_CAP], now[VIP_WHEEL_CAP];
+    uint64_t cls = 0, str = 0, a = BASE + TXT_A, b = BASE + TXT_B;
+    if (g_pid <= 0 || !g_station) return;
+    if (for_pid != g_pid) { for_pid = g_pid; last[0] = 0; }
+    int ok = rd(TXT_OBJ, &cls, 8) && cls == TXT_CLASS && rd(TXT_OBJ + 8, &str, 8) && str;
+    int mine = ok && (str == a || str == b);
+    if (ok && !mine) {                            /* take it only while it still holds the hidden station's own name */
+        char cur[sizeof TXT_NAME] = "";
+        ok = rd(str, cur, sizeof TXT_NAME - 1) && !memcmp(cur, TXT_NAME, sizeof TXT_NAME - 1);
+    }
+    if (!ok) {
+        if (warned != g_pid) { warned = g_pid; L("game: the station's text object is not where it was expected, no text in the wheel"); }
+        return;
+    }
+    vip_wheel_text(t, label);
+    size_t l = strlen(last) + 1;                  /* something wrote over our text: again */
+    if (mine && last[0] && (!rd(str, now, l) || memcmp(now, last, l))) last[0] = 0;
+    if (!strcmp(t, last)) return;
+    uint64_t buf = str == a ? b : a;              /* the buffer not shown: the game never reads a half-written text */
+    if (!wr(buf, t, strlen(t) + 1) || !wr(TXT_OBJ + 8, &buf, 8)) { L("game: wheel text write failed"); return; }
+    if (mine) wr(str, t, strlen(t) + 1);          /* a view that still holds the old pointer shows the new text too */
+    memcpy(last, t, sizeof last);
+    L("game: wheel text \"%s\"", t);
+}
 uint64_t vip_game_station(void) { return g_station; }
 
 int vip_game_heard(int *on_foot) {

@@ -5,7 +5,8 @@
 //   GET  /api/state       {"now","paused","vol","mode","folder","pos","tracks","stations":[{name,genre,url}],"profiles":[...]}
 //   GET  /api/tracks      ["Artist - Title", ...]: the SoundCloud list, in order
 //   GET  /cover?n=N       the picture of SoundCloud track N (covers/<name>.jpg)
-//   POST /api/stations    body = stations.txt, lines "Name|Genre=http..."
+//   POST /api/stations    body = stations.txt, lines "Name|Genre=http..."; an address that is new is tried first,
+//                         and nothing is saved when it does not play: 422 {"error":"Name: reason"}
 //   POST /api/soundcloud  body = soundcloud.txt, one profile address per line
 //   POST /api/sync        lists the SoundCloud profiles again (in the background)
 //   POST /api/cmd         body = one control command (next, prev, pause, resume, vol N, mode x, play N, cat N)
@@ -28,6 +29,7 @@
 #define CTL_PORT 9112
 
 static char g_dir[128];
+int (*web_check_station)(const char *url, char *why, size_t cap);
 static volatile int g_syncing;
 
 static int ctl(const char *cmd, char *reply, size_t cap) {
@@ -89,6 +91,9 @@ static size_t state_json(char *out, size_t cap) {
     }
     if (ctl("cats", cats, sizeof cats) > 0) folder = atoi(cats);
     ctl("mode", mode, sizeof mode);
+    char tm[48] = "";
+    int elapsed = 0, dur = 0;
+    if (ctl("time", tm, sizeof tm) > 0) sscanf(tm, "%d %d", &elapsed, &dur);
     snprintf(path, sizeof path, "%s/soundcloud.list", g_dir);
     FILE *f = fopen(path, "r");
     if (f) { while (fgets(line, sizeof line, f)) tracks++; fclose(f); }
@@ -97,7 +102,8 @@ static size_t state_json(char *out, size_t cap) {
     o = web_json_str(out, o, cap, now);
     o += (size_t)snprintf(out + o, cap - o, ",\"paused\":%s,\"vol\":%d,\"mode\":", paused ? "true" : "false", vol);
     o = web_json_str(out, o, cap, !strncmp(mode, "custom", 6) ? "custom" : "always");
-    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"stations\":[", folder, pos - 1, tracks);
+    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"elapsed\":%d,\"dur\":%d,\"stations\":[",
+                          folder, pos - 1, tracks, elapsed, dur);
     snprintf(path, sizeof path, "%s/stations.txt", g_dir);
     int n = 0;
     if ((f = fopen(path, "r"))) {
@@ -188,6 +194,38 @@ static int keep_station(const char *l) {
 }
 static int keep_profile(const char *l) { return sc_is_soundcloud(l) && strlen(l) < 300; }
 
+/* Tries every station of `body` whose address stations.txt does not hold yet. Returns 1 with "Name: reason" in
+   `err` at the first one that does not play. */
+static int new_station_fails(const char *body, char *err, size_t cap) {
+    if (!web_check_station) return 0;
+    char path[256];
+    char *old = calloc(1, BODY_MAX + 1), *copy = strdup(body);
+    int bad = 0;
+    snprintf(path, sizeof path, "%s/stations.txt", g_dir);
+    FILE *f = fopen(path, "r");
+    if (f && old) { size_t n = fread(old, 1, BODY_MAX, f); old[n] = 0; }
+    if (f) fclose(f);
+    for (char *l = copy, *e; old && l && *l && !bad; l = e) {
+        e = strchr(l, '\n');
+        if (e) *e++ = 0;
+        l[strcspn(l, "\r")] = 0;
+        if (!keep_station(l)) continue;
+        const char *u = strstr(l, "=http") + 1;
+        size_t ul = strlen(u);
+        int known = 0;
+        for (const char *p = old; !known && (p = strstr(p, u)); p += ul)
+            known = p > old && p[-1] == '=' && (p[ul] == 0 || p[ul] == '\r' || p[ul] == '\n');
+        char why[200] = "";
+        if (!known && web_check_station(u, why, sizeof why)) {
+            snprintf(err, cap, "%.*s: %s", (int)(u - 1 - l), l, why);
+            bad = 1;
+        }
+    }
+    free(old);
+    free(copy);
+    return bad;
+}
+
 static int cmd_allowed(const char *c) {
     static const char *const ok[] = { "next", "prev", "pause", "resume", "vol ", "mode ", "play ", "cat ", "goto ", "rescan", NULL };
     for (int i = 0; ok[i]; i++)
@@ -271,9 +309,17 @@ static void serve(int c) {
     } else if (!post && !strcmp(path, "/api/state")) {
         reply(c, "200 OK", "application/json", out, state_json(out, sizeof out));
     } else if (post && !strcmp(path, "/api/stations")) {
-        int rc = save_lines("stations.txt", body, keep_station);
-        ctl("rescan", NULL, 0);
-        reply(c, rc ? "500 Internal Server Error" : "200 OK", "application/json", "{}", 2);
+        char err[300] = "";
+        if (new_station_fails(body, err, sizeof err)) {
+            size_t o = (size_t)snprintf(out, sizeof out, "{\"error\":");
+            o = web_json_str(out, o, sizeof out, err);
+            out[o++] = '}';
+            reply(c, "422 Unprocessable Content", "application/json", out, o);
+        } else {
+            int rc = save_lines("stations.txt", body, keep_station);
+            ctl("rescan", NULL, 0);
+            reply(c, rc ? "500 Internal Server Error" : "200 OK", "application/json", "{}", 2);
+        }
     } else if (post && !strcmp(path, "/api/soundcloud")) {
         int rc = save_lines("soundcloud.txt", body, keep_profile);
         reply(c, rc ? "500 Internal Server Error" : "200 OK", "application/json", "{}", 2);

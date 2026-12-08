@@ -122,7 +122,10 @@ static void url_encode(const char *in, char *out, size_t cap) {
     out[o] = 0;
 }
 
+long sc_duration_ms;
+
 int sc_resolve(const char *page, char *out, size_t out_sz, char *title, size_t title_sz, int *hls) {
+    sc_duration_ms = 0;
     char id[34], enc[1024], req[2048];
     char *json = malloc(JSON_MAX);
     int rc = -1;
@@ -146,6 +149,8 @@ int sc_resolve(const char *page, char *out, size_t out_sz, char *title, size_t t
         if (strncmp(media, SC_API "/media/", sizeof(SC_API "/media/") - 1)) break;
         json_str(json, "title", name, sizeof name);
         json_str(json, "username", user, sizeof user);
+        const char *dur = strstr(json, "\"full_duration\":");
+        if (dur) sc_duration_ms = atol(dur + 16);
 
         snprintf(req, sizeof req, "%s?client_id=%s&track_authorization=%s", media, id, auth);
         if (vr_http_get(req, json, JSON_MAX) != 200 || !json_str(json, "url", out, out_sz)) break;

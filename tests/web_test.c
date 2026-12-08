@@ -35,10 +35,19 @@ static void *fake_player(void *arg) {
         const char *r = NULL;
         if (!strcmp(c, "status")) r = "playing 3/607 vol 35 He said \"hi\" \\ there";
         else if (!strcmp(c, "mode")) r = "custom";
+        else if (!strcmp(c, "time")) r = "75 3600";
         else snprintf(g_last_cmd, sizeof g_last_cmd, "%s", c);
         if (r) sendto(s, r, strlen(r), 0, (struct sockaddr *)&from, fl);
     }
     return NULL;
+}
+
+static int g_checked;
+static int check(const char *url, char *why, size_t cap) {
+    g_checked++;
+    if (!strstr(url, "dead")) return 0;
+    snprintf(why, cap, "no \"audio\"");
+    return -1;
 }
 
 static int http(int port, const char *method, const char *path, const char *body, char *out, size_t cap) {
@@ -101,6 +110,7 @@ int main(int argc, char **argv) {
     assert(http(port, "GET", "/api/state", "", out, sizeof out) == 200);
     assert(strstr(out, "\"now\":\"He said \\\"hi\\\" \\\\ there\""));           /* quotes and backslash escaped */
     assert(strstr(out, "\"paused\":false,\"vol\":35,\"mode\":\"custom\""));
+    assert(strstr(out, "\"elapsed\":75,\"dur\":3600"));
     assert(strstr(out, "{\"name\":\"DLF\",\"genre\":\"Info\",\"url\":\"https://example.org/a.mp3\"}"));
     assert(strstr(out, "{\"name\":\"Plain\",\"genre\":\"\",\"url\":\"http://example.org/b\"}"));
     assert(!strstr(out, "broken"));
@@ -114,6 +124,19 @@ int main(int argc, char **argv) {
     assert(!strcmp(file, "New|Pop=https://example.org/n\n"));
     usleep(100000);
     assert(!strcmp(g_last_cmd, "rescan"));
+
+    /* with a check: a new address that does not play is refused and nothing is saved; a known one is not tried */
+    web_check_station = check;
+    assert(http(port, "POST", "/api/stations", "New|Pop=https://example.org/n\nGone=http://dead.example/s\n", out, sizeof out) == 422);
+    assert(strstr(out, "{\"error\":\"Gone: no \\\"audio\\\"\"}") && g_checked == 1);
+    f = fopen(p, "r");
+    memset(file, 0, sizeof file);
+    fread(file, 1, sizeof file - 1, f);
+    fclose(f);
+    assert(!strcmp(file, "New|Pop=https://example.org/n\n"));
+    assert(http(port, "POST", "/api/stations", "New|Pop=https://example.org/n\nFine=http://ok.example/s\n", out, sizeof out) == 200);
+    assert(g_checked == 2);
+    web_check_station = NULL;
 
     assert(http(port, "POST", "/api/cmd", "vol 50", out, sizeof out) == 200);
     usleep(100000);

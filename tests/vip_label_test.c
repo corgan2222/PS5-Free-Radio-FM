@@ -17,6 +17,11 @@ int main(void) {
     assert(strlen(l) == 4 + 51 && strlen(l) <= 80);
     vip_label(l, sizeof l, "0123456789012345678901", "0123456789012345678901234567890123456789012345678901");
     assert(strlen(l) == 22 + 3 + 52 && strlen(l) <= 80);
+    char w[VIP_WHEEL_CAP];
+    vip_wheel_text(w, l);                                                /* the longest label still ends with the hint */
+    assert(strlen(w) == 77 + 43 && !strcmp(w + 77, "~n~~INPUT_SCRIPT_LT~ ~INPUT_SCRIPT_RT~ Skip"));
+    vip_wheel_text(w, "");
+    assert(!strncmp(w, "Custom~n~", 9));
     puts("ok");
     return 0;
 }

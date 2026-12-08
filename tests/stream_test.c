@@ -33,7 +33,7 @@ int main(int argc, char **argv) {
         unsigned rate = 0, ch = 0;
         char title[256] = "";
         vr_stream *s = vr_stream_open(argv[i], &rate, &ch, title, sizeof title);
-        if (!s) { printf("FAIL open   %s\n", argv[i]); bad++; continue; }
+        if (!s) { printf("FAIL open   %s (%s)\n", argv[i], vr_stream_error()); bad++; continue; }
         static int16_t pcm[4096 * 2];
         long frames = 0, loud = 0;
         while (frames < (long)rate * 5) {

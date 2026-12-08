@@ -9,6 +9,9 @@ void vip_game_tick(pid_t pid, double now);
    (no game, station not set up yet). `on_foot` gets 1 when there is no vehicle. */
 int vip_game_heard(int *on_foot);
 #include <stdint.h>
+/* Shows `label` ("<folder>~n~<title>") under our station in the radio wheel. Call a few times a second: it writes
+   only when the text changed. The wheel reads the text when its selection moves onto the station. */
+void vip_game_label(const char *label);
 /* Our station in the game's memory, 0 while it is not set up. */
 uint64_t vip_game_station(void);
 enum { VIP_PAD_NONE, VIP_PAD_NEXT, VIP_PAD_PREV, VIP_PAD_FOLDER };
