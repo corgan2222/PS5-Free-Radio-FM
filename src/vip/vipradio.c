@@ -307,8 +307,8 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     if (!strncmp(c, "foot ", 5)) { g_foot_pause = !strncmp(c + 5, "pause", 5); opts_save(); L("ctl: %s", c); return C_NONE; }
     if (!strncmp(c, "notify ", 7)) { g_notify = !strncmp(c + 7, "on", 2); opts_save(); L("ctl: %s", c); return C_NONE; }
     if (!strncmp(c, "fvol ", 5)) { int v = atoi(c + 5); if (v >= 0 && v <= 100) { g_foot_vol = v; opts_save(); } return C_NONE; }
-    if (!strncmp(c, "vol", 3)) {
-        int v = atoi(c + 3);
+    if (!strncmp(c, "vol ", 4)) {                  /* with the blank: "volstep" is another command */
+        int v = atoi(c + 4);
         if (v >= 0 && v <= 100) { g_volume = v; if (g_ring) put_gain(); opts_save(); }
         return C_NONE;
     }

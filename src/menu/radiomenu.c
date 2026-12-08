@@ -223,6 +223,12 @@ static void chip(const char *s, int x, int y, float size, rgb bg, unsigned ba, r
     if (x_after) *x_after = x + w + 8;
 }
 
+/* One entry of the key legend: the key on a small plate, what it does behind it. Moves *x behind the entry. */
+static void key_hint(const char *key, const char *what, int *x, int y) {
+    chip(key, *x, y, 13, DEEP, 255, INK, x);
+    *x = text(what, *x - 2, y + 5, 14, DIM, 255) + 12;
+}
+
 static void draw(void) {
     char t[300];
     memset(g_canvas, 0, sizeof g_canvas);
@@ -286,12 +292,20 @@ static void draw(void) {
                           34, LIST_Y + 20, 22, DIM, 255);
 
     /* footer */
-    rrect(24, H - 64, W - 48, 2, 1, PINK, 120);
-    if (g_v.total > 0) {
+    if (g_v.total > 0) {                                    /* where in the list, beside the tabs */
         snprintf(t, sizeof t, "%d / %d", g_v.sel + 1, g_v.total);
-        text(t, W - 28 - (int)text_width(t, 17), H - 50, 17, SUN, 255);
+        text(t, W - 28 - (int)text_width(t, 17), 284, 17, SUN, 255);
     }
-    text("X play  /\\ pause  L1 R1 tab  L2 R2 vol  O close", 28, H - 48, 14, DIM, 255);
+    rrect(24, H - 82, W - 48, 2, 1, PINK, 120);             /* the keys, in two rows */
+    x = 24;
+    key_hint("X", "Play", &x, H - 72);
+    key_hint("/\\", "Pause", &x, H - 72);
+    key_hint("O", "Close", &x, H - 72);
+    key_hint("L1 R1", "Tab", &x, H - 72);
+    x = 24;
+    key_hint("L2 R2", "Volume", &x, H - 42);
+    key_hint("< >", "Page", &x, H - 42);
+    key_hint("L1+R1+>", "Menu", &x, H - 42);
 }
 
 // ---------------- tile order ----------------
