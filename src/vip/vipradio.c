@@ -1,0 +1,382 @@
+// vipradio: internet radio and SoundCloud on VI-Patch's Custom station (GTA VI, PPSA38500 01.002.001).
+//
+// VI-Patch (Custom radio=1) adds the station Custom and plays, through the game's own wave player, what sits in a ring
+// of PCM in game memory. Its own player fills that ring from files. This payload takes that player's place: it holds
+// the player's lock port, answers its control commands and fills the ring from streams.
+//
+//   Folders in the radio wheel (L3 = next folder, R2 / L2 = next / previous entry):
+//     folder 0            "SoundCloud": the tracks in <data>/soundcloud.list
+//     folders 1..15       one per line of <data>/stations.txt
+//   UDP 127.0.0.1:9118    lock: while it is bound, VI-Patch does not start its own player
+//   UDP 9112              control: next | prev | folder N | pause | resume | stop | vol N | status,
+//                         and for the web page: mode | cats | names N | play N | cat N | rescan
+//   TCP 9180              the web page (web.c)
+//   /data/vi-patch/radio/folders.txt   what VI-Patch shows per folder; /data/vi-patch/radio/vipradio.log
+//
+// VI-Patch only adds Custom when /data/vi-patch/radio holds a music file, so one file stays there.
+// It writes to game memory only where VI-Patch's state block carries its magic number, and only with the debugger
+// copy call: never through the kernel's direct map.
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <math.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/param.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <sys/user.h>
+#include <time.h>
+#include <unistd.h>
+#include <ps5/mdbg.h>
+#define DR_MP3_IMPLEMENTATION
+#include "../third_party/dr_mp3.h"
+#include "../player/resample.h"
+#include "../player/soundcloud.h"
+#include "../player/stream.h"
+#include "../player/web.h"
+#include "vip_label.h"
+
+#define DATA "/data/gta6-fm"
+#define VIP "/data/vi-patch/radio"
+#define BASE 0x400000ULL
+#define RI_STATE (BASE + 0xE7C6E00ULL)
+#define RI_TITLE (BASE + 0xE7C6CC0ULL)
+#define RI_MAGIC 0x44415249u
+#define RI_NFR 65536u
+#define RI_BLK 0xC00u
+#define RI_HIGH (48000 * 3 / 10)        /* keep 0.3 s queued in the game, as VI-Patch's player does */
+#define CHUNK 2048
+#define PKT 512
+#define MAX_FOLDERS 16
+#define MAX_TRACKS 4096
+
+struct ri_st { uint64_t mallocfn, ring; uint32_t wpos, rpos, target, clock; float gain; uint32_t have, lock, ver; };
+enum { C_NONE, C_NEXT, C_PREV, C_FOLDER, C_PLAY, C_STOP, C_RELOAD };
+
+static FILE *g_log;
+static void L(const char *fmt, ...) {
+    if (!g_log) return;
+    va_list a;
+    va_start(a, fmt);
+    fprintf(g_log, "%ld ", (long)time(NULL));
+    vfprintf(g_log, fmt, a);
+    va_end(a);
+    fputc('\n', g_log);
+    fflush(g_log);
+}
+static double now_s(void) { struct timeval tv; gettimeofday(&tv, NULL); return (double)tv.tv_sec + (double)tv.tv_usec / 1e6; }
+
+// ---------------- the list: folders of entries "Name=address" ----------------
+struct folder { char name[64]; int first, n, pos; };
+static struct folder g_f[MAX_FOLDERS];
+static int g_nf, g_fcur;
+static char *g_tracks[MAX_TRACKS];
+static int g_nt;
+
+static void add_entry(const char *line) { if (g_nt < MAX_TRACKS) g_tracks[g_nt++] = strdup(line); }
+static void load_list(void) {
+    char l[768], path[256];
+    for (int i = 0; i < g_nt; i++) free(g_tracks[i]);
+    g_nt = g_nf = 0;
+    snprintf(g_f[0].name, sizeof g_f[0].name, "SoundCloud");
+    g_f[0].first = 0;
+    snprintf(path, sizeof path, DATA "/soundcloud.list");
+    FILE *f = fopen(path, "r");
+    while (f && fgets(l, sizeof l, f)) { l[strcspn(l, "\r\n")] = 0; if (strstr(l, "=https://")) add_entry(l); }
+    if (f) fclose(f);
+    g_f[0].n = g_nt;
+    g_nf = 1;
+    snprintf(path, sizeof path, DATA "/stations.txt");
+    f = fopen(path, "r");
+    while (f && fgets(l, sizeof l, f) && g_nf < MAX_FOLDERS) {
+        char *name, *genre, *url;
+        if (!web_split_station(l, &name, &genre, &url)) continue;
+        char entry[768];
+        snprintf(entry, sizeof entry, "%s=%s", name, url);
+        snprintf(g_f[g_nf].name, sizeof g_f[g_nf].name, "%s", name);
+        g_f[g_nf].first = g_nt;
+        g_f[g_nf].n = 1;
+        add_entry(entry);
+        g_nf++;
+    }
+    if (f) fclose(f);
+    for (int k = 0; k < g_nf; k++) if (g_f[k].pos >= g_f[k].n) g_f[k].pos = 0;
+    if (g_fcur >= g_nf || !g_f[g_fcur].n) { g_fcur = 0; while (g_fcur < g_nf - 1 && !g_f[g_fcur].n) g_fcur++; }
+
+    mkdir(VIP, 0777);
+    f = fopen(VIP "/folders.txt.tmp", "w");           /* what VI-Patch shows: count, then k|songs|cover|name */
+    if (f) {
+        fprintf(f, "%d\n", g_nf);
+        for (int k = 0; k < g_nf; k++) fprintf(f, "%d|%d|0|%s\n", k, g_f[k].n, g_f[k].name);
+        fclose(f);
+        rename(VIP "/folders.txt.tmp", VIP "/folders.txt");
+    }
+    L("list: %d folders, %d entries (%d SoundCloud tracks)", g_nf, g_nt, g_f[0].n);
+}
+static const char *url_of(const char *e) { const char *u = strstr(e, "=http"); return u ? u + 1 : e; }
+static void name_of(const char *e, char *out, size_t cap) {
+    const char *u = strstr(e, "=http");
+    snprintf(out, cap, "%.*s", u ? (int)(u - e) : (int)strlen(e), e);
+}
+static int cur_index(void) { return g_f[g_fcur].first + g_f[g_fcur].pos; }
+
+// ---------------- the game: VI-Patch's ring ----------------
+static pid_t g_pid = -1;
+static uint64_t g_ring;
+static uint32_t g_w;
+static int g_volume = 70, g_paused, g_want_folder = -1, g_want_play = -1;
+static char g_title[200], g_label[192];
+
+static pid_t game_pid(void) {
+    int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_PROC };
+    size_t size = 0;
+    if (sysctl(mib, 3, NULL, &size, NULL, 0) != 0 || size == 0) return -1;
+    size += size / 4;
+    unsigned char *buf = malloc(size);
+    if (!buf) return -1;
+    pid_t pid = -1;
+    if (sysctl(mib, 3, buf, &size, NULL, 0) == 0) {
+        size_t stride = (size_t)((const struct kinfo_proc *)buf)->ki_structsize;
+        for (size_t at = 0; stride && at + stride <= size; at += stride) {
+            const struct kinfo_proc *p = (const struct kinfo_proc *)(buf + at);
+            if (strncmp(p->ki_comm, "eboot.bin", COMMLEN) == 0) { pid = p->ki_pid; break; }
+        }
+    }
+    free(buf);
+    return pid;
+}
+static int rd(uint64_t a, void *o, size_t n) { return g_pid > 0 && mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
+static int wr(uint64_t a, const void *i, size_t n) { return g_pid > 0 && mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0; }
+
+static void put_gain(void) { float g = (float)g_volume / 100.0f / 32768.0f; wr(RI_STATE + 0x20, &g, 4); }
+static void put_label(void) { if (g_ring) wr(RI_TITLE, g_label, strlen(g_label) + 1); }
+
+/* Frames queued in the game, -1 while there is no ring (VI-Patch's Custom radio not set up, or no game). */
+static long ri_fill(void) {
+    static double pid_at, label_at;
+    double t = now_s();
+    if (t - pid_at > 3.0) {
+        pid_at = t;
+        pid_t p = game_pid();
+        if (p != g_pid) { g_pid = p; g_ring = 0; L(p > 0 ? "game: running (pid %d)" : "game: not running", (int)p); }
+    }
+    struct ri_st st;
+    if (!rd(RI_STATE, &st, sizeof st) || st.ver != RI_MAGIC || !st.ring) { g_ring = 0; return -1; }
+    if (st.ring != g_ring) {                      /* new ring (game start): continue where the hook reads */
+        g_ring = st.ring;
+        g_w = st.rpos;
+        wr(RI_STATE + 0x10, &g_w, 4);
+        put_gain();
+        put_label();
+        L("ring %llx, read pos %u, target %x", (unsigned long long)st.ring, st.rpos, st.target);
+    }
+    if (t - label_at > 60) { label_at = t; put_label(); }   /* the game clears the text now and then */
+    uint32_t q = g_w - st.rpos;
+    if (q > RI_NFR) { g_w = st.rpos; wr(RI_STATE + 0x10, &g_w, 4); q = 0; }
+    return (long)q;
+}
+static void ri_write(const int16_t *frames, uint32_t n) {
+    if (!g_ring) return;
+    while (n) {
+        uint32_t at = g_w & (RI_NFR - 1), k = RI_NFR - at < n ? RI_NFR - at : n;
+        if (!wr(g_ring + RI_BLK + (uint64_t)at * 4, frames, (size_t)k * 4)) { L("ring write failed"); g_ring = 0; return; }
+        g_w += k; frames += k * 2; n -= k;
+    }
+    wr(RI_STATE + 0x10, &g_w, 4);
+}
+static void ri_flush(void) { static uint32_t n; n++; wr(RI_STATE + 0x40, &n, 4); }   /* drop what is still queued */
+
+// ---------------- control ----------------
+static int g_ctl = -1;
+static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
+    char a[2400];
+    int m = 0;
+    if (!strncmp(c, "next", 4)) return C_NEXT;
+    if (!strncmp(c, "prev", 4)) return C_PREV;
+    if (!strncmp(c, "stop", 4)) return C_STOP;
+    if (!strncmp(c, "pause", 5)) { g_paused = 1; return C_NONE; }
+    if (!strncmp(c, "resume", 6)) { g_paused = 0; return C_NONE; }
+    if (!strncmp(c, "rescan", 6)) return C_RELOAD;
+    if (!strncmp(c, "vol", 3)) {
+        int v = atoi(c + 3);
+        if (v >= 0 && v <= 100) { g_volume = v; if (g_ring) put_gain(); }
+        return C_NONE;
+    }
+    if (!strncmp(c, "folder", 6) || !strncmp(c, "cat ", 4)) {
+        int k = atoi(c + (c[0] == 'f' ? 6 : 4));
+        if (k < 0 || k >= g_nf || !g_f[k].n || k == g_fcur) return C_NONE;
+        g_want_folder = k;
+        return C_FOLDER;
+    }
+    if (!strncmp(c, "play ", 5)) {                  /* an entry of the current folder */
+        int k = atoi(c + 5);
+        if (k < 0 || k >= g_f[g_fcur].n) return C_NONE;
+        g_want_play = k;
+        return C_PLAY;
+    }
+    if (!strncmp(c, "status", 6))
+        m = snprintf(a, sizeof a, "%s %d/%d vol %d %s", g_paused ? "paused" : "playing", g_f[g_fcur].pos + 1, g_f[g_fcur].n, g_volume, g_title);
+    else if (!strcmp(c, "mode")) m = snprintf(a, sizeof a, "custom");   /* the game decides where it is heard */
+    else if (!strncmp(c, "cats", 4)) {
+        m = snprintf(a, sizeof a, "%d", g_fcur);
+        for (int k = 0; k < g_nf && m < (int)sizeof a - 80; k++) m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", g_f[k].name);
+    } else if (!strncmp(c, "names", 5)) {
+        int first = atoi(c + 5);
+        if (first < 0) first = 0;
+        for (int k = first; k < g_f[g_fcur].n && k < first + 8 && m < (int)sizeof a - 260; k++) {
+            char nm[256];
+            name_of(g_tracks[g_f[g_fcur].first + k], nm, sizeof nm);
+            m += snprintf(a + m, sizeof a - (size_t)m, "%s%s", k > first ? "\n" : "", nm);
+        }
+    }
+    if (m > 0 && from) sendto(g_ctl, a, (size_t)m, 0, (struct sockaddr *)from, fl);
+    return C_NONE;
+}
+static int poll_cmd(void) {
+    char c[128];
+    struct sockaddr_in from;
+    socklen_t fl = sizeof from;
+    ssize_t n;
+    int r = C_NONE;
+    while (r == C_NONE && g_ctl >= 0 && (n = recvfrom(g_ctl, c, sizeof c - 1, MSG_DONTWAIT, (struct sockaddr *)&from, &fl)) > 0) {
+        c[n] = 0;
+        c[strcspn(c, "\r\n")] = 0;
+        r = do_cmd(c, &from, fl);
+        if (r != C_NONE) L("ctl: %s", c);
+    }
+    return r;
+}
+
+// ---------------- playing one entry ----------------
+/* Sends what is in out[0..k) once the game has room. Returns a command, or C_NONE. A live stream that nobody
+   hears is not held back: its audio is dropped so it stays live; a track waits. */
+static int deliver(const int16_t *out, int k, int live) {
+    double full_since = 0;
+    for (;;) {
+        int c = poll_cmd();
+        if (c) return c;
+        long q = g_paused ? RI_HIGH : ri_fill();
+        if (q >= 0 && q < RI_HIGH) { ri_write(out, (uint32_t)k); return C_NONE; }
+        if (live) {                               /* no ring, paused, or the station is not heard */
+            if (full_since == 0) full_since = now_s();
+            if (now_s() - full_since > 0.08) return C_NONE;   /* about one packet's time: drop it and read on */
+        }
+        usleep(q < 0 ? 50000 : 8000);
+    }
+}
+
+static int play(const char *entry, int live) {
+    unsigned rate = 0, ch = 0;
+    char stitle[256] = "", name[256];
+    name_of(entry, name, sizeof name);
+    snprintf(g_title, sizeof g_title, "%s", name);
+    vip_label(g_label, sizeof g_label, g_f[g_fcur].name, live ? "" : name);
+    put_label();
+    L("open %s", url_of(entry));
+    vr_stream *s = vr_stream_open(url_of(entry), &rate, &ch, stitle, sizeof stitle);
+    if (!s) {
+        L("cannot open");
+        for (int i = 0; i < 30; i++) { int c = poll_cmd(); if (c) return c; usleep(100000); }   /* not a busy loop on a dead address */
+        return C_NONE;
+    }
+    rs_t rs;
+    if (rs_open(&rs, rate, CHUNK)) { L("cannot resample %u Hz", rate); vr_stream_close(s); return C_NONE; }
+    L("playing %s (%u Hz, %u ch)", name, rate, ch);
+    static int16_t in[CHUNK * 8], out[PKT * 2];
+    static float outf[PKT * 2];
+    char shown[256] = "";
+    int k = 0, end = 0, cmd = C_NONE;
+    ri_flush();
+    while (!end && !cmd) {
+        long got = vr_stream_read(s, in, CHUNK);
+        if (got > 0) rs_push(&rs, in, got, ch); else { rs_flush(&rs); end = 1; }
+        for (int n; !cmd && (n = rs_pull(&rs, outf + 2 * k, PKT - k)) > 0;) {
+            if ((k += n) < PKT) continue;
+            for (int j = 0; j < PKT * 2; j++) { float v = outf[j]; out[j] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
+            cmd = deliver(out, PKT, live);
+            k = 0;
+        }
+        if (live) {                               /* a station: the song its stream names */
+            const char *t = vr_stream_title(s);
+            if (t && t[0] && strcmp(t, shown)) {
+                snprintf(shown, sizeof shown, "%s", t);
+                snprintf(g_title, sizeof g_title, "%s", strcmp(t, name) ? t : name);
+                vip_label(g_label, sizeof g_label, g_f[g_fcur].name, strcmp(t, name) ? t : "");
+                put_label();
+            }
+        }
+    }
+    rs_close(&rs);
+    vr_stream_close(s);
+    return cmd;                                   /* C_NONE: it ended by itself */
+}
+
+static void *sync_thread(void *arg) {
+    (void)arg;
+    int n = sc_sync(DATA);
+    L("soundcloud: %d tracks listed", n);
+    return NULL;
+}
+
+int main(void) {
+    mkdir("/data/vi-patch", 0777);
+    mkdir(VIP, 0777);
+    mkdir(DATA, 0777);
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int lock = socket(AF_INET, SOCK_DGRAM, 0);
+    for (int i = 0;; i++) {                       /* VI-Patch's own player may hold the lock: ask it to stop */
+        a.sin_port = htons(9118);
+        if (lock >= 0 && !bind(lock, (struct sockaddr *)&a, sizeof a)) break;
+        if (i >= 30) return 1;
+        int c = socket(AF_INET, SOCK_DGRAM, 0);
+        a.sin_port = htons(9112);
+        if (c >= 0) { sendto(c, "stop", 4, 0, (struct sockaddr *)&a, sizeof a); close(c); }
+        usleep(100000);
+    }
+    g_log = fopen(VIP "/vipradio.log", "w");
+    L("vipradio v1");
+    g_ctl = socket(AF_INET, SOCK_DGRAM, 0);
+    a.sin_port = htons(9112);
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (g_ctl < 0 || bind(g_ctl, (struct sockaddr *)&a, sizeof a)) { L("control port 9112 busy"); if (g_ctl >= 0) close(g_ctl); g_ctl = -1; }
+    { char l[128]; int v; FILE *f = fopen(VIP "/radio.txt", "r");   /* the volume VI-Patch's menu row keeps */
+      while (f && fgets(l, sizeof l, f)) if (sscanf(l, "volume=%d", &v) == 1 && v >= 0 && v <= 100) g_volume = v;
+      if (f) fclose(f); }
+    load_list();
+    { pthread_t t; if (!pthread_create(&t, NULL, sync_thread, NULL)) pthread_detach(t); }
+    if (web_start(DATA, 9180)) L("web: could not start"); else L("web: page on port 9180");
+    if (!g_nt) { L("nothing to play: " DATA "/stations.txt and soundcloud.list are empty"); }
+
+    for (;;) {
+        if (!g_nt) { int c = poll_cmd(); if (c == C_STOP) break; if (c == C_RELOAD) load_list(); usleep(200000); continue; }
+        int live = g_fcur > 0;
+        int c = play(g_tracks[cur_index()], live);
+        struct folder *f = &g_f[g_fcur];
+        if (c == C_STOP) break;
+        if (c == C_RELOAD) { load_list(); continue; }
+        if (c == C_FOLDER && g_want_folder >= 0) { g_fcur = g_want_folder; g_want_folder = -1; continue; }
+        if (c == C_PLAY && g_want_play >= 0) { f->pos = g_want_play; g_want_play = -1; continue; }
+        if (c == C_NONE && f->n == 1) continue;     /* a station's stream ended or failed: the same station again */
+        if (f->n > 1) f->pos = c == C_PREV ? (f->pos + f->n - 1) % f->n : (f->pos + 1) % f->n;
+        else if (c == C_NEXT || c == C_PREV) {      /* a station has one entry: next / previous change the station */
+            int k = g_fcur;
+            do k = (k + (c == C_PREV ? g_nf - 1 : 1)) % g_nf; while (k != g_fcur && !g_f[k].n);
+            g_fcur = k;
+        }
+    }
+    L("stopped");
+    return 0;
+}

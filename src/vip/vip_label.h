@@ -1,0 +1,22 @@
+// The text VI-Patch shows under Custom in the radio wheel: "<folder>~n~<title>", ~n~ being the game's line break.
+// VI-Patch adds its own hint into a 128-byte label, so the whole text stays within 80 bytes: the folder up to 22
+// bytes, the title up to 52, each cut at a character boundary.
+#pragma once
+#include <stdio.h>
+#include <string.h>
+
+static void vip_part(char *out, size_t cap, const char *s, size_t max) {
+    size_t n = strlen(s);
+    if (n > max) { n = max; while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--; }   /* not inside a UTF-8 character */
+    if (n >= cap) n = cap - 1;
+    memcpy(out, s, n);
+    out[n] = 0;
+    for (char *p = out; *p; p++) if (*p == '~' || (unsigned char)*p < 0x20) *p = ' ';      /* ~ starts a control code */
+}
+
+static void vip_label(char *out, size_t cap, const char *folder, const char *title) {
+    char a[32], b[64];
+    vip_part(a, sizeof a, folder, 22);
+    vip_part(b, sizeof b, title, 52);
+    if (b[0]) snprintf(out, cap, "%s~n~%s", a, b); else snprintf(out, cap, "%s", a);
+}
