@@ -161,16 +161,16 @@ static int text_ok(uint64_t o, uint64_t *str) {
 }
 
 /* The search for the text object where it is not at TXT_OBJ: the game's writable memory, nearest to TXT_OBJ first,
-   read in slices of about 20 ms per call so the music keeps its turn. Reading only. */
+   read in slices of about 60 ms per call so the music keeps its turn. Reading only. */
 #define FIND_CHUNK (256 * 1024)
-#define FIND_LIMIT_S 600.0
+#define FIND_LIMIT_S 1500.0
 struct span { uint64_t s, e; };
 static struct { int state, tries, n, i, classes, names; struct span *r; uint64_t at, done; double t0, logged; } F;   /* state 1 = searching */
 static uint64_t g_txt = TXT_OBJ;
 static double mono(void) { struct timeval tv; gettimeofday(&tv, NULL); return (double)tv.tv_sec + (double)tv.tv_usec / 1e6; }
-static uint64_t far_from(uint64_t s) { return s > TXT_OBJ ? s - TXT_OBJ : TXT_OBJ - s; }
+static uint64_t far_from(const struct span *p) { return p->s > TXT_OBJ ? p->s - TXT_OBJ : p->e > TXT_OBJ ? 0 : TXT_OBJ - p->e; }
 static int by_distance(const void *a, const void *b) {
-    uint64_t x = far_from(((const struct span *)a)->s), y = far_from(((const struct span *)b)->s);
+    uint64_t x = far_from(a), y = far_from(b);
     return x < y ? -1 : x > y;
 }
 static void find_end(const char *why) {
@@ -196,9 +196,8 @@ static void find_step(void) {
         for (size_t at = 0; F.r && at + sizeof(struct kinfo_vmentry) <= len && F.n < 4096;) {
             const struct kinfo_vmentry *e = (const struct kinfo_vmentry *)(map + at);
             if (e->kve_structsize <= 0) break;
-            /* readable data up to 4 GB a piece; the game's own image is not where heap objects live */
-            if ((e->kve_protection & 1) && !(e->kve_protection & 4) && e->kve_end > e->kve_start &&
-                e->kve_end - e->kve_start <= (4ull << 30) && e->kve_start >= 0x20000000ull)
+            /* readable data of any size; the game's own image is not where heap objects live */
+            if ((e->kve_protection & 1) && !(e->kve_protection & 4) && e->kve_end > e->kve_start && e->kve_start >= 0x20000000ull)
                 F.r[F.n++] = (struct span){ e->kve_start, e->kve_end };
             at += (size_t)e->kve_structsize;
         }
@@ -208,11 +207,12 @@ static void find_step(void) {
         uint64_t total = 0;
         for (int k = 0; k < F.n; k++) total += F.r[k].e - F.r[k].s;
         F.i = 0; F.at = F.r[0].s; F.done = 0; F.classes = F.names = 0; F.t0 = F.logged = mono(); F.state = 1;
-        L("game: the station's text object is not at its usual place: searching %d areas, %llu MB", F.n, (unsigned long long)(total >> 20));
+        L("game: the station's text object is not at its usual place: searching %d areas, %llu MB, first %llx..%llx", F.n,
+          (unsigned long long)(total >> 20), (unsigned long long)F.r[0].s, (unsigned long long)F.r[0].e);
         return;
     }
     double start = mono();
-    while (mono() - start < 0.02) {
+    while (mono() - start < 0.06) {
         if (F.at >= F.r[F.i].e) {
             if (++F.i >= F.n) { find_end("not found, no text in the wheel"); return; }
             F.at = F.r[F.i].s;
