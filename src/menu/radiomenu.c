@@ -223,10 +223,30 @@ static void chip(const char *s, int x, int y, float size, rgb bg, unsigned ba, r
     if (x_after) *x_after = x + w + 8;
 }
 
-/* One entry of the key legend: the key on a small plate, what it does behind it. Moves *x behind the entry. */
-static void key_hint(const char *key, const char *what, int *x, int y) {
-    chip(key, *x, y, 13, DEEP, 255, INK, x);
-    *x = text(what, *x - 2, y + 5, 14, DIM, 255) + 12;
+/* The key legend. A face button is a round plate with its symbol in the colour it has on the pad; every other key
+   is a light plate with its name. What the key does stands behind it. Each call moves *x behind its entry. */
+static void line(int x0, int y0, int x1, int y1, rgb c) {
+    int dx = x1 - x0, dy = y1 - y0, n = abs(dx) > abs(dy) ? abs(dx) : abs(dy);
+    for (int i = 0; i <= n; i++) {
+        int x = x0 + (n ? dx * i / n : 0), y = y0 + (n ? dy * i / n : 0);
+        px(x, y, c, 255); px(x + 1, y, c, 255); px(x, y + 1, c, 255); px(x + 1, y + 1, c, 255);
+    }
+}
+enum { K_CROSS, K_CIRCLE, K_TRIANGLE };
+static void key_face(int kind, const char *what, int *x, int y) {
+    static const rgb col[3] = { { 124, 178, 232 }, { 255, 102, 102 }, { 64, 226, 160 } }, plate = { 62, 46, 98 };
+    int cx = *x + 14, cy = y + 14;
+    rgb c = col[kind];
+    rrect(*x, y, 28, 28, 14, plate, 255);
+    if (kind == K_CROSS) { line(cx - 6, cy - 6, cx + 5, cy + 5, c); line(cx - 6, cy + 5, cx + 5, cy - 6, c); }
+    if (kind == K_CIRCLE) { rrect(cx - 8, cy - 8, 16, 16, 8, c, 255); rrect(cx - 6, cy - 6, 12, 12, 6, plate, 255); }
+    if (kind == K_TRIANGLE) { line(cx - 1, cy - 8, cx - 8, cy + 5, c); line(cx - 1, cy - 8, cx + 6, cy + 5, c); line(cx - 8, cy + 5, cx + 6, cy + 5, c); }
+    *x = text(what, *x + 34, y + 5, 17, INK, 255) + 14;
+}
+static void key_name(const char *key, const char *what, int *x, int y) {
+    static const rgb plate = { 214, 214, 226 };
+    chip(key, *x, y, 16, plate, 255, NIGHT, x);
+    *x = text(what, *x - 2, y + 5, 17, INK, 255) + 14;
 }
 
 static void draw(void) {
@@ -296,16 +316,16 @@ static void draw(void) {
         snprintf(t, sizeof t, "%d / %d", g_v.sel + 1, g_v.total);
         text(t, W - 28 - (int)text_width(t, 17), 284, 17, SUN, 255);
     }
-    rrect(24, H - 82, W - 48, 2, 1, PINK, 120);             /* the keys, in two rows */
-    x = 24;
-    key_hint("X", "Play", &x, H - 72);
-    key_hint("/\\", "Pause", &x, H - 72);
-    key_hint("O", "Close", &x, H - 72);
-    key_hint("L1 R1", "Tab", &x, H - 72);
-    x = 24;
-    key_hint("L2 R2", "Volume", &x, H - 42);
-    key_hint("< >", "Page", &x, H - 42);
-    key_hint("L1+R1+>", "Menu", &x, H - 42);
+    rrect(24, H - 84, W - 48, 2, 1, PINK, 120);             /* the keys, in two rows */
+    x = 22;
+    key_face(K_CROSS, "Play", &x, H - 76);
+    key_face(K_TRIANGLE, "Pause", &x, H - 76);
+    key_face(K_CIRCLE, "Close", &x, H - 76);
+    key_name("L1 R1", "Tab", &x, H - 76);
+    x = 22;
+    key_name("L2 R2", "Volume", &x, H - 42);
+    key_name("< >", "Page", &x, H - 42);
+    key_name("L1+R1+>", "Menu", &x, H - 42);
 }
 
 // ---------------- tile order ----------------
