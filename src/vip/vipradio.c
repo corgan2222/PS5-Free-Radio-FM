@@ -12,6 +12,7 @@
 //                         and for the web page: mode | cats | names N | play N | cat N | goto F N | rescan | time |
 //                         opts | foot pause|play (what a track does while the player is on foot) | notify on|off |
 //                         list F N ("<entries> <playing or -1>", then 8 entry names of folder F from N)
+//                         direct (on foot: go on through the PS5's own audio output, until a vehicle is entered)
 //   <data>/vipradio.txt   those two settings and the volume
 //   <data>/vipradio.log   one line per step
 //   TCP 9180              the web page (web.c)
@@ -52,6 +53,7 @@
 #include "vip_label.h"
 #include "vip_icon.h"
 #include "vip_notify.h"
+#include "vip_out.h"
 #include "vip_pic.h"
 
 #define DATA "/data/gta6-fm"
@@ -66,6 +68,7 @@
 #define PKT 512
 #define MAX_FOLDERS 16
 #define MAX_TRACKS 4096
+#define OUT_HIGH 8192                   /* frames queued for the direct output, about 0.17 s */
 
 struct ri_st { uint64_t mallocfn, ring; uint32_t wpos, rpos, target, clock; float gain; uint32_t have, lock, ver; };
 enum { C_NONE, C_NEXT, C_PREV, C_FOLDER, C_PLAY, C_STOP, C_RELOAD };
@@ -137,6 +140,7 @@ static char g_title[200], g_label[192];
 static uint64_t g_played;               /* frames of the current entry handed to the game */
 static int g_dur_s, g_open_failed;      /* its length in seconds (0: a station, or unknown); the last open failed */
 static int g_foot_pause = 1;            /* a track waits while the player is on foot (a station always goes on) */
+static int g_direct;                    /* on foot and asked for: the sound goes to the PS5's own audio output */
 static int g_notify = 1, g_note_pending;   /* a PS5 message for every new title, sent once the station is heard */
 
 static void opts_load(void) {
@@ -241,8 +245,9 @@ static long ri_fill(void) {
             int was_foot = g_on_foot;
             g_heard = heard; g_on_foot = foot;
             if (was_foot != foot && g_ring) put_gain();
+            if (was_foot && !foot && g_direct) { g_direct = 0; L("direct: off, in a vehicle the radio plays"); }
         }
-        if (g_note_pending && g_heard == 1 && !g_paused) send_note();
+        if (g_note_pending && (g_heard == 1 || (g_direct && g_on_foot)) && !g_paused) send_note();
     }
     struct ri_st st;
     if (!rd(RI_STATE, &st, sizeof st) || st.ver != RI_MAGIC || !st.ring) { g_ring = 0; return -1; }
@@ -275,6 +280,13 @@ static int g_ctl = -1;
 static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     char a[2400];
     int m = 0;
+    /* On foot the radio is silent. The menu opening, or anything that asks for music, switches to the direct output. */
+    if (g_on_foot && !g_direct && (!strncmp(c, "direct", 6) || !strncmp(c, "resume", 6) || !strncmp(c, "play ", 5) || !strncmp(c, "goto ", 5) ||
+                                    !strncmp(c, "cat ", 4) || !strncmp(c, "next", 4) || !strncmp(c, "prev", 4))) {
+        g_direct = 1;
+        g_paused = 0;
+        L("direct: on foot, the PS5's own audio output takes over");
+    }
     if (!strncmp(c, "next", 4)) return C_NEXT;
     if (!strncmp(c, "prev", 4)) return C_PREV;
     if (!strncmp(c, "stop", 4)) return C_STOP;
@@ -373,6 +385,20 @@ static int deliver(const int16_t *out, int k, int live) {
         int c = poll_cmd();
         if (c) return c;
         long q = ri_fill();                       /* also while paused: it reads the pad and the game's state */
+        if (g_direct && g_on_foot && !g_paused) {     /* on foot and asked for: straight to the PS5's audio output */
+            int r = vip_out_ready(g_pid);
+            if (r < 0) { g_direct = 0; continue; }
+            long oq = r ? vip_out_fill() : -1;
+            if (oq >= 0 && oq < OUT_HIGH) {
+                static int16_t loud[PKT * 2];         /* the game applies the volume for the radio; here it is ours to do */
+                for (int j = 0; j < k * 2; j++) loud[j] = (int16_t)(out[j] * g_volume / 100);
+                vip_out_write(loud, (uint32_t)k);
+                g_played += (uint64_t)k;
+                return C_NONE;
+            }
+            usleep(oq < 0 ? 20000 : 4000);
+            continue;
+        }
         if (g_paused || (g_foot_pause && g_on_foot && !live)) q = RI_HIGH;   /* a track waits; a station's audio is dropped below */
         if (q >= 0 && q < RI_HIGH) { ri_write(out, (uint32_t)k); g_played += (uint64_t)k; return C_NONE; }
         if (live) {                               /* no ring, paused, or the station is not heard */
@@ -475,6 +501,7 @@ int main(void) {
     chmod(DATA "/covers", 0755);
     vip_game_init(L);
     vip_icon_init(L);
+    vip_out_init(L);
     mkdir(DATA "/icons", 0755);
     g_ctl = socket(AF_INET, SOCK_DGRAM, 0);
     a.sin_port = htons(9112);
