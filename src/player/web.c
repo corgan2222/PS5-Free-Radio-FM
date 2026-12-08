@@ -97,8 +97,8 @@ static size_t state_json(char *out, size_t cap) {
     int elapsed = 0, dur = 0;
     if (ctl("time", tm, sizeof tm) > 0) sscanf(tm, "%d %d", &elapsed, &dur);
     char op[32] = "", foot[8] = "pause";
-    int notify = 1;
-    if (ctl("opts", op, sizeof op) > 0) sscanf(op, "%7s %d", foot, &notify);
+    int notify = 1, fvol = 40;
+    if (ctl("opts", op, sizeof op) > 0) sscanf(op, "%7s %d %d", foot, &notify, &fvol);
     snprintf(path, sizeof path, "%s/soundcloud.list", g_dir);
     FILE *f = fopen(path, "r");
     if (f) { while (fgets(line, sizeof line, f)) tracks++; fclose(f); }
@@ -107,8 +107,8 @@ static size_t state_json(char *out, size_t cap) {
     o = web_json_str(out, o, cap, now);
     o += (size_t)snprintf(out + o, cap - o, ",\"paused\":%s,\"vol\":%d,\"mode\":", paused ? "true" : "false", vol);
     o = web_json_str(out, o, cap, !strncmp(mode, "custom", 6) ? "custom" : "always");
-    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"elapsed\":%d,\"dur\":%d,\"foot\":\"%s\",\"notify\":%s,\"stations\":[",
-                          folder, pos - 1, tracks, elapsed, dur, !strcmp(foot, "play") ? "play" : "pause", notify ? "true" : "false");
+    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"elapsed\":%d,\"dur\":%d,\"foot\":\"%s\",\"notify\":%s,\"fvol\":%d,\"stations\":[",
+                          folder, pos - 1, tracks, elapsed, dur, !strcmp(foot, "play") ? "play" : "pause", notify ? "true" : "false", fvol);
     snprintf(path, sizeof path, "%s/stations.txt", g_dir);
     int n = 0;
     if ((f = fopen(path, "r"))) {
@@ -250,7 +250,7 @@ static int new_station_fails(const char *body, char *err, size_t cap) {
 }
 
 static int cmd_allowed(const char *c) {
-    static const char *const ok[] = { "next", "prev", "pause", "resume", "vol ", "mode ", "play ", "cat ", "goto ", "rescan", "foot ", "notify ", NULL };
+    static const char *const ok[] = { "next", "prev", "pause", "resume", "vol ", "mode ", "play ", "cat ", "goto ", "rescan", "foot ", "notify ", "fvol ", NULL };
     for (int i = 0; ok[i]; i++)
         if (!strncmp(c, ok[i], strlen(ok[i]))) return strlen(c) < 40;
     return 0;

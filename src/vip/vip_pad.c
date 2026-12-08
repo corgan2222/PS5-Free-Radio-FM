@@ -1,6 +1,6 @@
 // The pad in the radio wheel, after VI-Patch's rc_pad (GTA VI, PPSA38500 01.002.001). Read only.
 //   radio wheel open on our station:  R2 = next entry, L2 = previous entry, L3 = next folder
-//   anywhere while our station plays: L3 + D-pad right / left = next / previous entry
+//   anywhere while our music plays:   L3 + D-pad right / left = next / previous entry, L3 + D-pad down = pause / resume
 // "Radio wheel open" is not just the slow-motion bit (the weapon wheel sets it too): the wheel's script registers a
 // station callback on the radio object while it is open, and that entry is looked for.
 #include <stdint.h>
@@ -9,7 +9,7 @@
 #include "vip_game.h"
 
 #define BASE 0x400000ULL
-#define PAD0_HELD 0xE063660ULL      /* u32: L2 0x1, R2 0x2, L3 0x200, right 0x2000, left 0x8000 */
+#define PAD0_HELD 0xE063660ULL      /* u32: L2 0x1, R2 0x2, L3 0x200, right 0x2000, down 0x4000, left 0x8000 */
 #define TIMEFLAGS 0xADB71ACULL      /* byte 0 bit 0x04 = slow time (a wheel is open), byte 1 = paused */
 #define RADIO_OBJ 0xDCEC6C0ULL
 #define RO_CALLBACKS 0xD88          /* radio object: {u32 capacity, u32 count, u64 entries} */
@@ -63,7 +63,8 @@ static int wheel_on_ours(uint64_t station) {
     return rd(ro + 0xF68, &cur, 8) && rd(ro + 0x1008, &on, 1) && cur == station && on == 1;
 }
 
-/* Call every 50 ms. `heard`: our station plays in the player's vehicle. Returns VIP_PAD_*. */
+/* Call every 50 ms. `heard`: our music is the player's to control (our station in the vehicle, or the direct output
+   on foot, playing or paused). Returns VIP_PAD_*. */
 int vip_pad_poll(pid_t pid, uint64_t station, int heard, long long now_ms) {
     static long long wheel_seen, lock_until, up_since;
     static uint32_t trig;
@@ -81,6 +82,7 @@ int vip_pad_poll(pid_t pid, uint64_t station, int heard, long long now_ms) {
         int nx = (h & 0x2200) == 0x2200, pv = (h & 0x8200) == 0x8200;
         if (nx && (g_last & 0x2200) != 0x2200) ev = VIP_PAD_NEXT;
         if (pv && (g_last & 0x8200) != 0x8200) ev = VIP_PAD_PREV;
+        if ((h & 0x4200) == 0x4200 && (g_last & 0x4200) != 0x4200) ev = VIP_PAD_PAUSE;
     }
     /* R2 / L2: a press is one trigger held for two polls, or a quick tap already released. After a skip both
        triggers must be up for 150 ms (analog flicker gave pairs), and 400 ms pass between skips. */

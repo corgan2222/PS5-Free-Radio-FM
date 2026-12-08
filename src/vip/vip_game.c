@@ -260,6 +260,7 @@ void vip_game_label(const char *label) {
     L("game: wheel text \"%s\"", t);
 }
 uint64_t vip_game_station(void) { return g_station; }
+uint32_t vip_game_flags(void) { uint32_t f = 0; return g_pid > 0 && rd(BASE + 0xADB71ACULL, &f, 4) ? f : 0; }
 
 int vip_game_heard(int *on_foot) {
     uint64_t obj = 0, veh = 0, cur = 0;

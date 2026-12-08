@@ -4,6 +4,7 @@
 // VI-Patch's radio inject). vip_game.c puts the hook and the station into the running game; this file fills the ring
 // from streams.
 //
+//   Anywhere: L3 + D-pad right / left = next / previous entry, L3 + D-pad down = pause / resume.
 //   Folders in the radio wheel (L3 = next folder, R2 / L2 = next / previous entry):
 //     folder 0            "SoundCloud": the tracks in <data>/soundcloud.list
 //     folders 1..15       one per line of <data>/stations.txt
@@ -141,6 +142,8 @@ static uint64_t g_played;               /* frames of the current entry handed to
 static int g_dur_s, g_open_failed;      /* its length in seconds (0: a station, or unknown); the last open failed */
 static int g_foot_pause = 1;            /* a track waits while the player is on foot (a station always goes on) */
 static int g_direct;                    /* on foot and asked for: the sound goes to the PS5's own audio output */
+static int g_foot_vol = 40;             /* its volume: the game does not mix it, so it has a setting of its own */
+static int g_game_paused;               /* the game's own pause screen is up */
 static int g_notify = 1, g_note_pending;   /* a PS5 message for every new title, sent once the station is heard */
 
 static void opts_load(void) {
@@ -151,12 +154,13 @@ static void opts_load(void) {
         if (sscanf(l, "foot_pause=%d", &v) == 1) g_foot_pause = !!v;
         if (sscanf(l, "notify=%d", &v) == 1) g_notify = !!v;
         if (sscanf(l, "volume=%d", &v) == 1 && v >= 0 && v <= 100) g_volume = v;
+        if (sscanf(l, "foot_volume=%d", &v) == 1 && v >= 0 && v <= 100) g_foot_vol = v;
     }
     if (f) fclose(f);
 }
 static void opts_save(void) {
     FILE *f = fopen(DATA "/vipradio.txt", "w");
-    if (f) { fprintf(f, "foot_pause=%d\nnotify=%d\nvolume=%d\n", g_foot_pause, g_notify, g_volume); fclose(f); }
+    if (f) { fprintf(f, "foot_pause=%d\nnotify=%d\nvolume=%d\nfoot_volume=%d\n", g_foot_pause, g_notify, g_volume, g_foot_vol); fclose(f); }
 }
 
 static pid_t game_pid(void) {
@@ -230,7 +234,7 @@ static long ri_fill(void) {
     static double pad_at;
     if (t - pad_at > 0.05) {                      /* the pad in the radio wheel */
         pad_at = t;
-        int ev = vip_pad_poll(g_pid, vip_game_station(), g_heard == 1, (long long)(t * 1000.0));
+        int ev = vip_pad_poll(g_pid, vip_game_station(), g_heard == 1 || (g_direct && g_on_foot), (long long)(t * 1000.0));
         if (ev != VIP_PAD_NONE) g_pad_event = ev;
     }
     if (t - tick_at > 0.25) {                     /* the hook and the station, once the game is ready */
@@ -238,6 +242,12 @@ static long ri_fill(void) {
         vip_game_tick(g_pid, t);
         vip_game_label(g_label);
         vip_icon_tick(g_pid, vip_game_station(), g_pic_ver ? g_pic : NULL, g_pic_ver);
+        {   /* ponytail: every change of the flags goes to the log until it is known what a cutscene sets; then only that */
+            static uint32_t last = ~0u;
+            uint32_t fl = vip_game_flags();
+            g_game_paused = ((fl >> 8) & 0xFF) != 0;
+            if (fl != last) { L("game: time flags %08x", fl); last = fl; }
+        }
         int foot = 0, heard = vip_game_heard(&foot);
         if (heard != g_heard || foot != g_on_foot) {
             L("game: %s, %s", foot ? "on foot" : "in a vehicle", heard == 1 ? "our station plays" : heard == 0 ? "our station does not play" : "radio unknown");
@@ -295,6 +305,7 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     if (!strncmp(c, "rescan", 6)) return C_RELOAD;
     if (!strncmp(c, "foot ", 5)) { g_foot_pause = !strncmp(c + 5, "pause", 5); opts_save(); L("ctl: %s", c); return C_NONE; }
     if (!strncmp(c, "notify ", 7)) { g_notify = !strncmp(c + 7, "on", 2); opts_save(); L("ctl: %s", c); return C_NONE; }
+    if (!strncmp(c, "fvol ", 5)) { int v = atoi(c + 5); if (v >= 0 && v <= 100) { g_foot_vol = v; opts_save(); } return C_NONE; }
     if (!strncmp(c, "vol", 3)) {
         int v = atoi(c + 3);
         if (v >= 0 && v <= 100) { g_volume = v; if (g_ring) put_gain(); opts_save(); }
@@ -324,7 +335,7 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         m = snprintf(a, sizeof a, "%s %d/%d vol %d %s", g_paused ? "paused" : "playing", g_f[g_fcur].pos + 1, g_f[g_fcur].n, g_volume, g_title);
     else if (!strcmp(c, "mode")) m = snprintf(a, sizeof a, "custom");   /* the game decides where it is heard */
     else if (!strncmp(c, "time", 4)) m = snprintf(a, sizeof a, "%d %d", (int)(g_played / 48000), g_dur_s);
-    else if (!strncmp(c, "opts", 4)) m = snprintf(a, sizeof a, "%s %d", g_foot_pause ? "pause" : "play", g_notify);
+    else if (!strncmp(c, "opts", 4)) m = snprintf(a, sizeof a, "%s %d %d", g_foot_pause ? "pause" : "play", g_notify, g_foot_vol);
     else if (!strncmp(c, "list ", 5)) {
         int f = -1, first = 0;
         if (sscanf(c + 5, "%d %d", &f, &first) >= 1 && f >= 0 && f < g_nf) {
@@ -361,6 +372,7 @@ static int poll_cmd(void) {
     if (g_pad_event) {                            /* a button in the radio wheel */
         int ev = g_pad_event;
         g_pad_event = 0;
+        if (ev == VIP_PAD_PAUSE) { g_paused = !g_paused; L("pad: %s", g_paused ? "pause" : "resume"); return C_NONE; }
         if (ev == VIP_PAD_NEXT) { L("pad: next"); return C_NEXT; }
         if (ev == VIP_PAD_PREV) { L("pad: previous"); return C_PREV; }
         int k = g_fcur;
@@ -385,13 +397,13 @@ static int deliver(const int16_t *out, int k, int live) {
         int c = poll_cmd();
         if (c) return c;
         long q = ri_fill();                       /* also while paused: it reads the pad and the game's state */
-        if (g_direct && g_on_foot && !g_paused) {     /* on foot and asked for: straight to the PS5's audio output */
+        if (g_direct && g_on_foot && !g_paused && !g_game_paused) {   /* on foot and asked for: straight to the PS5's audio output */
             int r = vip_out_ready(g_pid);
             if (r < 0) { g_direct = 0; continue; }
             long oq = r ? vip_out_fill() : -1;
             if (oq >= 0 && oq < OUT_HIGH) {
                 static int16_t loud[PKT * 2];         /* the game applies the volume for the radio; here it is ours to do */
-                for (int j = 0; j < k * 2; j++) loud[j] = (int16_t)(out[j] * g_volume / 100);
+                for (int j = 0; j < k * 2; j++) loud[j] = (int16_t)(out[j] * g_foot_vol / 100);
                 vip_out_write(loud, (uint32_t)k);
                 g_played += (uint64_t)k;
                 return C_NONE;
@@ -399,7 +411,7 @@ static int deliver(const int16_t *out, int k, int live) {
             usleep(oq < 0 ? 20000 : 4000);
             continue;
         }
-        if (g_paused || (g_foot_pause && g_on_foot && !live)) q = RI_HIGH;   /* a track waits; a station's audio is dropped below */
+        if (g_paused || (g_on_foot && !live && (g_foot_pause || g_direct))) q = RI_HIGH;   /* a track waits; a station's audio is dropped below */
         if (q >= 0 && q < RI_HIGH) { ri_write(out, (uint32_t)k); g_played += (uint64_t)k; return C_NONE; }
         if (live) {                               /* no ring, paused, or the station is not heard */
             if (full_since == 0) full_since = now_s();

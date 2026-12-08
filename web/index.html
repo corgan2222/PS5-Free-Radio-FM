@@ -132,6 +132,10 @@
       <input type="range" id="vol" min="0" max="100" step="5" aria-label="Volume">
     </div>
     <div class="row">
+      <span class="sub">Volume on foot</span>
+      <input type="range" id="fvol" min="0" max="100" step="5" aria-label="Volume on foot">
+    </div>
+    <div class="row">
       <span class="sub">When you get out</span>
       <span class="seg" role="radiogroup" aria-label="When you get out of the vehicle">
         <input type="radio" name="foot" id="f-pause" value="pause"><label for="f-pause">Pause the set</label>
@@ -145,7 +149,8 @@
         <input type="radio" name="notify" id="n-off" value="off"><label for="n-off">Off</label>
       </span>
     </div>
-    <p class="note">You hear it in a vehicle with the radio on your station. Getting in ends a pause.</p>
+    <p class="note">You hear it in a vehicle with the radio on your station. Getting in ends a pause. On foot it plays once
+      you open the menu (L1 + R1 + right) or start something here. L3 + D-pad down pauses anywhere.</p>
   </section>
 
   <section class="card" id="c-tracks">
@@ -181,7 +186,7 @@
 </div>
 
 <script>
-var state = { now: "", paused: false, vol: 35, mode: "always", folder: -1, pos: -1, elapsed: 0, dur: 0, foot: "pause", notify: true, stations: [], profiles: [], tracks: 0 };
+var state = { now: "", paused: false, vol: 35, mode: "always", folder: -1, pos: -1, elapsed: 0, dur: 0, foot: "pause", notify: true, fvol: 40, stations: [], profiles: [], tracks: 0 };
 var tracks = [], dates = [], tracksFor = -1;
 var demo = false;
 var SAMPLE = {
@@ -269,6 +274,7 @@ function render() {
   if (live !== (cs.nextElementSibling === ct)) { if (live) ct.before(cs); else cs.before(ct); }
   $("nowcard").classList.toggle("paused", !!state.paused);
   if (document.activeElement !== $("vol")) $("vol").value = state.vol;
+  if (document.activeElement !== $("fvol")) $("fvol").value = state.fvol;
   $(state.foot === "play" ? "f-play" : "f-pause").checked = true;
   $(state.notify ? "n-on" : "n-off").checked = true;
   if (demo && !$("tracks").children.length) drawTracks();
@@ -337,6 +343,7 @@ $("sync").onclick = function () { $("p-msg").textContent = "Syncing… this take
 $("pause").onclick = function () { state.paused = !state.paused; render(); cmd(state.paused ? "pause" : "resume"); };
 Array.prototype.forEach.call(document.querySelectorAll("[data-cmd]"), function (b) { b.onclick = function () { cmd(b.getAttribute("data-cmd")); }; });
 $("vol").onchange = function () { state.vol = +$("vol").value; cmd("vol " + state.vol); };
+$("fvol").onchange = function () { state.fvol = +$("fvol").value; cmd("fvol " + state.fvol); };
 Array.prototype.forEach.call(document.querySelectorAll("input[name=foot]"), function (r) { r.onchange = function () { state.foot = r.value; cmd("foot " + r.value); }; });
 Array.prototype.forEach.call(document.querySelectorAll("input[name=notify]"), function (r) { r.onchange = function () { state.notify = r.value === "on"; cmd("notify " + r.value); }; });
 load();

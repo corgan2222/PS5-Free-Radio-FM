@@ -14,6 +14,8 @@ int vip_game_heard(int *on_foot);
 void vip_game_label(const char *label);
 /* Our station in the game's memory, 0 while it is not set up. */
 uint64_t vip_game_station(void);
-enum { VIP_PAD_NONE, VIP_PAD_NEXT, VIP_PAD_PREV, VIP_PAD_FOLDER };
+enum { VIP_PAD_NONE, VIP_PAD_NEXT, VIP_PAD_PREV, VIP_PAD_FOLDER, VIP_PAD_PAUSE };
+/* The game's time flags: byte 0 bit 0x04 = slow time (a wheel is open), byte 1 = the game is paused. 0 = unreadable. */
+uint32_t vip_game_flags(void);
 /* The pad in the radio wheel (vip_pad.c): call every 50 ms; returns VIP_PAD_*. */
 int vip_pad_poll(pid_t pid, uint64_t station, int heard, long long now_ms);
