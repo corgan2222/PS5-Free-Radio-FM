@@ -2,7 +2,7 @@
 // One thread, one request at a time, HTTP/1.0 style answers. Everything it changes goes through files in the data
 // folder or through the player's own control port (UDP 127.0.0.1:9112), so it shares no state with the player.
 //   GET  /                the page (<dir>/web/index.html)
-//   GET  /api/state       {"now","paused","vol","mode","folder","pos","tracks","stations":[{name,genre,url}],"profiles":[...]}
+//   GET  /api/state       {"version","now","paused","vol","mode","folder","pos","tracks","stations":[{name,genre,url}],"profiles":[...]}
 //   GET  /api/tracks      ["Artist - Title", ...]: the SoundCloud list, in order
 //   GET  /api/dates       ["2025-11-30", ...]: the day each of them was published, "" where unknown
 //   GET  /cover?n=N       the picture of SoundCloud track N (covers/<name>.jpg)
@@ -22,6 +22,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "radio_version.h"
 #include "soundcloud.h"
 #include "web.h"
 
@@ -102,7 +103,7 @@ static size_t state_json(char *out, size_t cap) {
     FILE *f = fopen(path, "r");
     if (f) { while (fgets(line, sizeof line, f)) tracks++; fclose(f); }
 
-    size_t o = (size_t)snprintf(out, cap, "{\"now\":");
+    size_t o = (size_t)snprintf(out, cap, "{\"version\":\"" RADIO_VERSION "\",\"now\":");
     o = web_json_str(out, o, cap, now);
     o += (size_t)snprintf(out + o, cap - o, ",\"paused\":%s,\"vol\":%d,\"mode\":", paused ? "true" : "false", vol);
     o = web_json_str(out, o, cap, !strncmp(mode, "custom", 6) ? "custom" : "always");

@@ -33,6 +33,7 @@
 #define STB_IMAGE_STATIC
 #include "stb_image.h"
 #include "../player/font_roboto.h"
+#include "../player/radio_version.h"
 
 #define W 512
 #define H 1024
@@ -222,7 +223,8 @@ static void draw(void) {
     frame(0, 0, W, H, 28, 3, HOT, 255, NIGHT, 236);
 
     /* header */
-    text("VICE CITY", 28, 26, 22, TEAL, 255);
+    text("FREE", 28, 26, 22, TEAL, 255);
+    text("v" RADIO_VERSION, W - 28 - (int)text_width("v" RADIO_VERSION, 17), 30, 17, DIM, 255);
     int x = text("RADIO", 26, 44, 60, INK, 255);
     text("FM", x + 10, 44, 60, SUN, 255);
 
@@ -614,7 +616,7 @@ int main(void) {
     uint32_t prev = 0;
     int open = 0, want = 0, have = 0, dirty = 0, fails = 0, repeat_at = 0;
     { FILE *o = fopen("/data/gta6-fm/menu.pid", "w"); if (o) { fprintf(o, "%ld\n", (long)getpid()); fclose(o); } }
-    say("radiomenu v5");
+    say("radiomenu " RADIO_VERSION);
     for (;;) {
         uint64_t now = now_ms();
         if (now - pid_at > 3000) {

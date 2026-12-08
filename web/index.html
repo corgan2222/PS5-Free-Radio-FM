@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vice City FM</title>
+<title>Free Radio FM</title>
 <style>
   :root {
     --night: #140a26; --deep: #24103f; --pink: #ff4fa3; --hot: #ff2e88; --orange: #ff9a3c;
@@ -107,8 +107,8 @@
 <body>
 <div class="wrap">
   <header>
-    <h1>Vice City <span>FM</span></h1>
-    <div class="tag">Your stations · your PS5 <span class="by">by Corgan</span></div>
+    <h1>Free Radio <span>FM</span></h1>
+    <div class="tag">Your stations · your PS5 <span class="by">by Corgan<span id="ver"></span></span></div>
     <div class="demo" id="demo" hidden>Preview with sample data</div>
   </header>
 
@@ -185,6 +185,7 @@ var state = { now: "", paused: false, vol: 35, mode: "always", folder: -1, pos: 
 var tracks = [], dates = [], tracksFor = -1;
 var demo = false;
 var SAMPLE = {
+  version: "0.18",
   now: "Sven Gordon - Grooveable", paused: false, vol: 35, mode: "custom", tracks: 600, folder: 0, pos: 2, elapsed: 1375, dur: 4980,
   stations: [
     { name: "Deutschlandfunk", genre: "Info", url: "https://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3" },
@@ -252,6 +253,7 @@ function markTrack() {
 }
 function render() {
   $("now").textContent = state.now || "Nothing playing";
+  $("ver").textContent = state.version ? " · v" + state.version : "";
   var live = state.folder > 0, st = live ? state.stations[state.folder - 1] : null;
   $("nowsub").textContent = (state.paused ? "Paused" : "Playing") + (st ? " · " + st.name + " · live" : state.folder === 0 ? " · SoundCloud" : "");
   var cover = $("cover"), want = !demo && state.folder === 0 && state.pos >= 0 ? "/cover?n=" + state.pos : "";

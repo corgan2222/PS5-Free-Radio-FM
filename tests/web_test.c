@@ -109,6 +109,7 @@ int main(int argc, char **argv) {
     assert(http(port, "GET", "/cover?n=0", "", out, sizeof out) == 404);      /* no picture stored */
     assert(http(port, "GET", "/cover?n=99", "", out, sizeof out) == 404);     /* no such track */
     assert(http(port, "GET", "/api/state", "", out, sizeof out) == 200);
+    assert(strstr(out, "{\"version\":\"0."));
     assert(strstr(out, "\"now\":\"He said \\\"hi\\\" \\\\ there\""));           /* quotes and backslash escaped */
     assert(strstr(out, "\"paused\":false,\"vol\":35,\"mode\":\"custom\""));
     assert(strstr(out, "\"elapsed\":75,\"dur\":3600,\"foot\":\"play\",\"notify\":false"));

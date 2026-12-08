@@ -1,22 +1,20 @@
-// vipradio: internet radio and SoundCloud on VI-Patch's Custom station (GTA VI, PPSA38500 01.002.001).
+// vipradio: internet radio and SoundCloud on a station of its own in the radio wheel (GTA VI, PPSA38500 01.002.001).
 //
 // The game's own wave player plays, for one station, what sits in a ring of PCM in game memory (the technique of
 // VI-Patch's radio inject). vip_game.c puts the hook and the station into the running game; this file fills the ring
-// from streams. Where VI-Patch itself runs with Custom radio=1, its hook is used and this payload takes the place of
-// its file player: it holds that player's lock port and answers its control commands.
+// from streams.
 //
 //   Folders in the radio wheel (L3 = next folder, R2 / L2 = next / previous entry):
 //     folder 0            "SoundCloud": the tracks in <data>/soundcloud.list
 //     folders 1..15       one per line of <data>/stations.txt
-//   UDP 127.0.0.1:9118    lock: while it is bound, VI-Patch does not start its own player
+//   UDP 127.0.0.1:9118    lock: one copy at a time; a new copy asks the old one to stop
 //   UDP 9112              control: next | prev | folder N | pause | resume | stop | vol N | status,
 //                         and for the web page: mode | cats | names N | play N | cat N | goto F N | rescan | time |
 //                         opts | foot pause|play (what a track does while the player is on foot) | notify on|off
-//   <data>/vipradio.txt   those two settings
+//   <data>/vipradio.txt   those two settings and the volume
+//   <data>/vipradio.log   one line per step
 //   TCP 9180              the web page (web.c)
-//   /data/vi-patch/radio/folders.txt   what VI-Patch shows per folder; /data/vi-patch/radio/vipradio.log
 //
-// VI-Patch only adds Custom when /data/vi-patch/radio holds a music file, so one file stays there.
 // It writes to game memory only where the radio's state block carries its magic number: small pieces of ordinary
 // game memory (state, text line, ring), never another mod's graphics buffers.
 #include <arpa/inet.h>
@@ -47,6 +45,7 @@
 #include "../player/resample.h"
 #include "../player/soundcloud.h"
 #include "../player/stream.h"
+#include "../player/radio_version.h"
 #include "../player/web.h"
 #include "vip_game.h"
 #include "vip_label.h"
@@ -55,7 +54,6 @@
 #include "vip_pic.h"
 
 #define DATA "/data/gta6-fm"
-#define VIP "/data/vi-patch/radio"
 #define BASE 0x400000ULL
 #define RI_STATE (BASE + 0xE7C6E00ULL)
 #define RI_TITLE (BASE + 0xE7C6CC0ULL)
@@ -120,15 +118,6 @@ static void load_list(void) {
     if (f) fclose(f);
     for (int k = 0; k < g_nf; k++) if (g_f[k].pos >= g_f[k].n) g_f[k].pos = 0;
     if (g_fcur >= g_nf || !g_f[g_fcur].n) { g_fcur = 0; while (g_fcur < g_nf - 1 && !g_f[g_fcur].n) g_fcur++; }
-
-    mkdir(VIP, 0777);
-    f = fopen(VIP "/folders.txt.tmp", "w");           /* what VI-Patch shows: count, then k|songs|cover|name */
-    if (f) {
-        fprintf(f, "%d\n", g_nf);
-        for (int k = 0; k < g_nf; k++) fprintf(f, "%d|%d|0|%s\n", k, g_f[k].n, g_f[k].name);
-        fclose(f);
-        rename(VIP "/folders.txt.tmp", VIP "/folders.txt");
-    }
     L("list: %d folders, %d entries (%d SoundCloud tracks)", g_nf, g_nt, g_f[0].n);
 }
 static const char *url_of(const char *e) { const char *u = strstr(e, "=http"); return u ? u + 1 : e; }
@@ -156,12 +145,13 @@ static void opts_load(void) {
     while (f && fgets(l, sizeof l, f)) {
         if (sscanf(l, "foot_pause=%d", &v) == 1) g_foot_pause = !!v;
         if (sscanf(l, "notify=%d", &v) == 1) g_notify = !!v;
+        if (sscanf(l, "volume=%d", &v) == 1 && v >= 0 && v <= 100) g_volume = v;
     }
     if (f) fclose(f);
 }
 static void opts_save(void) {
     FILE *f = fopen(DATA "/vipradio.txt", "w");
-    if (f) { fprintf(f, "foot_pause=%d\nnotify=%d\n", g_foot_pause, g_notify); fclose(f); }
+    if (f) { fprintf(f, "foot_pause=%d\nnotify=%d\nvolume=%d\n", g_foot_pause, g_notify, g_volume); fclose(f); }
 }
 
 static pid_t game_pid(void) {
@@ -294,7 +284,7 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     if (!strncmp(c, "notify ", 7)) { g_notify = !strncmp(c + 7, "on", 2); opts_save(); L("ctl: %s", c); return C_NONE; }
     if (!strncmp(c, "vol", 3)) {
         int v = atoi(c + 3);
-        if (v >= 0 && v <= 100) { g_volume = v; if (g_ring) put_gain(); }
+        if (v >= 0 && v <= 100) { g_volume = v; if (g_ring) put_gain(); opts_save(); }
         return C_NONE;
     }
     if (!strncmp(c, "folder", 6) || !strncmp(c, "cat ", 4)) {
@@ -450,8 +440,6 @@ static void *sync_thread(void *arg) {
 }
 
 int main(void) {
-    mkdir("/data/vi-patch", 0777);
-    mkdir(VIP, 0777);
     mkdir(DATA, 0777);
     struct sockaddr_in a;
     memset(&a, 0, sizeof a);
@@ -467,8 +455,8 @@ int main(void) {
         if (c >= 0) { sendto(c, "stop", 4, 0, (struct sockaddr *)&a, sizeof a); close(c); }
         usleep(100000);
     }
-    g_log = fopen(VIP "/vipradio.log", "w");
-    L("vipradio v17");
+    g_log = fopen(DATA "/vipradio.log", "w");
+    L("vipradio " RADIO_VERSION);
     opts_load();
     chmod(DATA, 0755);                            /* the system UI reads the pictures for its messages from here */
     chmod(DATA "/covers", 0755);
@@ -479,9 +467,6 @@ int main(void) {
     a.sin_port = htons(9112);
     a.sin_addr.s_addr = htonl(INADDR_ANY);
     if (g_ctl < 0 || bind(g_ctl, (struct sockaddr *)&a, sizeof a)) { L("control port 9112 busy"); if (g_ctl >= 0) close(g_ctl); g_ctl = -1; }
-    { char l[128]; int v; FILE *f = fopen(VIP "/radio.txt", "r");   /* the volume VI-Patch's menu row keeps */
-      while (f && fgets(l, sizeof l, f)) if (sscanf(l, "volume=%d", &v) == 1 && v >= 0 && v <= 100) g_volume = v;
-      if (f) fclose(f); }
     load_list();
     { pthread_t t; if (!pthread_create(&t, NULL, sync_thread, NULL)) pthread_detach(t); }
     web_check_station = check_station;
