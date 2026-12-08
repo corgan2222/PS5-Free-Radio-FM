@@ -468,7 +468,7 @@ int main(void) {
         usleep(100000);
     }
     g_log = fopen(VIP "/vipradio.log", "w");
-    L("vipradio v16");
+    L("vipradio v17");
     opts_load();
     chmod(DATA, 0755);                            /* the system UI reads the pictures for its messages from here */
     chmod(DATA "/covers", 0755);

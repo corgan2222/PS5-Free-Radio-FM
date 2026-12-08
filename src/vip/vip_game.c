@@ -183,7 +183,7 @@ static void capture_step(void) {
         return;
     }
     if (ours) { if (g_cap != 1) { g_cap = 1; L("game: waiting for the radio wheel to show the station"); } return; }
-    if (!memcmp(site, ICH_SITE_JMP, 5)) return;   /* the icon hook holds the lookup for a moment */
+    if (site[0] == 0xE9) return;                  /* a jump: another piece holds the lookup for a moment */
     if (!orig) { g_cap = -1; L("game: the text lookup is changed by something else, no text in the wheel"); return; }
     if (!rd(BASE + TXT_CAVE_RVA, cur, TXT_CAVE_LEN)) return;
     if (memcmp(cur, TXT_CAVE, TXT_CAVE_LEN)) {

@@ -118,6 +118,7 @@ static int ich_arm(void) {
     if (!rd(BASE + ICH_SITE_RVA, s, 8)) return -1;
     if (!memcmp(s, ICH_SITE_JMP, 5)) return 1;
     if (!memcmp(s, TXT_SITE_JMP, 5)) return -1;
+    if (s[0] == 0xE9) return -1;        /* a jump: another piece (the menu's thread start) holds the site for a moment */
     if (memcmp(s, ICH_SITE_ORIG, 8)) return -2;
     return wr_prot(BASE + ICH_SITE_RVA, ICH_SITE_JMP, 5) ? 1 : -3;
 }
