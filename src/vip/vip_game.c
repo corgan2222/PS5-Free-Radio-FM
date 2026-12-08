@@ -138,6 +138,16 @@ static uint64_t unlock(uint64_t obj) {
 
 void vip_game_init(vip_log_fn log) { L = log; }
 
+int vip_game_heard(int *on_foot) {
+    uint64_t obj = 0, veh = 0, cur = 0;
+    unsigned char on = 0;
+    *on_foot = 0;
+    if (g_pid <= 0 || !g_station || !rd(BASE + RADIO_OBJ, &obj, 8) || !obj) return -1;
+    if (!rd(obj + 0xF98, &veh, 8) || !rd(obj + 0xF68, &cur, 8) || !rd(obj + 0x1008, &on, 1)) return -1;
+    *on_foot = veh == 0;
+    return veh && cur == g_station && on == 1;
+}
+
 void vip_game_tick(pid_t pid, double now) {
     if (pid != g_pid) { g_pid = pid; g_state = 0; g_station = 0; g_stable_since = 0; g_stable_obj = 0; }
     if (g_pid <= 0 || g_state < 0) return;

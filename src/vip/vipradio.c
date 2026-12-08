@@ -164,7 +164,9 @@ static int wr(uint64_t a, const void *i, size_t n) {
     return g_pid > 0 && (mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0 || kernel_proc_copyin(g_pid, i, (intptr_t)a, n) == 0);
 }
 
-static void put_gain(void) { float g = (float)g_volume / 100.0f / 32768.0f; wr(RI_STATE + 0x20, &g, 4); }
+static int g_on_foot, g_heard = -1;     /* from the game, four times a second */
+/* Silent while the player is on foot: the game keeps a parked car's radio audible, here it stops. */
+static void put_gain(void) { float g = g_on_foot ? 0.0f : (float)g_volume / 100.0f / 32768.0f; wr(RI_STATE + 0x20, &g, 4); }
 static void put_label(void) { if (g_ring) wr(RI_TITLE, g_label, strlen(g_label) + 1); }
 
 /* Frames queued in the game, -1 while there is no ring (VI-Patch's Custom radio not set up, or no game). */
@@ -176,7 +178,17 @@ static long ri_fill(void) {
         pid_t p = game_pid();
         if (p != g_pid) { g_pid = p; g_ring = 0; L(p > 0 ? "game: running (pid %d)" : "game: not running", (int)p); }
     }
-    if (t - tick_at > 0.25) { tick_at = t; vip_game_tick(g_pid, t); }   /* the hook and the station, once the game is ready */
+    if (t - tick_at > 0.25) {                     /* the hook and the station, once the game is ready */
+        tick_at = t;
+        vip_game_tick(g_pid, t);
+        int foot = 0, heard = vip_game_heard(&foot);
+        if (heard != g_heard || foot != g_on_foot) {
+            L("game: %s, %s", foot ? "on foot" : "in a vehicle", heard == 1 ? "our station plays" : heard == 0 ? "our station does not play" : "radio unknown");
+            int was_foot = g_on_foot;
+            g_heard = heard; g_on_foot = foot;
+            if (was_foot != foot && g_ring) put_gain();
+        }
+    }
     struct ri_st st;
     if (!rd(RI_STATE, &st, sizeof st) || st.ver != RI_MAGIC || !st.ring) { g_ring = 0; return -1; }
     if (st.ring != g_ring) {                      /* new ring (game start): continue where the hook reads */
@@ -200,8 +212,6 @@ static void ri_write(const int16_t *frames, uint32_t n) {
         g_w += k; frames += k * 2; n -= k;
     }
     wr(RI_STATE + 0x10, &g_w, 4);
-    static double t0; static long sent; static int told;   /* once: how fast the ring takes audio */
-    if (!told) { if (t0 == 0) t0 = now_s(); sent++; if (sent == 200) { L("ring: 200 packets in %.2f s", now_s() - t0); told = 1; } }
 }
 static void ri_flush(void) { static uint32_t n; n++; wr(RI_STATE + 0x40, &n, 4); }   /* drop what is still queued */
 
@@ -213,8 +223,8 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     if (!strncmp(c, "next", 4)) return C_NEXT;
     if (!strncmp(c, "prev", 4)) return C_PREV;
     if (!strncmp(c, "stop", 4)) return C_STOP;
-    if (!strncmp(c, "pause", 5)) { g_paused = 1; return C_NONE; }
-    if (!strncmp(c, "resume", 6)) { g_paused = 0; return C_NONE; }
+    if (!strncmp(c, "pause", 5)) { g_paused = 1; L("ctl: pause"); return C_NONE; }
+    if (!strncmp(c, "resume", 6)) { g_paused = 0; L("ctl: resume"); return C_NONE; }
     if (!strncmp(c, "rescan", 6)) return C_RELOAD;
     if (!strncmp(c, "vol", 3)) {
         int v = atoi(c + 3);
@@ -356,7 +366,7 @@ int main(void) {
         usleep(100000);
     }
     g_log = fopen(VIP "/vipradio.log", "w");
-    L("vipradio v4");
+    L("vipradio v5");
     vip_game_init(L);
     g_ctl = socket(AF_INET, SOCK_DGRAM, 0);
     a.sin_port = htons(9112);
