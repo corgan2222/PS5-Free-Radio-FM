@@ -10,15 +10,12 @@
 // where the debugger copy still refuses, the kernel's process copy writes these few hundred bytes.
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <sys/sysctl.h>
-#include <sys/time.h>
-#include <sys/user.h>
 #include <ps5/kernel.h>
 #include <ps5/mdbg.h>
 #include "ri_cave.h"
+#include "txt_cave.h"
 #include "vip_game.h"
 #include "vip_label.h"
 
@@ -160,128 +157,43 @@ static int text_ok(uint64_t o, uint64_t *str) {
     return rd(*str, cur, sizeof TXT_NAME - 1) && !memcmp(cur, TXT_NAME, sizeof TXT_NAME - 1);
 }
 
-/* The search for the text object where it is not at TXT_OBJ: the game's writable memory, nearest to TXT_OBJ first,
-   read in slices of about 60 ms per call so the music keeps its turn. Reading only. */
-#define FIND_CHUNK (256 * 1024)
-#define FIND_LIMIT_S 1500.0
-struct span { uint64_t s, e; };
-static struct { int state, tries, n, i, classes, names, pass, refs; struct span *r; uint64_t at, done, name[8]; double t0, logged; } F;   /* state 1 = searching */
+/* Where the object is not at TXT_OBJ, the game is asked for it: a few bytes of code (cave/txt_cave.py) behind a jump
+   at the start of the game's text lookup keep what the lookup returns for the station's name. The game looks the
+   name up when the radio wheel shows the station; after that the jump is taken out again. */
 static uint64_t g_txt = TXT_OBJ;
-static double mono(void) { struct timeval tv; gettimeofday(&tv, NULL); return (double)tv.tv_sec + (double)tv.tv_usec / 1e6; }
-static uint64_t far_from(const struct span *p) { return p->s > TXT_OBJ ? p->s - TXT_OBJ : p->e > TXT_OBJ ? 0 : TXT_OBJ - p->e; }
-static int by_distance(const void *a, const void *b) {
-    uint64_t x = far_from(a), y = far_from(b);
-    return x < y ? -1 : x > y;
-}
-static void find_end(const char *why) {
-    free(F.r);
-    F.r = NULL;
-    F.state = 0;
-    if (why) L("game: text object search ended after %.0f s and %llu MB: %s (%d objects of the text class, name seen %d times)",
-               mono() - F.t0, (unsigned long long)(F.done >> 20), why, F.classes, F.names);
-}
-static void find_step(void) {
-    static unsigned char buf[FIND_CHUNK + 8];
-    if (F.state == 0) {
-        if (F.tries >= 1) return;
-        F.tries++;
-        { uint64_t q[2] = { 0, 0 };
-          int got = rd(TXT_OBJ, q, 16);
-          L("game: the known address %llx reads %s: %llx %llx", (unsigned long long)TXT_OBJ, got ? "fine" : "not at all", (unsigned long long)q[0], (unsigned long long)q[1]); }
-        int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_VMMAP, (int)g_pid };
-        size_t len = 0;
-        if (sysctl(mib, 4, NULL, &len, NULL, 0) || !len) { L("game: the station's text object is not at its usual place and the memory map cannot be read: no text in the wheel"); return; }
-        len += len / 3;
-        unsigned char *map = malloc(len);
-        if (!map || sysctl(mib, 4, map, &len, NULL, 0)) { free(map); L("game: memory map unreadable, no text in the wheel"); return; }
-        F.r = malloc(sizeof(struct span) * 4096);
-        F.n = 0;
-        int all = 0, unread = 0;
-        uint64_t top = 0;
-        for (size_t at = 0; F.r && at + sizeof(struct kinfo_vmentry) <= len && F.n < 4096;) {
-            const struct kinfo_vmentry *e = (const struct kinfo_vmentry *)(map + at);
-            if (e->kve_structsize <= 0) break;
-            all++;
-            if (!(e->kve_protection & 1)) unread++;
-            if (e->kve_end > top) top = e->kve_end;
-            /* readable data of any size; the game's own image is not where heap objects live */
-            if (!(e->kve_protection & 4) && e->kve_end > e->kve_start && e->kve_start >= 0x20000000ull)
-                F.r[F.n++] = (struct span){ e->kve_start, e->kve_end };
-            at += (size_t)e->kve_structsize;
-        }
-        free(map);
-        if (!F.r || !F.n) { find_end(NULL); L("game: no memory to search, no text in the wheel"); return; }
-        qsort(F.r, (size_t)F.n, sizeof *F.r, by_distance);
-        uint64_t total = 0;
-        for (int k = 0; k < F.n; k++) total += F.r[k].e - F.r[k].s;
-        F.i = 0; F.at = F.r[0].s; F.done = 0; F.classes = F.names = F.refs = 0; F.pass = 1; F.t0 = F.logged = mono(); F.state = 1;
-        L("game: the memory map has %d areas, %d of them not readable, the highest ends at %llx", all, unread, (unsigned long long)top);
-        L("game: the station's text object is not at its usual place: searching %d areas, %llu MB, first %llx..%llx", F.n,
-          (unsigned long long)(total >> 20), (unsigned long long)F.r[0].s, (unsigned long long)F.r[0].e);
+static int g_cap;                   /* 0 not tried, 1 waiting for the wheel, 2 done, -1 refused */
+static void capture_step(void) {
+    unsigned char site[8], cur[TXT_CAVE_LEN];
+    uint64_t obj = 0, str = 0;
+    if (g_cap < 0 || g_cap == 2) return;
+    if (!rd(BASE + TXT_SITE_RVA, site, 8) || !rd(BASE + TXT_SLOT_RVA, &obj, 8)) return;
+    int ours = !memcmp(site, TXT_SITE_JMP, 5), orig = !memcmp(site, TXT_SITE_ORIG, 8);
+    if (obj) {
+        if (ours && !wr_prot(BASE + TXT_SITE_RVA, TXT_SITE_ORIG, 5)) L("game: text lookup could not be put back");
+        g_cap = 2;
+        if (text_ok(obj, &str)) { g_txt = obj; L("game: text object at %llx", (unsigned long long)obj); return; }
+        uint64_t q[2] = { 0, 0 };
+        char t[41] = "";
+        rd(obj, q, 16);
+        if (q[1]) rd(q[1], t, 40);
+        for (char *c = t; *c; c++) if ((unsigned char)*c < 0x20 || (unsigned char)*c > 0x7E) *c = '.';
+        L("game: the lookup gave %llx: class %llx, string %llx \"%s\": not what was expected, no text in the wheel",
+          (unsigned long long)obj, (unsigned long long)q[0], (unsigned long long)q[1], t);
         return;
     }
-    double start = mono();
-    while (mono() - start < 0.06) {
-        if (F.at >= F.r[F.i].e) {
-            if (++F.i >= F.n) {
-                if (F.pass == 2 || !F.names) { find_end("not found, no text in the wheel"); return; }
-                F.pass = 2;                       /* nothing of the class holds the name: who points at it? */
-                F.i = 0;
-                for (int j = 0; j < F.names && j < 8; j++) {
-                    unsigned char b[48] = { 0 };
-                    char hex[100] = "";
-                    rd(F.name[j] - 32, b, 48);
-                    for (int x = 0; x < 32; x++) snprintf(hex + x * 3, 4, "%02x ", b[x]);
-                    L("game: before the name at %llx: %s", (unsigned long long)F.name[j], hex);
-                }
-                L("game: second pass, pointers to the name");
-            }
-            F.at = F.r[F.i].s;
+    if (ours) { if (g_cap != 1) { g_cap = 1; L("game: waiting for the radio wheel to show the station"); } return; }
+    if (!orig) { g_cap = -1; L("game: the text lookup is changed by something else, no text in the wheel"); return; }
+    if (!rd(BASE + TXT_CAVE_RVA, cur, TXT_CAVE_LEN)) return;
+    if (memcmp(cur, TXT_CAVE, TXT_CAVE_LEN)) {
+        for (int i = 0; i < TXT_CAVE_LEN; i++)
+            if (cur[i]) { g_cap = -1; L("game: code padding at %llx is in use, no text in the wheel", (unsigned long long)TXT_CAVE_RVA); return; }
+        if (!wr_prot(BASE + TXT_CAVE_RVA, TXT_CAVE, TXT_CAVE_LEN) || !rd(BASE + TXT_CAVE_RVA, cur, TXT_CAVE_LEN) || memcmp(cur, TXT_CAVE, TXT_CAVE_LEN)) {
+            g_cap = -1; L("game: code write for the text lookup failed"); return;
         }
-        uint64_t left = F.r[F.i].e - F.at, n = left < FIND_CHUNK ? left : FIND_CHUNK;
-        if (rd(F.at, buf, n)) {
-            for (uint64_t k = 0; k + 8 <= n; k += 8) {
-                uint64_t v, str;
-                memcpy(&v, buf + k, 8);
-                if (F.pass == 2) {                /* a pointer to the name, or up to 32 bytes before it (a string header) */
-                    for (int j = 0; j < F.names && j < 8; j++) {
-                        if (v > F.name[j] || F.name[j] - v > 32 || F.refs++ >= 24) continue;
-                        uint64_t w[4] = { 0, 0, 0, 0 };
-                        if (k >= 16) memcpy(w, buf + k - 16, 16);
-                        if (k + 24 <= n) memcpy(w + 2, buf + k + 8, 16);
-                        L("game: %llx points at %llx; around it: %llx %llx [.] %llx %llx", (unsigned long long)(F.at + k), (unsigned long long)v,
-                          (unsigned long long)w[0], (unsigned long long)w[1], (unsigned long long)w[2], (unsigned long long)w[3]);
-                    }
-                    continue;
-                }
-                if (v != TXT_CLASS) continue;
-                if (F.classes++ < 12) {           /* what the first few objects of the class say */
-                    char s[41] = "";
-                    uint64_t p = 0;
-                    memcpy(&p, buf + k + 8, 8);
-                    if (p) rd(p, s, 40);
-                    for (char *c = s; *c; c++) if ((unsigned char)*c < 0x20 || (unsigned char)*c > 0x7E) *c = '.';
-                    L("game: text class object at %llx, string %llx \"%s\"", (unsigned long long)(F.at + k), (unsigned long long)p, s);
-                }
-                if (!text_ok(F.at + k, &str)) continue;
-                g_txt = F.at + k;
-                F.tries = 0;
-                find_end("found");
-                L("game: text object at %llx", (unsigned long long)g_txt);
-                return;
-            }
-        }
-        else memset(buf, 0, n);
-        for (uint64_t k = 0; F.pass == 1 && k + 15 <= n; k++)    /* where the station's name stands, in bytes or in 16-bit characters */
-            if (buf[k] == 'T' && (!memcmp(buf + k, "Thrillbilly Mud", 15) || !memcmp(buf + k, "T\0h\0r\0i\0l\0l\0b\0i", 15))) {
-                if (F.names < 8) F.name[F.names] = F.at + k;
-                if (F.names++ < 12) L("game: the name stands at %llx (%s)", (unsigned long long)(F.at + k), buf[k + 1] ? "bytes" : "16-bit");
-            }
-        F.at += n;
-        F.done += n;
     }
-    if (start - F.logged > 15) { F.logged = start; L("game: text object search: %llu MB so far", (unsigned long long)(F.done >> 20)); }
-    if (start - F.t0 > FIND_LIMIT_S) find_end("time is up, no text in the wheel");
+    if (!wr_prot(BASE + TXT_SITE_RVA, TXT_SITE_JMP, 5)) { g_cap = -1; L("game: jump write at the text lookup failed"); return; }
+    g_cap = 1;
+    L("game: text lookup hooked, waiting for the radio wheel to show the station");
 }
 
 void vip_game_label(const char *label) {
@@ -290,8 +202,8 @@ void vip_game_label(const char *label) {
     char t[VIP_WHEEL_CAP], now[VIP_WHEEL_CAP];
     uint64_t str = 0, a = BASE + TXT_A, b = BASE + TXT_B;
     if (g_pid <= 0 || !g_station) return;
-    if (for_pid != g_pid) { for_pid = g_pid; last[0] = 0; g_txt = TXT_OBJ; if (F.state) find_end(NULL); F.tries = 0; }
-    if (F.state || !text_ok(g_txt, &str)) { find_step(); return; }
+    if (for_pid != g_pid) { for_pid = g_pid; last[0] = 0; g_txt = TXT_OBJ; g_cap = 0; }
+    if (!text_ok(g_txt, &str)) { capture_step(); return; }
     int mine = str == a || str == b;
     vip_wheel_text(t, label);
     size_t l = strlen(last) + 1;                  /* something wrote over our text: again */
