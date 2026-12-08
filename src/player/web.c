@@ -2,7 +2,9 @@
 // One thread, one request at a time, HTTP/1.0 style answers. Everything it changes goes through files in the data
 // folder or through the player's own control port (UDP 127.0.0.1:9112), so it shares no state with the player.
 //   GET  /                the page (<dir>/web/index.html)
-//   GET  /api/state       {"now","paused","vol","mode","tracks","stations":[{name,genre,url}],"profiles":[...]}
+//   GET  /api/state       {"now","paused","vol","mode","folder","pos","tracks","stations":[{name,genre,url}],"profiles":[...]}
+//   GET  /api/tracks      ["Artist - Title", ...]: the SoundCloud list, in order
+//   GET  /cover?n=N       the picture of SoundCloud track N (covers/<name>.jpg)
 //   POST /api/stations    body = stations.txt, lines "Name|Genre=http..."
 //   POST /api/soundcloud  body = soundcloud.txt, one profile address per line
 //   POST /api/sync        lists the SoundCloud profiles again (in the background)
@@ -22,6 +24,7 @@
 #include "web.h"
 
 #define BODY_MAX 65536
+#define OUT_MAX (512 * 1024)
 #define CTL_PORT 9112
 
 static char g_dir[128];
@@ -76,14 +79,15 @@ int web_split_station(char *line, char **name, char **genre, char **url) {
 }
 
 static size_t state_json(char *out, size_t cap) {
-    char r[512] = "", mode[32] = "always", path[256], line[768];
-    int vol = 0, off = 0, paused = 0, tracks = 0;
+    char r[512] = "", mode[32] = "always", cats[700] = "", path[256], line[768];
+    int vol = 0, off = 0, paused = 0, tracks = 0, pos = 0, folder = -1;
     const char *now = "";
     if (ctl("status", r, sizeof r) > 0) {
         char st[16] = "";
-        if (sscanf(r, "%15s %*d/%*d vol %d %n", st, &vol, &off) >= 2 && off > 0) now = r + off;
+        if (sscanf(r, "%15s %d/%*d vol %d %n", st, &pos, &vol, &off) >= 3 && off > 0) now = r + off;
         paused = !strcmp(st, "paused");
     }
+    if (ctl("cats", cats, sizeof cats) > 0) folder = atoi(cats);
     ctl("mode", mode, sizeof mode);
     snprintf(path, sizeof path, "%s/soundcloud.list", g_dir);
     FILE *f = fopen(path, "r");
@@ -93,7 +97,7 @@ static size_t state_json(char *out, size_t cap) {
     o = web_json_str(out, o, cap, now);
     o += (size_t)snprintf(out + o, cap - o, ",\"paused\":%s,\"vol\":%d,\"mode\":", paused ? "true" : "false", vol);
     o = web_json_str(out, o, cap, !strncmp(mode, "custom", 6) ? "custom" : "always");
-    o += (size_t)snprintf(out + o, cap - o, ",\"tracks\":%d,\"stations\":[", tracks);
+    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"stations\":[", folder, pos - 1, tracks);
     snprintf(path, sizeof path, "%s/stations.txt", g_dir);
     int n = 0;
     if ((f = fopen(path, "r"))) {
@@ -126,6 +130,42 @@ static size_t state_json(char *out, size_t cap) {
     return o;
 }
 
+/* Line n of soundcloud.list, its name (the part before "=http") in `name`. Returns 1 when there is one. */
+static int track_name(int n, char *name, size_t cap) {
+    char path[256], line[768];
+    snprintf(path, sizeof path, "%s/soundcloud.list", g_dir);
+    FILE *f = fopen(path, "r");
+    int found = 0;
+    for (int i = 0; f && fgets(line, sizeof line, f); i++) {
+        if (i != n) continue;
+        char *eq = strstr(line, "=http");
+        if (eq) { *eq = 0; snprintf(name, cap, "%s", line); found = 1; }
+        break;
+    }
+    if (f) fclose(f);
+    return found;
+}
+
+static size_t tracks_json(char *out, size_t cap) {
+    char path[256], line[768];
+    size_t o = 0;
+    int n = 0;
+    snprintf(path, sizeof path, "%s/soundcloud.list", g_dir);
+    FILE *f = fopen(path, "r");
+    out[o++] = '[';
+    while (f && fgets(line, sizeof line, f) && o + 800 < cap) {
+        char *eq = strstr(line, "=http");
+        if (!eq) continue;
+        *eq = 0;
+        if (n++) out[o++] = ',';
+        o = web_json_str(out, o, cap, line);
+    }
+    if (f) fclose(f);
+    out[o++] = ']';
+    out[o] = 0;
+    return o;
+}
+
 /* Keeps only the lines `keep` accepts and writes them to <dir>/<name> through a temporary file. */
 static int save_lines(const char *name, char *body, int (*keep)(const char *line)) {
     char path[256], tmp[256];
@@ -149,7 +189,7 @@ static int keep_station(const char *l) {
 static int keep_profile(const char *l) { return sc_is_soundcloud(l) && strlen(l) < 300; }
 
 static int cmd_allowed(const char *c) {
-    static const char *const ok[] = { "next", "prev", "pause", "resume", "vol ", "mode ", "play ", "cat ", "rescan", NULL };
+    static const char *const ok[] = { "next", "prev", "pause", "resume", "vol ", "mode ", "play ", "cat ", "goto ", "rescan", NULL };
     for (int i = 0; ok[i]; i++)
         if (!strncmp(c, ok[i], strlen(ok[i]))) return strlen(c) < 40;
     return 0;
@@ -176,7 +216,7 @@ static void reply(int c, const char *status, const char *type, const char *body,
 }
 
 static void serve(int c) {
-    static char req[BODY_MAX + 4096], out[BODY_MAX];
+    static char req[BODY_MAX + 4096], out[OUT_MAX];
     size_t n = 0;
     char *body = NULL;
     long clen = 0;
@@ -199,7 +239,7 @@ static void serve(int c) {
     if (!body) return;
     body[clen] = 0;
     char method[8] = "", path[64] = "";
-    sscanf(req, "%7s %63s", method, path);
+    sscanf(req, "%7s %63s", method, path);   /* a longer path is cut: it matches nothing */
     int post = !strcmp(method, "POST");
 
     if (!post && (!strcmp(path, "/") || !strcmp(path, "/index.html"))) {
@@ -210,6 +250,24 @@ static void serve(int c) {
         if (f) fclose(f);
         if (len) reply(c, "200 OK", "text/html; charset=utf-8", out, len);
         else reply(c, "404 Not Found", "text/plain", "page file missing", 17);
+    } else if (!post && !strcmp(path, "/api/tracks")) {
+        reply(c, "200 OK", "application/json", out, tracks_json(out, sizeof out));
+    } else if (!post && !strncmp(path, "/cover?n=", 9)) {
+        char name[256], p[700];
+        size_t len = 0;
+        if (track_name(atoi(path + 9), name, sizeof name)) {
+            for (char *s = name; *s; s++)                /* the same replacements as when the picture was stored */
+                if (*s == '/' || *s == '\\' || *s == ':' || *s == '*' || *s == '?' || *s == '"' || *s == '<' || *s == '>' || *s == '|') *s = '_';
+            snprintf(p, sizeof p, "%s/covers/%s.jpg", g_dir, name);
+            FILE *f = fopen(p, "rb");
+            if (f) { len = fread(out, 1, sizeof out, f); fclose(f); }
+        }
+        if (len) {
+            char h[200];
+            int n = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: %zu\r\nCache-Control: max-age=86400\r\nConnection: close\r\n\r\n", len);
+            send(c, h, (size_t)n, 0);
+            for (size_t o = 0; o < len;) { ssize_t k = send(c, out + o, len - o, 0); if (k <= 0) break; o += (size_t)k; }
+        } else reply(c, "404 Not Found", "text/plain", "no picture", 10);
     } else if (!post && !strcmp(path, "/api/state")) {
         reply(c, "200 OK", "application/json", out, state_json(out, sizeof out));
     } else if (post && !strcmp(path, "/api/stations")) {

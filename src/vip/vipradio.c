@@ -10,7 +10,7 @@
 //     folders 1..15       one per line of <data>/stations.txt
 //   UDP 127.0.0.1:9118    lock: while it is bound, VI-Patch does not start its own player
 //   UDP 9112              control: next | prev | folder N | pause | resume | stop | vol N | status,
-//                         and for the web page: mode | cats | names N | play N | cat N | rescan
+//                         and for the web page: mode | cats | names N | play N | cat N | goto F N | rescan
 //   TCP 9180              the web page (web.c)
 //   /data/vi-patch/radio/folders.txt   what VI-Patch shows per folder; /data/vi-patch/radio/vipradio.log
 //
@@ -244,6 +244,14 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         g_want_folder = k;
         return C_FOLDER;
     }
+    if (!strncmp(c, "goto ", 5)) {                  /* "goto F N": entry N of folder F */
+        int f = -1, k = -1;
+        if (sscanf(c + 5, "%d %d", &f, &k) != 2 || f < 0 || f >= g_nf || k < 0 || k >= g_f[f].n) return C_NONE;
+        g_f[f].pos = k;
+        if (f == g_fcur) { g_want_play = k; return C_PLAY; }
+        g_want_folder = f;
+        return C_FOLDER;
+    }
     if (!strncmp(c, "play ", 5)) {                  /* an entry of the current folder */
         int k = atoi(c + 5);
         if (k < 0 || k >= g_f[g_fcur].n) return C_NONE;
@@ -382,7 +390,7 @@ int main(void) {
         usleep(100000);
     }
     g_log = fopen(VIP "/vipradio.log", "w");
-    L("vipradio v6");
+    L("vipradio v7");
     vip_game_init(L);
     g_ctl = socket(AF_INET, SOCK_DGRAM, 0);
     a.sin_port = htons(9112);

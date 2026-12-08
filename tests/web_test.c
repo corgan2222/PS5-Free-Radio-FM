@@ -77,11 +77,27 @@ int main(int argc, char **argv) {
     fputs("# comment\nDLF|Info=https://example.org/a.mp3\nPlain=http://example.org/b\nbroken line\n", f);
     fclose(f);
 
+    snprintf(p, sizeof p, "%s/soundcloud.list", dir);
+    f = fopen(p, "w");
+    fputs("A - One=https://soundcloud.com/a/one\nB: \"Two\"=https://soundcloud.com/b/two\n", f);
+    fclose(f);
+    snprintf(p, sizeof p, "%s/covers", dir);
+    mkdir(p, 0777);
+    snprintf(p, sizeof p, "%s/covers/B_ _Two_.jpg", dir);   /* the name with : and \" replaced, as the sync stores it */
+    f = fopen(p, "w");
+    fputs("JPEGDATA", f);
+    fclose(f);
+    snprintf(p, sizeof p, "%s/stations.txt", dir);
+
     pthread_t t;
     pthread_create(&t, NULL, fake_player, NULL);
     assert(web_start(dir, port) == 0);
 
     assert(http(port, "GET", "/", "", out, sizeof out) == 200 && strstr(out, "<h1>page</h1>"));
+    assert(http(port, "GET", "/api/tracks", "", out, sizeof out) == 200 && strstr(out, "[\"A - One\",\"B: \\\"Two\\\"\"]"));
+    assert(http(port, "GET", "/cover?n=1", "", out, sizeof out) == 200 && strstr(out, "image/jpeg") && strstr(out, "JPEGDATA"));
+    assert(http(port, "GET", "/cover?n=0", "", out, sizeof out) == 404);      /* no picture stored */
+    assert(http(port, "GET", "/cover?n=99", "", out, sizeof out) == 404);     /* no such track */
     assert(http(port, "GET", "/api/state", "", out, sizeof out) == 200);
     assert(strstr(out, "\"now\":\"He said \\\"hi\\\" \\\\ there\""));           /* quotes and backslash escaped */
     assert(strstr(out, "\"paused\":false,\"vol\":35,\"mode\":\"custom\""));

@@ -72,6 +72,19 @@
   .add button { grid-column: 1 / -1; }
   .note { font-size: 13px; color: var(--dim); margin: 10px 0 0; }
   .msg { min-height: 22px; font-size: 13px; color: var(--sun); margin-top: 8px; }
+  .tracks { max-height: 70vh; overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
+  .tracks li { cursor: pointer; border-radius: 12px; padding: 8px; border-top: 0; }
+  .tracks li:hover { background: rgba(255, 255, 255, .07); }
+  .tracks li.on { background: rgba(255, 46, 136, .28); box-shadow: inset 4px 0 0 var(--pink); }
+  .tracks li:focus-visible { outline: 3px solid var(--teal); outline-offset: -3px; }
+  .art { width: 52px; height: 52px; border-radius: 9px; flex: none; background: var(--deep); object-fit: cover; }
+  .num { font-size: 12px; color: var(--dim); }
+  li.on .num { color: var(--sun); }
+  .bars { display: none; gap: 3px; align-items: flex-end; height: 22px; flex: none; }
+  li.on .bars { display: flex; }
+  .bars i { width: 5px; border-radius: 2px; background: var(--orange); height: 60%; }
+  .bars i:nth-child(2) { background: var(--sun); height: 100%; }
+  .find { width: 100%; margin-bottom: 10px; }
   .demo { text-align: center; font-size: 12px; color: var(--night); background: var(--sun); border-radius: 999px; padding: 4px 12px; display: inline-block; margin-top: 12px; font-weight: 700; }
 </style>
 </head>
@@ -109,6 +122,13 @@
   </section>
 
   <section class="card">
+    <h2>SoundCloud tracks</h2>
+    <input type="text" class="find" id="find" placeholder="Search your tracks" aria-label="Search tracks">
+    <ul class="tracks" id="tracks"></ul>
+    <div class="sub" id="t-count"></div>
+  </section>
+
+  <section class="card">
     <h2>Stations</h2>
     <ul id="stations"></ul>
     <form class="add" id="addstation">
@@ -134,10 +154,11 @@
 </div>
 
 <script>
-var state = { now: "", paused: false, vol: 35, mode: "always", stations: [], profiles: [], tracks: 0 };
+var state = { now: "", paused: false, vol: 35, mode: "always", folder: -1, pos: -1, stations: [], profiles: [], tracks: 0 };
+var tracks = [], tracksFor = -1;
 var demo = false;
 var SAMPLE = {
-  now: "Deutschlandfunk", paused: false, vol: 35, mode: "custom", tracks: 600,
+  now: "Sven Gordon - Grooveable", paused: false, vol: 35, mode: "custom", tracks: 600, folder: 0, pos: 2,
   stations: [
     { name: "Deutschlandfunk", genre: "Info", url: "https://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3" },
     { name: "Techno Livesets Radio", genre: "Techno", url: "https://hearthis.at/technolivesets/live/stream.mp3?s=Yjy" },
@@ -156,10 +177,41 @@ function api(path, body) {
     return r.json();
   });
 }
+var SAMPLE_TRACKS = ["JAWΞN @ MoodClub [30.11.2025]", "Amelie Lens - all night long (part 2)", "Sven Gordon - Grooveable",
+  "Asem Shama - Sisyphos 26.8.2017", "Instytut Podcast #002 - Kaiserdisco", "Kollektiv Ost @ HIVE Zürich Nov 2016",
+  "corgan - Fred the Cat - A2 Mukke"];
 function load() {
   return api("/api/state").then(function (s) { if (s) state = s; }).catch(function () {
-    if (!demo) { demo = true; state = JSON.parse(JSON.stringify(SAMPLE)); $("demo").hidden = false; }
+    if (!demo) { demo = true; state = JSON.parse(JSON.stringify(SAMPLE)); tracks = SAMPLE_TRACKS; $("demo").hidden = false; }
+  }).then(function () {
+    if (demo || tracksFor === state.tracks) return;          /* the list again only when its length changed */
+    return api("/api/tracks").then(function (t) { if (t) { tracks = t; tracksFor = state.tracks; drawTracks(); } }).catch(function () {});
   }).then(render);
+}
+function drawTracks() {
+  var ul = $("tracks"), q = $("find").value.trim().toLowerCase(), shown = 0;
+  ul.textContent = "";
+  tracks.forEach(function (name, i) {
+    if (q && name.toLowerCase().indexOf(q) < 0) return;
+    shown++;
+    var li = el("li"); li.tabIndex = 0; li.setAttribute("role", "button"); li.dataset.i = i;
+    var img = el("img", "art"); img.alt = ""; img.loading = "lazy";
+    if (!demo) { img.src = "/cover?n=" + i; img.onerror = function () { img.removeAttribute("src"); }; }
+    var nm = el("div", "name"); nm.appendChild(el("b", null, name)); nm.appendChild(el("small", "num", String(i + 1)));
+    var bars = el("span", "bars"); bars.setAttribute("aria-hidden", "true"); bars.appendChild(el("i")); bars.appendChild(el("i")); bars.appendChild(el("i"));
+    li.appendChild(img); li.appendChild(nm); li.appendChild(bars);
+    li.onclick = function () { state.folder = 0; state.pos = i; markTrack(); cmd("goto 0 " + i); };
+    li.onkeydown = function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); li.onclick(); } };
+    ul.appendChild(li);
+  });
+  if (!shown) ul.appendChild(el("li", "sub", tracks.length ? "No track matches." : "No tracks yet. Add a profile below and sync."));
+  $("t-count").textContent = tracks.length ? shown + " of " + tracks.length + " tracks" : "";
+  markTrack();
+}
+function markTrack() {
+  Array.prototype.forEach.call($("tracks").children, function (li) {
+    li.classList.toggle("on", state.folder === 0 && String(state.pos) === li.dataset.i);
+  });
 }
 function render() {
   $("now").textContent = state.now || "Nothing playing";
@@ -167,12 +219,18 @@ function render() {
   $("nowcard").classList.toggle("paused", !!state.paused);
   if (document.activeElement !== $("vol")) $("vol").value = state.vol;
   $(state.mode === "custom" ? "m-custom" : "m-always").checked = true;
+  if (demo && !$("tracks").children.length) drawTracks();
+  markTrack();
   var ul = $("stations"); ul.textContent = "";
   state.stations.forEach(function (s, i) {
     var li = el("li"), name = el("div", "name");
     name.appendChild(el("b", null, s.name)); name.appendChild(el("small", null, s.url));
     li.appendChild(name);
     if (s.genre) li.appendChild(el("span", "genre", s.genre));
+    if (state.folder === i + 1) li.style.boxShadow = "inset 4px 0 0 var(--pink)";
+    var go = el("button", "icon", "▶"); go.setAttribute("aria-label", "Play " + s.name);
+    go.onclick = function () { cmd("goto " + (i + 1) + " 0"); };
+    li.appendChild(go);
     var up = el("button", "icon", "↑"); up.setAttribute("aria-label", "Move " + s.name + " up"); up.disabled = i === 0;
     up.onclick = function () { state.stations.splice(i - 1, 0, state.stations.splice(i, 1)[0]); saveStations("Order saved"); };
     var del = el("button", "icon", "✕"); del.setAttribute("aria-label", "Remove " + s.name);
@@ -219,6 +277,7 @@ $("addprofile").onsubmit = function (ev) {
   state.profiles.push(url); $("p-url").value = "";
   saveProfiles("Added. Press Sync now to list its tracks.");
 };
+$("find").oninput = drawTracks;
 $("sync").onclick = function () { $("p-msg").textContent = "Syncing… this takes a minute or two."; api("/api/sync", "1").catch(function () {}); };
 $("pause").onclick = function () { state.paused = !state.paused; render(); cmd(state.paused ? "pause" : "resume"); };
 Array.prototype.forEach.call(document.querySelectorAll("[data-cmd]"), function (b) { b.onclick = function () { cmd(b.getAttribute("data-cmd")); }; });
