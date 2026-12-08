@@ -1,0 +1,159 @@
+// The game side of the radio, after VI-Patch's radio inject (GTA VI, PPSA38500 01.002.001):
+//   1. a small piece of code (cave/ri.c, built into ri_cave.h) goes into free padding of the game's code. It becomes
+//      slot 0 of the wave player's vtable: it lets the game make its frame, and for one station replaces the result
+//      with the PCM that waits in a ring;
+//   2. a state block in the tail of the game's data says which station, where the ring is and how loud;
+//   3. a station the game has but does not show ("hidden", hash 0xFD094486) is put on the radio wheel; its sound id
+//      becomes the target.
+// Nothing here is permanent: it lives in the running game's memory only.
+// All writes go through the debugger copy call, after the page is made writable where needed. Never the kernel's
+// direct map.
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <ps5/kernel.h>
+#include <ps5/mdbg.h>
+#include "ri_cave.h"
+#include "vip_game.h"
+
+#define BASE 0x400000ULL
+#define RI_ST 0xE7C6E00ULL          /* the state block (struct RS in cave/ri.c), 0x80 bytes cleared */
+#define RI_VT 0xA395598ULL          /* the wave player's vtable, slot 0 */
+#define RI_GENF 0x6049F0ULL         /* what slot 0 holds in an untouched game */
+#define RI_MAGIC 0x44415249u
+#define RADIO_OBJ 0xDCEC6C0ULL      /* pointer to the radio object */
+#define O_LIST 0x40                 /* its station pointers */
+#define O_COUNT 0x840               /* how many, 141 in 01.002.001 */
+#define O_WHEEL 0x964               /* how many of them are on the wheel, 22 */
+#define O_CHANGED 0x978             /* 1 = the list changed, build the wheel again */
+#define ST_ASSET 0x368
+#define HIDDEN_HASH 0xFD094486u
+#define ICON_DONOR 0x914C61B6u      /* a station that is not on the wheel; ours borrows its icon */
+#define FX_REF 0x0020283Cu          /* the hidden station's effect, which plays the left input on both sides */
+
+static vip_log_fn L;
+static pid_t g_pid = -1;
+static int g_state;                 /* 0 not tried, 1 installed, -1 refused for this game */
+static uint64_t g_station;
+static double g_stable_since;
+static uint64_t g_stable_obj;
+
+static int rd(uint64_t a, void *o, size_t n) { return mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
+static int wr(uint64_t a, const void *i, size_t n) { return mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0; }
+/* A write into code or read-only data: the page gets write permission first. */
+static int wr_prot(uint64_t a, const void *i, size_t n) {
+    uint64_t start = a & ~0x3FFFULL, end = (a + n + 0x3FFFULL) & ~0x3FFFULL;
+    int cur = kernel_get_vmem_protection(g_pid, (intptr_t)start, end - start);
+    if (cur < 0 || !(cur & PROT_WRITE)) {
+        int rc = kernel_mprotect(g_pid, (intptr_t)start, end - start, (cur > 0 ? cur : PROT_READ | PROT_EXEC) | PROT_WRITE);
+        if (rc) { L("game: page %llx not writable (now %x, rc %d)", (unsigned long long)start, cur, rc); return 0; }
+    }
+    return wr(a, i, n);
+}
+
+/* Code, state block and vtable slot. Returns 1 when the hook is in (or was already). */
+static int install(void) {
+    static unsigned char cur[RI_CAVE_LEN];
+    uint64_t slot = 0, cave = BASE + RI_CAVE_RVA, genf = BASE + RI_GENF;
+    if (!rd(BASE + RI_VT, &slot, 8) || (slot != genf && slot != cave)) {
+        L("game: wave player slot reads %llx, not %llx: another game version or another mod, radio off", (unsigned long long)slot, (unsigned long long)genf);
+        return 0;
+    }
+    if (!rd(cave, cur, RI_CAVE_LEN)) { L("game: code padding unreadable"); return 0; }
+    if (memcmp(cur, RI_CAVE, RI_CAVE_LEN)) {
+        for (int i = 0; i < RI_CAVE_LEN; i++)
+            if (cur[i]) { L("game: code padding at %x is in use by something else, radio off", RI_CAVE_RVA); return 0; }
+        if (!wr_prot(cave, RI_CAVE, RI_CAVE_LEN) || !rd(cave, cur, RI_CAVE_LEN) || memcmp(cur, RI_CAVE, RI_CAVE_LEN)) {
+            L("game: code write failed");
+            return 0;
+        }
+    }
+    uint32_t handle = 0, ver = 0;
+    intptr_t m = 0;
+    static const char *const libs[] = { "libSceLibcInternal.sprx", "libc.prx", "libSceLibcInternal.prx" };
+    for (int i = 0; i < 3 && !m; i++)
+        if (!kernel_dynlib_handle(g_pid, libs[i], &handle) && handle) m = kernel_dynlib_dlsym(g_pid, handle, "malloc");
+    if (!m) { L("game: malloc not found"); return 0; }
+    uint64_t mallocfn = (uint64_t)m;
+    rd(BASE + RI_ST + 0x2C, &ver, 4);
+    if (ver != RI_MAGIC) {                        /* a fresh block: no station yet, full gain until the player sets it */
+        static const unsigned char zero[0x80];
+        uint32_t none = 0xFFFF;
+        float gain = 1.0f / 32768.0f;
+        if (!wr(BASE + RI_ST, zero, sizeof zero) || !wr(BASE + RI_ST + 0x18, &none, 4) || !wr(BASE + RI_ST + 0x20, &gain, 4)) { L("game: state write failed"); return 0; }
+    }
+    uint32_t magic = RI_MAGIC;
+    if (!wr(BASE + RI_ST, &mallocfn, 8) || !wr(BASE + RI_ST + 0x2C, &magic, 4)) { L("game: state write failed"); return 0; }
+    if (slot != cave && (!wr_prot(BASE + RI_VT, &cave, 8) || !rd(BASE + RI_VT, &slot, 8) || slot != cave)) { L("game: vtable write failed"); return 0; }
+    L("game: radio hook in (code %llx, malloc %llx)", (unsigned long long)cave, (unsigned long long)mallocfn);
+    return 1;
+}
+
+/* Puts the hidden station on the wheel. Returns the station, 0 when it is not there (yet). */
+static uint64_t unlock(uint64_t obj) {
+    static uint64_t list[256];
+    uint32_t count = 0, wheel = 0, maxo = 0;
+    uint64_t st = 0, as = 0;
+    rd(obj + O_COUNT, &count, 4);
+    rd(obj + O_WHEEL, &wheel, 4);
+    if (!count || count > 256 || !rd(obj + O_LIST, list, 8ull * count)) return 0;
+    for (uint32_t i = 0; i < count; i++) {
+        uint64_t a = 0;
+        uint32_t h = 0, o = 0;
+        if (!list[i] || !rd(list[i] + ST_ASSET, &a, 8) || !a || !rd(a + 8, &h, 4)) continue;
+        if (i < wheel && h != HIDDEN_HASH && rd(a + 0xC, &o, 4) && o > maxo && o < 1000000) maxo = o;
+        if (h == HIDDEN_HASH) { st = list[i]; as = a; }
+    }
+    if (!st) { L("game: hidden station not in the list"); return 0; }
+    uint32_t fl = 0, ord = 0, fx = 0, nofx = 0xFFFFFFFFu;
+    unsigned char one = 1;
+    rd(as + 1, &fl, 4);
+    rd(as + 0xC, &ord, 4);
+    uint32_t nfl = fl & ~0x30u, nord = maxo + 1000;
+    if (nfl != fl) wr(as + 1, &nfl, 4);            /* not hidden any more */
+    if (ord <= maxo) wr(as + 0xC, &nord, 4);       /* last on the wheel */
+    wr(obj + O_CHANGED, &one, 1);
+    if (rd(as + 0x2C, &fx, 4) && fx == FX_REF) wr(as + 0x2C, &nofx, 4);   /* stereo: without the effect that sums to mono */
+    /* the wheel's entry for the station ({hash, text key, icon keys} of 0x18 bytes): the icon of the donor */
+    uint64_t tab = 0, donor = 0;
+    uint16_t cnt = 0;
+    int mine = -1;
+    rd(obj + 0x8, &tab, 8);
+    rd(obj + 0x10, &cnt, 2);
+    for (int i = 0; tab && i < cnt && i < 64; i++) {
+        uint32_t h = 0;
+        if (!rd(tab + (uint64_t)i * 0x18, &h, 4)) continue;
+        if (h == HIDDEN_HASH) mine = i;
+        else if (h == ICON_DONOR) rd(tab + (uint64_t)i * 0x18 + 8, &donor, 8);
+    }
+    if (mine >= 0 && donor) wr(tab + (uint64_t)mine * 0x18 + 8, &donor, 8);
+    L("game: hidden station %llx on the wheel (flags %x -> %x, order %u -> %u, icon %s)", (unsigned long long)st, fl, nfl, ord,
+      ord <= maxo ? nord : ord, mine >= 0 && donor ? "borrowed" : "none");
+    return st;
+}
+
+void vip_game_init(vip_log_fn log) { L = log; }
+
+void vip_game_tick(pid_t pid, double now) {
+    if (pid != g_pid) { g_pid = pid; g_state = 0; g_station = 0; g_stable_since = 0; g_stable_obj = 0; }
+    if (g_pid <= 0 || g_state < 0) return;
+    /* wait until the game has built its radio: the list as it is in this version, unchanged for 10 s */
+    uint64_t obj = 0;
+    uint32_t count = 0, wheel = 0;
+    if (!rd(BASE + RADIO_OBJ, &obj, 8) || !obj || !rd(obj + O_COUNT, &count, 4) || !rd(obj + O_WHEEL, &wheel, 4)) { g_stable_since = 0; return; }
+    if (!g_station) {
+        if (count != 141 || (wheel != 22 && wheel != 23) || obj != g_stable_obj) { g_stable_obj = obj; g_stable_since = now; return; }
+        if (now - g_stable_since < 10.0) return;
+        if (!g_state) { g_state = install() ? 1 : -1; if (g_state < 0) return; }
+        g_station = unlock(obj);
+        if (!g_station) { g_stable_since = now; return; }
+    }
+    uint16_t id = 0xFFFF;                         /* the station's sound id can change: the hook follows it */
+    uint32_t target = 0;
+    if (rd(g_station + 8, &id, 2) && rd(BASE + RI_ST + 0x18, &target, 4) && target != id) {
+        target = id;
+        wr(BASE + RI_ST + 0x18, &target, 4);
+        L("game: target sound id %u", id);
+    }
+}

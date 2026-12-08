@@ -1,8 +1,9 @@
 // vipradio: internet radio and SoundCloud on VI-Patch's Custom station (GTA VI, PPSA38500 01.002.001).
 //
-// VI-Patch (Custom radio=1) adds the station Custom and plays, through the game's own wave player, what sits in a ring
-// of PCM in game memory. Its own player fills that ring from files. This payload takes that player's place: it holds
-// the player's lock port, answers its control commands and fills the ring from streams.
+// The game's own wave player plays, for one station, what sits in a ring of PCM in game memory (the technique of
+// VI-Patch's radio inject). vip_game.c puts the hook and the station into the running game; this file fills the ring
+// from streams. Where VI-Patch itself runs with Custom radio=1, its hook is used and this payload takes the place of
+// its file player: it holds that player's lock port and answers its control commands.
 //
 //   Folders in the radio wheel (L3 = next folder, R2 / L2 = next / previous entry):
 //     folder 0            "SoundCloud": the tracks in <data>/soundcloud.list
@@ -44,6 +45,7 @@
 #include "../player/soundcloud.h"
 #include "../player/stream.h"
 #include "../player/web.h"
+#include "vip_game.h"
 #include "vip_label.h"
 
 #define DATA "/data/gta6-fm"
@@ -163,13 +165,14 @@ static void put_label(void) { if (g_ring) wr(RI_TITLE, g_label, strlen(g_label) 
 
 /* Frames queued in the game, -1 while there is no ring (VI-Patch's Custom radio not set up, or no game). */
 static long ri_fill(void) {
-    static double pid_at, label_at;
+    static double pid_at, label_at, tick_at;
     double t = now_s();
     if (t - pid_at > 3.0) {
         pid_at = t;
         pid_t p = game_pid();
         if (p != g_pid) { g_pid = p; g_ring = 0; L(p > 0 ? "game: running (pid %d)" : "game: not running", (int)p); }
     }
+    if (t - tick_at > 0.25) { tick_at = t; vip_game_tick(g_pid, t); }   /* the hook and the station, once the game is ready */
     struct ri_st st;
     if (!rd(RI_STATE, &st, sizeof st) || st.ver != RI_MAGIC || !st.ring) { g_ring = 0; return -1; }
     if (st.ring != g_ring) {                      /* new ring (game start): continue where the hook reads */
@@ -347,7 +350,8 @@ int main(void) {
         usleep(100000);
     }
     g_log = fopen(VIP "/vipradio.log", "w");
-    L("vipradio v1");
+    L("vipradio v2");
+    vip_game_init(L);
     g_ctl = socket(AF_INET, SOCK_DGRAM, 0);
     a.sin_port = htons(9112);
     a.sin_addr.s_addr = htonl(INADDR_ANY);
