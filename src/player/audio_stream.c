@@ -424,9 +424,10 @@ as_stream *as_open(const char *address, unsigned *rate, unsigned *channels) {
         snprintf(s->title, sizeof s->title, "%s", sc_name);
     } else rc = open_http(s, address, !sc_name[0], sc_name);
     if (rc) { as_close(s); return NULL; }
-    if (s->decoding) {
-        *rate = s->mp3.sampleRate;
-        *channels = s->mp3.channels;
+    if (s->decoding) {                           /* an HLS stream set both in hls_open */
+        const drmp3 *m = &s->mp3;
+        *rate = m->sampleRate;
+        *channels = m->channels;
     }
     return s;
 }

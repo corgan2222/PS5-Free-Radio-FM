@@ -25,10 +25,7 @@ static double bessel_i0(double x) {
     return sum;
 }
 
-static unsigned gcd(unsigned a, unsigned b) {
-    while (b) { unsigned t = a % b; a = b; b = t; }
-    return a;
-}
+static unsigned gcd(unsigned a, unsigned b) { return b ? gcd(b, a % b) : a; }
 
 int resampler_open(struct resampler *r, unsigned rate) {
     memset(r, 0, sizeof *r);

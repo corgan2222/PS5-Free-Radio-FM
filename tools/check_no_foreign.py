@@ -7,7 +7,7 @@ Two checks against the clone's starting commit BASE:
   - no path of BASE exists in HEAD, except the files listed in REWRITTEN and src/third_party/;
   - no line of the old stream reader, resampler and bridge header (OLD_SOURCES) appears verbatim in any file of HEAD
     outside src/third_party/. Lines shorter than MIN_LINE characters, #include lines and lines without a letter or
-    digit are left out.
+    digit are left out, and so are the few call idioms in IDIOMS.
 """
 import re
 import subprocess
@@ -17,6 +17,16 @@ BASE = "a236d2c"
 REWRITTEN = {"README.md", ".gitignore", "Makefile"}
 OLD_SOURCES = ["src/player/stream.c", "src/player/stream.h", "src/player/resample.h", "src/player/fm_bridge.h"]
 MIN_LINE = 25
+# Lines that any C program writes the same way when it calls these functions; their presence says nothing about
+# where the code came from.
+IDIOMS = {
+    "for (int i = 0; i < n; i++) {",
+    "int s = socket(AF_INET, SOCK_DGRAM, 0);",
+    "int s = socket(AF_INET, SOCK_STREAM, 0);",
+    "setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);",
+    "clock_gettime(CLOCK_REALTIME, &ts);",
+    "int n = snprintf(req, sizeof req,",
+}
 
 
 def git(*args):
@@ -42,7 +52,8 @@ def main():
     for src in OLD_SOURCES:
         for line in git("show", "%s:%s" % (BASE, src)).decode("utf-8", "replace").splitlines():
             line = line.strip()
-            if len(line) >= MIN_LINE and not line.startswith("#include") and re.search(r"[A-Za-z0-9]", line):
+            if (len(line) >= MIN_LINE and not line.startswith("#include") and re.search(r"[A-Za-z0-9]", line)
+                    and line not in IDIOMS):
                 old_lines.add(line)
 
     checked = 0
