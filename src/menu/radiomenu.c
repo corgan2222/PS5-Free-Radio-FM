@@ -10,9 +10,10 @@
 // in rm_block.h) copies it from there. The thread is started once, when the menu is opened for the first time.
 //
 // The menu talks to the radio player over its control port (UDP 127.0.0.1:9112): status, time, cats, list F <first>,
-// goto F N, cat N, pause, resume. Two tabs: the SoundCloud tracks (pictures from <data>/covers/<name>.jpg, as the
+// goto F N, cat N, pause, resume, and for the third tab find, found, add, added, try. Three tabs: the SoundCloud tracks (pictures from <data>/covers/<name>.jpg, as the
 // player's sync stores them) and the stations (pictures from <data>/icons/<name>.jpg or .png, genres from
-// <data>/stations.txt).
+// <data>/stations.txt), and Browse: a genre, then the most listened stations of the free directory radio-browser.info,
+// which the player asks. Cross adds a station (the player tries it first), square plays it without adding it.
 //
 //   L1 + R1 + right open / close    up / down an entry    left / right a page     L1 / R1 the other tab
 //   cross play    triangle pause / resume    L2 / R2 volume down / up    circle close
@@ -213,6 +214,8 @@ typedef struct {
     char cats[16][48]; int ncat, cat;
     int onrow, tab;                                         /* the tab row has the keys; 0 = SoundCloud, 1 = stations */
     int web; char addr[64];                                 /* the address panel is up; the web page's address */
+    int bview, bsel, boff, bstate;                          /* Browse: 1 = stations (else genres), the genre's row, page offset, 0 asking / 1 there / 2 no answer */
+    char btag[40], bmsg[100], rgenre[ROWS][24];             /* its genre, what the last add or listen said, each station's genre */
     char names[ROWS][256]; int nnames, first, total, cur;   /* the page of the list that is loaded */
     char sub[ROWS][48];                                     /* a station's genre */
     int sel;                                                /* selected track, index in the list */
@@ -252,6 +255,41 @@ static void key_name(const char *key, const char *what, int *x, int y) {
     static const rgb plate = { 214, 214, 226 };
     chip(key, *x, y, 16, plate, 255, NIGHT, x);
     *x = text(what, *x - 2, y + 5, 17, INK, 255) + 14;
+}
+
+/* The sixteen genres of the Browse tab and their colours: as far apart as the colour circle allows, every 22.5
+   degrees, strong and soft in turn, handed out seven steps at a time (the web page uses the same). Any other genre
+   gets a paler colour from its name. */
+static const char *const GENRES[16] = { "techno", "house", "trance", "drum and bass", "electronic", "ambient", "chillout", "rock",
+                                        "metal", "pop", "hip hop", "jazz", "classical", "80s", "90s", "news" };
+static rgb hsl(float h, float s, float l) {
+    float c = (1 - fabsf(2 * l - 1)) * s, hp = h / 60, x = c * (1 - fabsf(fmodf(hp, 2) - 1)), r = 0, g = 0, b = 0, m = l - c / 2;
+    switch ((int)hp % 6) {
+    case 0: r = c; g = x; break;
+    case 1: r = x; g = c; break;
+    case 2: g = c; b = x; break;
+    case 3: g = x; b = c; break;
+    case 4: r = x; b = c; break;
+    default: r = c; b = x;
+    }
+    rgb o = { (uint8_t)((r + m) * 255), (uint8_t)((g + m) * 255), (uint8_t)((b + m) * 255) };
+    return o;
+}
+static rgb genre_rgb(const char *genre) {
+    static const char *const alias[][2] = { { "dnb", "drum and bass" }, { "drum & bass", "drum and bass" }, { "drum'n'bass", "drum and bass" },
+                                            { "info", "news" }, { "hiphop", "hip hop" }, { "electro", "electronic" }, { "chill", "chillout" } };
+    char t[48];
+    size_t n = 0;
+    for (; genre[n] && n < sizeof t - 1; n++) t[n] = genre[n] >= 'A' && genre[n] <= 'Z' ? (char)(genre[n] + 32) : genre[n];
+    t[n] = 0;
+    if (!t[0]) return TEAL;
+    const char *g = t;
+    for (size_t i = 0; i < sizeof alias / sizeof *alias; i++) if (!strcmp(t, alias[i][0])) g = alias[i][1];
+    for (int i = 0; i < 16; i++)
+        if (!strcmp(g, GENRES[i])) { int k = i * 7 % 16; return hsl((float)k * 22.5f, k % 2 ? 0.62f : 0.90f, k % 2 ? 0.62f : 0.70f); }
+    uint32_t h = 0;
+    for (const char *p = g; *p; p++) h = h * 31 + (unsigned char)*p;
+    return hsl((float)(h % 360), 0.45f, 0.70f);
 }
 
 /* The address panel: where the web page is, as text and as a QR code a phone's camera reads. */
@@ -311,9 +349,9 @@ static void draw(void) {
 
     if (g_v.web) web_panel(); else {
     /* categories */
-    static const char *const tabs[2] = { "SoundCloud", "Stations" };
+    static const char *const tabs[3] = { "SoundCloud", "Stations", "Browse" };
     x = 24;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         int on = i == g_v.tab;
         if (g_v.onrow && on) rrect(x - 3, 273, (int)text_width(tabs[i], 20) + 30, 38, 19, SUN, 255);
         chip(tabs[i], x, 276, 20, on ? PINK : DEEP, 255, on ? NIGHT : DIM, &x);
@@ -324,33 +362,45 @@ static void draw(void) {
         int idx = g_v.first + i, y = LIST_Y + i * ROW_H, sel = idx == g_v.sel && !g_v.onrow, playing = idx == g_v.cur;
         if (sel) { rrect(14, y, W - 28, ROW_H - 6, 14, HOT, 70); rrect(14, y + 10, 5, ROW_H - 26, 2, PINK, 255); }
         pic_load(&g_row_pic[i], g_v.tab ? g_icons : g_covers, g_v.names[i], 58);
-        pic_draw(&g_row_pic[i], 30, y + 6, 58, 9, playing ? HOT : DEEP);
+        rgb tile = playing ? HOT : DEEP;                    /* in Browse: the genre's colour (the first row there is no genre) */
+        if (g_v.tab == 2) tile = g_v.bview ? genre_rgb(g_v.rgenre[i]) : idx ? genre_rgb(g_v.names[i]) : SUN;
+        pic_draw(&g_row_pic[i], 30, y + 6, 58, 9, tile);
         fit(g_v.names[i], 23, (float)(W - 104 - (playing ? 64 : 30)), t, sizeof t);
         text(t, 104, y + 9, 23, sel ? INK : DIM, 255);
-        if (g_v.tab) snprintf(t, sizeof t, "%s", g_v.sub[i][0] ? g_v.sub[i] : "Station"); else snprintf(t, sizeof t, "%d", idx + 1);
+        if (g_v.tab == 2) snprintf(t, sizeof t, "%s", g_v.sub[i]);
+        else if (g_v.tab) snprintf(t, sizeof t, "%s", g_v.sub[i][0] ? g_v.sub[i] : "Station");
+        else snprintf(t, sizeof t, "%d", idx + 1);
         text(t, 104, y + 40, 16, playing ? SUN : DIM, playing ? 255 : 150);
         if (playing) for (int k = 0; k < 3; k++) rrect(W - 62 + k * 10, y + 22 + (k == 1 ? 0 : 10), 6, k == 1 ? 26 : 16, 2, k == 1 ? SUN : ORANGE, 255);
     }
-    if (!g_v.nnames) text(g_v.total ? "Loading..." : g_v.tab && g_v.ncat ? "No stations yet: add them on the web page" : "The radio player is not running",
-                          34, LIST_Y + 20, 22, DIM, 255);
+    if (!g_v.nnames) {
+        const char *none = g_v.total ? "Loading..." : g_v.tab && g_v.ncat ? "No stations yet: add them under Browse" : "The radio player is not running";
+        if (g_v.tab == 2) none = g_v.bstate == 0 ? "Asking the directory..." : g_v.bstate == 2 ? "The directory does not answer" : "No more stations here";
+        text(none, 34, LIST_Y + 20, 22, DIM, 255);
+    }
+    if (g_v.tab == 2 && g_v.bmsg[0]) {                      /* what the last add or listen said, right of the title */
+        fit(g_v.bmsg, 16, 236, t, sizeof t);
+        text(t, W - 28 - (int)text_width(t, 16), 76, 16, SUN, 255);
+    }
 
     }
 
     /* footer */
-    if (g_v.total > 0 && !g_v.web) {                                    /* where in the list, beside the tabs */
+    if (g_v.total > 0 && !g_v.web && g_v.tab != 2) {        /* where in the list, beside the tabs */
         snprintf(t, sizeof t, "%d / %d", g_v.sel + 1, g_v.total);
         text(t, W - 28 - (int)text_width(t, 17), 284, 17, SUN, 255);
     }
     rrect(24, H - 84, W - 48, 2, 1, PINK, 120);             /* the keys, in two rows */
     x = 22;
-    key_face(K_CROSS, "Play", &x, H - 76);
+    int stations = g_v.tab == 2 && g_v.bview && !g_v.web;   /* a page of the directory: other things on three keys */
+    key_face(K_CROSS, stations ? "Add" : g_v.tab == 2 ? "Open" : "Play", &x, H - 76);
     key_face(K_TRIANGLE, "Pause", &x, H - 76);
-    key_face(K_CIRCLE, "Close", &x, H - 76);
+    key_face(K_CIRCLE, stations ? "Back" : "Close", &x, H - 76);
     key_name("L1 R1", "Tab", &x, H - 76);
     x = 22;
     key_name("L2 R2", "Volume", &x, H - 42);
     key_name("< >", "Page", &x, H - 42);
-    key_face(K_SQUARE, "Phone", &x, H - 42);
+    key_face(K_SQUARE, stations ? "Listen" : "Phone", &x, H - 42);
 }
 
 // ---------------- tile order ----------------
@@ -396,7 +446,18 @@ int main(int argc, char **argv) {
     if (g_v.nnames > 2) snprintf(g_v.now, sizeof g_v.now, "%s", g_v.names[2]);
     snprintf(g_v.addr, sizeof g_v.addr, "http://192.168.1.50:9180");
     g_v.web = argc > 5;                                     /* any sixth argument: the address panel */
-    if (argc > 4) {                                         /* any fifth argument: the stations tab */
+    if (argc > 6) {                                         /* a seventh argument: Browse, its stations; an eighth: its genres */
+        const char *nm[] = { "Bassdrive", "DnB Radio", "Jungletrain.net" }, *sub[] = { "drum and bass - US - 192 kbit/s", "drum and bass - GB - 128 kbit/s", "jungle - DE - 256 kbit/s" };
+        g_v.tab = 2; g_v.bview = argc < 8; g_v.cur = -1; g_v.sel = 1; g_v.bstate = 1; g_v.web = 0;
+        g_v.nnames = g_v.bview ? 3 : ROWS; g_v.total = g_v.bview ? 3 : 17;
+        for (int i = 0; i < g_v.nnames; i++) {
+            snprintf(g_v.names[i], 256, "%s", g_v.bview ? nm[i] : i ? GENRES[i - 1] : "Most popular");
+            snprintf(g_v.sub[i], 48, "%s", g_v.bview ? sub[i] : "");
+            snprintf(g_v.rgenre[i], 24, "%s", g_v.bview ? (i < 2 ? "drum and bass" : "jungle") : "");
+        }
+        if (g_v.bview) snprintf(g_v.bmsg, sizeof g_v.bmsg, "Added Bassdrive");
+        draw();
+    } else if (argc > 4) {                                  /* any fifth argument: the stations tab */
         const char *genre[] = { "Info", "Synth", "" };
         g_v.tab = 1; g_v.cat = 2; g_v.total = 3; g_v.cur = 1; g_v.sel = 0; g_v.nnames = 3; g_v.dur = 0;
         snprintf(g_v.now, sizeof g_v.now, "MACINTOSH PLUS");
@@ -546,6 +607,79 @@ static void load_genres(char g[16][48]) {
     if (f) fclose(f);
 }
 
+static int g_addwatch;                  /* 1 an add is under way, 2 it went through */
+static char g_addname[64], g_addgenre[24];
+
+/* A PNG of the 128 x 128 pixels at the canvas's top left, without compression. */
+static uint32_t crc_of(const unsigned char *p, size_t n) {
+    uint32_t c = ~0u;
+    while (n--) { c ^= *p++; for (int k = 0; k < 8; k++) c = c >> 1 ^ (0xEDB88320u & (0u - (c & 1))); }
+    return ~c;
+}
+static size_t png_chunk(unsigned char *o, const char *type, const unsigned char *d, uint32_t n) {
+    o[0] = (unsigned char)(n >> 24); o[1] = (unsigned char)(n >> 16); o[2] = (unsigned char)(n >> 8); o[3] = (unsigned char)n;
+    memcpy(o + 4, type, 4);
+    if (n) memcpy(o + 8, d, n);
+    uint32_t c = crc_of(o + 4, n + 4);
+    o[8 + n] = (unsigned char)(c >> 24); o[9 + n] = (unsigned char)(c >> 16); o[10 + n] = (unsigned char)(c >> 8); o[11 + n] = (unsigned char)c;
+    return n + 12;
+}
+static int png_write(const char *path) {
+    enum { SIDE = 128, RAW = SIDE * (SIDE * 4 + 1) };
+    static unsigned char raw[RAW], z[RAW + 64], png[RAW + 256];
+    static const unsigned char head[13] = { 0, 0, 0, SIDE, 0, 0, 0, SIDE, 8, 6, 0, 0, 0 };   /* 8 bits, RGBA */
+    uint32_t a = 1, b = 0;
+    size_t zn = 0, o = 8;
+    for (int y = 0; y < SIDE; y++) {
+        unsigned char *row = raw + y * (SIDE * 4 + 1);
+        row[0] = 0;                                          /* filter: none */
+        for (int x = 0; x < SIDE; x++) {
+            uint32_t v = g_canvas[y * W + x];
+            row[1 + x * 4] = (unsigned char)v; row[2 + x * 4] = (unsigned char)(v >> 8); row[3 + x * 4] = (unsigned char)(v >> 16); row[4 + x * 4] = 255;
+        }
+    }
+    z[zn++] = 0x78; z[zn++] = 0x01;                          /* zlib, then stored blocks of at most 65535 bytes */
+    for (size_t at = 0; at < RAW; at += 65535) {
+        size_t k = RAW - at > 65535 ? 65535 : RAW - at;
+        z[zn++] = at + k >= RAW;
+        z[zn++] = (unsigned char)k; z[zn++] = (unsigned char)(k >> 8); z[zn++] = (unsigned char)~k; z[zn++] = (unsigned char)(~k >> 8);
+        memcpy(z + zn, raw + at, k);
+        zn += k;
+    }
+    for (size_t i = 0; i < RAW; i++) { a = (a + raw[i]) % 65521; b = (b + a) % 65521; }
+    z[zn++] = (unsigned char)(b >> 8); z[zn++] = (unsigned char)b; z[zn++] = (unsigned char)(a >> 8); z[zn++] = (unsigned char)a;
+    memcpy(png, "\x89PNG\r\n\x1a\n", 8);
+    o += png_chunk(png + o, "IHDR", head, sizeof head);
+    o += png_chunk(png + o, "IDAT", z, (uint32_t)zn);
+    o += png_chunk(png + o, "IEND", NULL, 0);
+    FILE *f = fopen(path, "wb");
+    if (!f) return 0;
+    int ok = fwrite(png, 1, o, f) == o;
+    fclose(f);
+    return ok;
+}
+/* A station that got no picture gets one: its initials on its genre's colour, as the web page makes them. */
+static void make_icon(const char *name, const char *genre) {
+    static const char *const ext[] = { ".png", ".jpg" };
+    char safe[256], path[600], ini[3] = "";
+    snprintf(safe, sizeof safe, "%s", name);
+    file_name(safe);
+    for (int e = 0; e < 2; e++) {
+        snprintf(path, sizeof path, "%s/%s%s", g_icons, safe, ext[e]);
+        FILE *f = fopen(path, "rb");
+        if (f) { fclose(f); return; }                        /* the player fetched its logo */
+    }
+    for (const char *p = name; *p && !ini[1]; p++) {         /* the first letter or digit of the first two words */
+        int al = (*p >= '0' && *p <= '9') || ((*p | 32) >= 'a' && (*p | 32) <= 'z'), start = p == name || p[-1] == ' ';
+        if (al && (start || (ini[0] && !ini[1] && !strchr(name, ' ') && p == name + 1))) ini[ini[0] ? 1 : 0] = (char)(*p >= 'a' && *p <= 'z' ? *p - 32 : *p);
+    }
+    if (!ini[0]) ini[0] = '?';
+    rrect(0, 0, 128, 128, 0, genre_rgb(genre), 255);
+    text(ini, (128 - (int)text_width(ini, 62)) / 2, 30, 62, NIGHT, 255);
+    snprintf(path, sizeof path, "%s/%s.png", g_icons, safe);
+    say(png_write(path) ? "made a picture for %s" : "could not write a picture for %s", name);
+}
+
 /* Fills the view from the player. Returns 1 when something on screen changed. */
 static int refresh(int force_list) {
     static view old;
@@ -573,7 +707,47 @@ static int refresh(int force_list) {
     }
     (void)force_list;
     int first = g_v.sel - g_v.sel % ROWS;
-    if (g_v.tab) {                                          /* the stations: every folder behind the first */
+    if (g_v.tab == 2 && !g_v.bview) {                       /* Browse: "Most popular" and the genres */
+        g_v.total = 17; g_v.cur = -1;
+        if (g_v.sel >= g_v.total) g_v.sel = g_v.total - 1;
+        g_v.first = first = g_v.sel - g_v.sel % ROWS;
+        g_v.nnames = 0;
+        for (int k = first; k < g_v.total && g_v.nnames < ROWS; k++, g_v.nnames++) {
+            snprintf(g_v.names[g_v.nnames], 256, "%s", k ? GENRES[k - 1] : "Most popular");
+            g_v.sub[g_v.nnames][0] = g_v.rgenre[g_v.nnames][0] = 0;
+        }
+    } else if (g_v.tab == 2) {                              /* Browse: the page of stations the player has from the directory */
+        int state = 2, off = -1;
+        g_v.nnames = 0; g_v.cur = -1;
+        if (player("found", r, sizeof r) > 0) {
+            char *nl = strchr(r, '\n');
+            sscanf(r, "%d %d", &state, &off);
+            if (off != g_v.boff) state = 0;                 /* still the answer for another page */
+            for (char *line = nl ? nl + 1 : NULL; state == 1 && line && *line && g_v.nnames < ROWS; line = nl ? nl + 1 : NULL, g_v.nnames++) {
+                nl = strchr(line, '\n');
+                if (nl) *nl = 0;
+                char *genre = strchr(line, '|'), *cc = genre ? strchr(genre + 1, '|') : NULL, *kbit = cc ? strchr(cc + 1, '|') : NULL;
+                if (genre) *genre++ = 0;
+                if (cc) *cc++ = 0;
+                if (kbit) *kbit++ = 0;
+                int k = kbit ? atoi(kbit) : 0, n = g_v.nnames;
+                char rate[24] = "";
+                if (k > 0) snprintf(rate, sizeof rate, "%d kbit/s", k);
+                snprintf(g_v.names[n], 256, "%s", line);
+                snprintf(g_v.rgenre[n], 24, "%s", genre ? genre : "");
+                snprintf(g_v.sub[n], 48, "%s%s%s%s%s", g_v.rgenre[n], g_v.rgenre[n][0] && cc && cc[0] ? " - " : "", cc ? cc : "",
+                         rate[0] && (g_v.rgenre[n][0] || (cc && cc[0])) ? " - " : "", rate);
+            }
+        }
+        g_v.bstate = state;
+        g_v.first = g_v.boff; g_v.total = g_v.boff + g_v.nnames;
+        if (g_v.sel < g_v.first) g_v.sel = g_v.first;
+        if (g_v.nnames && g_v.sel >= g_v.first + g_v.nnames) g_v.sel = g_v.first + g_v.nnames - 1;
+        if (g_addwatch && player("added", r, sizeof r) > 1 && r[0] != '0') {   /* the add is through: what came of it */
+            snprintf(g_v.bmsg, sizeof g_v.bmsg, "%s", r + 2);
+            g_addwatch = r[0] == '1' ? 2 : 0;               /* 2: added, its picture may have to be made */
+        }
+    } else if (g_v.tab) {                                   /* the stations: every folder behind the first */
         char genre[16][48];
         load_genres(genre);
         g_v.total = g_v.ncat > 1 ? g_v.ncat - 1 : 0;
@@ -812,7 +986,41 @@ int main(void) {
             if (g_v.web) {                                   /* the address panel: square or circle goes back, nothing else acts */
                 if (edge & (B_SQUARE | B_CIRCLE)) { g_v.web = 0; dirty = 1; }
                 edge = 0;
-            } else if (edge & B_SQUARE) { g_v.web = 1; dirty = 1; edge = 0; }
+            } else if ((edge & B_SQUARE) && !(g_v.tab == 2 && g_v.bview)) { g_v.web = 1; dirty = 1; edge = 0; }
+            if (g_v.tab == 2 && !g_v.onrow && !g_v.web) {    /* Browse */
+                if (g_v.bview) {                             /* a page of stations */
+                    int at = g_v.sel - g_v.first, page = 0, here = at >= 0 && at < g_v.nnames;
+                    if (edge & B_CIRCLE) { g_v.bview = 0; g_v.sel = g_v.bsel; g_v.nnames = 0; g_v.bmsg[0] = 0; dirty = 1; poll_at = 0; }
+                    if ((edge & B_CROSS) && here) {          /* add: the player tries it first, the answer comes with a later poll */
+                        snprintf(c, sizeof c, "add %d", at); player(c, NULL, 0);
+                        snprintf(g_addname, sizeof g_addname, "%s", g_v.names[at]);
+                        snprintf(g_addgenre, sizeof g_addgenre, "%s", g_v.rgenre[at]);
+                        snprintf(g_v.bmsg, sizeof g_v.bmsg, "Checking %s", g_addname);
+                        g_addwatch = 1; dirty = 1; poll_at = now - 1200;
+                    }
+                    if ((edge & B_SQUARE) && here) {
+                        snprintf(c, sizeof c, "try %d", at); player(c, NULL, 0);
+                        snprintf(g_v.bmsg, sizeof g_v.bmsg, "Listening to %s", g_v.names[at]);
+                        dirty = 1; poll_at = 0;
+                    }
+                    if ((edge & B_RIGHT) && g_v.nnames == ROWS) page = ROWS;
+                    if ((edge & B_LEFT) && g_v.boff >= ROWS) page = -ROWS;
+                    if (page) {
+                        g_v.boff += page; g_v.sel = g_v.boff; g_v.nnames = 0; g_v.bstate = 0;
+                        snprintf(c, sizeof c, "find %d %s", g_v.boff, g_v.btag); player(c, NULL, 0);
+                        dirty = 1; poll_at = now - 1200;
+                    }
+                    if ((edge & B_DOWN) && at + 1 < g_v.nnames) { g_v.sel++; dirty = 1; }
+                    if (edge & B_UP) { if (at > 0) g_v.sel--; else g_v.onrow = 1; dirty = 1; }
+                    edge &= ~(B_CIRCLE | B_CROSS | B_SQUARE | B_LEFT | B_RIGHT | B_UP | B_DOWN);
+                } else if (edge & B_CROSS) {                 /* a genre: its stations */
+                    g_v.bsel = g_v.sel;
+                    snprintf(g_v.btag, sizeof g_v.btag, "%s", g_v.sel ? GENRES[g_v.sel - 1] : "");
+                    g_v.bview = 1; g_v.boff = 0; g_v.sel = 0; g_v.nnames = 0; g_v.bstate = 0; g_v.bmsg[0] = 0;
+                    snprintf(c, sizeof c, "find 0 %s", g_v.btag); player(c, NULL, 0);
+                    edge &= ~B_CROSS; dirty = 1; poll_at = now - 1200;
+                }
+            }
             if (edge & B_CIRCLE) { open = want = 0; dirty = 1; }
             if (edge & (B_L2 | B_R2)) {                      /* the volume that counts where the player stands */
                 char r[64];
@@ -821,8 +1029,10 @@ int main(void) {
                 dirty = 1;
             }
             /* the other tab: one shoulder button alone (both together are the way out), or left / right on the tab row */
-            if (((edge & B_L1) && !(btn & B_R1)) || ((edge & B_R1) && !(btn & B_L1)) || (g_v.onrow && (edge & (B_LEFT | B_RIGHT)))) {
-                g_v.tab = !g_v.tab; g_v.sel = 0; g_v.nnames = 0;
+            int step = ((edge & B_R1) && !(btn & B_L1)) || (g_v.onrow && (edge & B_RIGHT)) ? 1 :
+                       ((edge & B_L1) && !(btn & B_R1)) || (g_v.onrow && (edge & B_LEFT)) ? 2 : 0;   /* R1 the next tab, L1 the one before */
+            if (step) {
+                g_v.tab = (g_v.tab + step) % 3; g_v.bview = 0; g_v.bmsg[0] = 0; g_v.sel = 0; g_v.nnames = 0;
                 refresh(1); g_v.sel = g_v.cur > 0 ? g_v.cur : 0;
                 dirty = 1; poll_at = 0;
             }
@@ -845,7 +1055,10 @@ int main(void) {
                 poll_at = 0;
             }
             if (edge & B_TRIANGLE) { player(g_v.paused ? "resume" : "pause", NULL, 0); poll_at = 0; }
-            if (dirty || now - poll_at > 1500) { poll_at = now; if (refresh(0)) dirty = 1; }
+            /* while the directory or an add is awaited, the player is asked more often */
+            uint64_t every = g_v.tab == 2 && g_v.bview && (g_v.bstate == 0 || g_addwatch == 1) ? 300 : 1500;
+            if (dirty || now - poll_at > every) { poll_at = now; if (refresh(0)) dirty = 1; }
+            if (g_addwatch == 2) { make_icon(g_addname, g_addgenre); g_addwatch = 0; dirty = 1; }
         }
 
         /* picture */

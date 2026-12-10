@@ -15,6 +15,8 @@
 //                         list F N ("<entries> <playing or -1>", then 8 entry names of folder F from N)
 //                         direct (on foot: go on through the PS5's own audio output, until a vehicle is entered) |
 //                         volstep N (the volume that counts right now, by N; answers "<1 on foot> <volume>")
+//                         and for the menu's station directory (vip_dir.h): find <offset> <tag> | found | add N |
+//                         added | try N (plays station N of the page without adding it)
 //   <data>/vipradio.txt   those two settings and the volume
 //   <data>/vipradio.log   one line per step
 //   TCP 9180              the web page (web.c)
@@ -51,6 +53,7 @@
 #include "../player/stream.h"
 #include "../player/radio_version.h"
 #include "../player/web.h"
+#include "vip_dir.h"
 #include "vip_game.h"
 #include "vip_label.h"
 #include "vip_icon.h"
@@ -73,7 +76,7 @@
 #define OUT_HIGH 8192                   /* frames queued for the direct output, about 0.17 s */
 
 struct ri_st { uint64_t mallocfn, ring; uint32_t wpos, rpos, target, clock; float gain; uint32_t have, lock, ver; };
-enum { C_NONE, C_NEXT, C_PREV, C_FOLDER, C_PLAY, C_STOP, C_RELOAD };
+enum { C_NONE, C_NEXT, C_PREV, C_FOLDER, C_PLAY, C_STOP, C_RELOAD, C_PREVIEW };
 
 static FILE *g_log;
 static void L(const char *fmt, ...) {
@@ -139,6 +142,7 @@ static uint64_t g_ring;
 static uint32_t g_w;
 static int g_volume = 70, g_paused, g_want_folder = -1, g_want_play = -1;
 static char g_title[200], g_label[192];
+static char g_preview[600];             /* "Name=address" of a directory station that is listened to without being added */
 static uint64_t g_played;               /* frames of the current entry handed to the game */
 static int g_dur_s, g_open_failed;      /* its length in seconds (0: a station, or unknown); the last open failed */
 static int g_foot_pause = 1;            /* a track waits while the player is on foot (a station always goes on) */
@@ -325,11 +329,12 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     int m = 0;
     /* On foot the radio is silent. The menu opening, or anything that asks for music, switches to the direct output. */
     if (g_on_foot && !g_direct && (!strncmp(c, "direct", 6) || !strncmp(c, "resume", 6) || !strncmp(c, "play ", 5) || !strncmp(c, "goto ", 5) ||
-                                    !strncmp(c, "cat ", 4) || !strncmp(c, "next", 4) || !strncmp(c, "prev", 4))) {
+                                    !strncmp(c, "cat ", 4) || !strncmp(c, "next", 4) || !strncmp(c, "prev", 4) || !strncmp(c, "try ", 4))) {
         g_direct = 1;
         g_paused = 0;
         L("direct: on foot, the PS5's own audio output takes over");
     }
+    if (!strncmp(c, "try ", 4)) return vip_dir_entry(atoi(c + 4), g_preview, sizeof g_preview) ? C_PREVIEW : C_NONE;
     if (!strncmp(c, "next", 4)) return C_NEXT;
     if (!strncmp(c, "prev", 4)) return C_PREV;
     if (!strncmp(c, "stop", 4)) return C_STOP;
@@ -371,6 +376,13 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         m = snprintf(a, sizeof a, "%d %d %d", (int)(g_played / 48000), g_dur_s,
                      !g_paused && (g_heard == 1 || (g_direct && g_on_foot && !g_game_paused)));
     else if (!strncmp(c, "opts", 4)) m = snprintf(a, sizeof a, "%s %d %d", g_foot_pause ? "pause" : "play", g_notify, g_foot_vol);
+    else if (!strncmp(c, "find ", 5)) {            /* "find <offset> <tag>": the tag may be missing or hold blanks */
+        const char *tag = strchr(c + 5, ' ');
+        vip_dir_find(tag ? tag + 1 : "", atoi(c + 5));
+        m = snprintf(a, sizeof a, "ok");
+    } else if (!strncmp(c, "found", 5)) m = vip_dir_found(a, sizeof a);
+    else if (!strncmp(c, "added", 5)) m = vip_dir_added(a, sizeof a);
+    else if (!strncmp(c, "add ", 4)) { vip_dir_add(atoi(c + 4)); m = snprintf(a, sizeof a, "ok"); }
     else if (!strncmp(c, "volstep ", 8)) {         /* on foot the direct output's own volume, else the radio's */
         int *v = g_on_foot ? &g_foot_vol : &g_volume, d = atoi(c + 8);
         *v = *v + d < 0 ? 0 : *v + d > 100 ? 100 : *v + d;
@@ -409,6 +421,7 @@ static int poll_cmd(void) {
     socklen_t fl = sizeof from;
     ssize_t n;
     int r = C_NONE;
+    if (vip_dir_changed()) load_list();           /* a station added from the menu: the list again, what plays goes on */
     if (g_pad_event) {                            /* a button in the radio wheel */
         int ev = g_pad_event;
         g_pad_event = 0;
@@ -579,6 +592,7 @@ int main(void) {
     vip_game_init(L);
     vip_icon_init(L);
     vip_out_init(L);
+    vip_dir_init(DATA, check_station, fetch_icon, L);
     mkdir(DATA "/icons", 0755);
     g_ctl = socket(AF_INET, SOCK_DGRAM, 0);
     a.sin_port = htons(9112);
@@ -593,9 +607,11 @@ int main(void) {
 
     for (int fails = 0;;) {
         if (!g_nt) { int c = poll_cmd(); if (c == C_STOP) break; if (c == C_RELOAD) load_list(); usleep(200000); continue; }
-        int live = g_fcur > 0;
-        int c = play(g_tracks[cur_index()], live);
+        int pv = g_preview[0] != 0, live = pv || g_fcur > 0;
+        int c = play(pv ? g_preview : g_tracks[cur_index()], live);
         struct folder *f = &g_f[g_fcur];
+        if (c == C_PREVIEW) continue;               /* (another) station to listen to */
+        if (pv) { g_preview[0] = 0; if (c == C_NONE) continue; }   /* it ended or did not open: back to what played before */
         if (c == C_STOP) break;
         if (c == C_RELOAD) { load_list(); continue; }
         if (c == C_FOLDER && g_want_folder >= 0) { g_fcur = g_want_folder; g_want_folder = -1; continue; }
