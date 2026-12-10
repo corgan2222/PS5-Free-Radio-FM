@@ -230,7 +230,8 @@ static void http_walk(const char *base, int depth, char **out, int *n, char *err
     page[0] = 0;
     long st = netfs_http_get(base, page, NF_PAGE);
     page[NF_PAGE - 1] = 0;
-    if (st != 200 && !depth) snprintf(err, ecap, "%s answered HTTP %ld", base, st);
+    if (st < 0 && !depth) snprintf(err, ecap, "%s cannot be reached from the PS5", base);
+    else if (st != 200 && !depth) snprintf(err, ecap, "%s answered HTTP %ld", base, st);
     for (const char *p = page; st == 200 && *n < NF_FILES && netfs_next_link(&p, href, sizeof href);) {
         int kind = netfs_link_kind(href);
         snprintf(full, sizeof full, "%s%s", base, href);
@@ -258,6 +259,12 @@ static int scan_locked(char *out, size_t cap) {
             http_walk(b, 0, files, &n, err, sizeof err);
         }
         qsort(files + before, (size_t)(n - before), sizeof *files, cmp);   /* each source in its own order, one after the other */
+        for (int k = before; k < n; k++) {                   /* a folder inside a folder that is a source too: each file once */
+            int dup = 0;
+            for (int j = 0; j < before && !dup; j++) dup = !strcmp(files[j], files[k]);
+            if (dup) { free(files[k]); files[k--] = files[--n]; }
+        }
+        qsort(files + before, (size_t)(n - before), sizeof *files, cmp);
         if (err[0] && o + 500 < cap) { if (nerr++) out[o++] = ','; o = jstr(out, o, cap, err); }
     }
     char p[300], tmp[320];

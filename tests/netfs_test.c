@@ -49,6 +49,8 @@ int main(int argc, char **argv) {
     assert(f && fgets(line, sizeof line, f) && !strcmp(line, "http://nas/music/01%20Intro.mp3\n"));
     assert(fgets(line, sizeof line, f) && !strcmp(line, "http://nas/music/Album%20One/a.mp3\n"));
     fclose(f);
+    assert(netfs_add("http://nas/music/Album%20One", "", "", out, sizeof out) > 0 && strstr(out, "\"files\":3"));   /* a folder inside the first: nothing twice */
+    assert(netfs_del(1, out, sizeof out) > 0 && strstr(out, "\"files\":3"));
     netfs_init(dir);                                                          /* the sources come back from the file */
     assert(netfs_sources(out, sizeof out) > 0 && strstr(out, "http://nas/music"));
     assert(netfs_del(0, out, sizeof out) > 0 && strstr(out, "\"files\":0"));
