@@ -3,7 +3,7 @@
 # Needs clang, python3 and either ld.lld + llvm-objcopy or GNU ld + objcopy.
 set -e
 cd "$(dirname "$0")"
-T=${TMPDIR:-/tmp}/vip_icon.$$
+T=${TMPDIR:-/tmp}/wheel_icon.$$
 mkdir -p "$T"
 clang -target x86_64-unknown-linux-gnu -Os -ffreestanding -fpie -fvisibility=hidden -mno-red-zone -mgeneral-regs-only \
   -fno-asynchronous-unwind-tables -fno-stack-protector -fno-builtin -fno-jump-tables -fcf-protection=none \

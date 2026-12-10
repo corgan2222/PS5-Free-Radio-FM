@@ -1,8 +1,8 @@
-// Host check of the directory answer's reading.  cc -DVIP_DIR_NO_NET -Isrc/vip -o t tests/vip_dir_test.c src/vip/vip_dir.c && ./t
+// Host check of the directory answer's reading.  cc -DDIR_NO_NET -Isrc/vip -o t tests/directory_test.c src/vip/directory.c && ./t
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "vip_dir.h"
+#include "directory.h"
 
 int main(void) {
     struct dir_row r[DIR_PAGE];
@@ -16,7 +16,7 @@ int main(void) {
         "{\"name\":\"ftp one\",\"url_resolved\":\"ftp://e.example/s\"},"
         "{\"name\":\"A name that is much longer than the forty bytes a station name may have in the list\",\"url_resolved\":\"http://f.example/s\","
         "\"favicon\":\"javascript:alert(1)\",\"tags\":\"a very long genre name indeed, second\",\"bitrate\":320}]";
-    int n = vip_dir_parse(json, r, DIR_PAGE);
+    int n = dir_parse(json, r, DIR_PAGE);
     assert(n == 3);
     /* the sign in front goes (a # would make the line a comment), = and | become blanks; the resolved address wins */
     assert(!strcmp(r[0].name, "TOP 100   DJ   Charts") && !strcmp(r[0].url, "https://b.example/stream?x={1}"));
@@ -25,11 +25,11 @@ int main(void) {
     assert(!strcmp(r[1].name, "Caf\xc3\xa9 \"Jazz\" \xe2\x80\x93 Radio") && !strcmp(r[1].url, "http://c.example/s") && !r[1].genre[0] && !r[1].icon[0]);
     /* too long: cut at 40 and 20 bytes; a picture address that is not http is dropped */
     assert(strlen(r[2].name) == 40 && strlen(r[2].genre) == 20 && !r[2].icon[0] && r[2].bitrate == 320);
-    assert(vip_dir_parse("no json at all", r, DIR_PAGE) == 0 && vip_dir_parse("[{\"name\":\"cut", r, DIR_PAGE) == 0);
-    assert(vip_dir_parse(json, r, 1) == 1);
+    assert(dir_parse("no json at all", r, DIR_PAGE) == 0 && dir_parse("[{\"name\":\"cut", r, DIR_PAGE) == 0);
+    assert(dir_parse(json, r, 1) == 1);
     int c[17];
     memset(c, 0, sizeof c);
-    vip_dir_parse_counts("[{\"name\":\"pop\",\"stationcount\":4123},{\"name\":\"techno pop\",\"stationcount\":7},"
+    dir_parse_counts("[{\"name\":\"pop\",\"stationcount\":4123},{\"name\":\"techno pop\",\"stationcount\":7},"
                          "{\"name\":\"techno\",\"stationcount\":1558},{\"name\":\"drum and bass\",\"stationcount\":301}]", c);
     assert(c[0] == 0 && c[1] == 1558 && c[4] == 301 && c[10] == 4123 && c[2] == 0);   /* only the exact names count */
     puts("ok");

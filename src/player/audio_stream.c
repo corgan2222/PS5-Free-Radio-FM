@@ -20,6 +20,7 @@
 #include "id3art.h"
 #include "m3u.h"
 #include "netfs.h"
+#include "radio_version.h"
 #include "soundcloud.h"
 
 #define RING_BYTES (128u * 1024)       /* about 8 s of a 128 kbit/s station */
@@ -30,8 +31,8 @@
 #define ERROR_MAX 200
 
 /* Shoutcast sends its status page instead of audio to an agent that calls itself Mozilla. */
-#define STATION_AGENT "gta6-free-radio-fm (internet radio player)"
-#define BROWSER_AGENT "Mozilla/5.0 (PlayStation 5) gta6-free-radio-fm"
+#define STATION_AGENT "Free-Radio-FM/" RADIO_VERSION " (internet radio player)"
+#define BROWSER_AGENT "Mozilla/5.0 (PlayStation 5) Free-Radio-FM/" RADIO_VERSION
 /* Public names are looked up over HTTPS: a PS5 set up for homebrew often has a DNS server that blocks or redirects
    names (Sony's, among others), and its own resolver gives no way around that. A name only the home network knows
    (url_host_is_local) cannot be found that way, so it goes to the system's resolver. */

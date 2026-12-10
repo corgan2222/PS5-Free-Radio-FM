@@ -1,5 +1,5 @@
-// Sound straight to the PS5's audio output (see vip_out.h). The thread is started once per game process, through a
-// one-shot jump at the game's text lookup, exactly as the wheel picture's hook is (vip_icon.c).
+// Sound straight to the PS5's audio output (see foot_audio.h). The thread is started once per game process, through a
+// one-shot jump at the game's text lookup, exactly as the wheel picture's hook is (wheel_icon.c).
 #include <stddef.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -8,12 +8,12 @@
 #include <ps5/mdbg.h>
 #include "out_block.h"
 #include "out_cave.h"
-#include "vip_out.h"
+#include "foot_audio.h"
 
 #define BASE 0x400000ULL
 #define OB (BASE + OB_RVA)
 
-static vip_log_fn L;
+static log_fn L;
 static pid_t g_pid = -1;
 static int g_s;                     /* 0 not asked for, 1 start requested (our jump is in), 2 runs, -1 off for this game */
 static int g_tries, g_on, g_said;
@@ -55,9 +55,9 @@ static void site_back(void) {       /* only when the jump is ours */
 }
 #define OFF(...) do { L(__VA_ARGS__); g_s = -1; return -1; } while (0)
 
-void vip_out_init(vip_log_fn log) { L = log; }
+void foot_audio_init(log_fn log) { L = log; }
 
-int vip_out_ready(pid_t pid) {
+int foot_audio_ready(pid_t pid) {
     long long now = now_ms();
     if (pid != g_pid) { g_pid = pid; g_s = 0; g_tries = 0; g_retry = 0; g_on = 0; g_said = 0; g_noport = 0; }
     if (g_pid <= 0) return 0;
@@ -130,7 +130,7 @@ int vip_out_ready(pid_t pid) {
     return 0;
 }
 
-long vip_out_fill(void) {
+long foot_audio_fill(void) {
     if (g_s != 2 || !rd(OB, &B, sizeof B) || B.magic != OB_MAGIC || !B.ring || B.port < 0) { g_on = 0; return -1; }
     if (!g_on || B.enable != 1) {                  /* first use, or the game cleared the block: from where the thread stands */
         uint32_t one = 1;
@@ -143,7 +143,7 @@ long vip_out_fill(void) {
     return (long)q;
 }
 
-void vip_out_write(const int16_t *frames, uint32_t n) {
+void foot_audio_write(const int16_t *frames, uint32_t n) {
     while (n) {
         uint32_t at = g_w & (OB_FRAMES - 1), k = OB_FRAMES - at < n ? OB_FRAMES - at : n;
         if (!wr(B.ring + (uint64_t)at * 4, frames, (size_t)k * 4)) { L("out: ring write failed"); g_on = 0; return; }

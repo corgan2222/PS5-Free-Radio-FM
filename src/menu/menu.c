@@ -1,4 +1,4 @@
-// radiomenu: the radio's in-game menu, drawn into the picture of a frame-generation mod through the block the mod
+// The radio's in-game menu, drawn into the picture of a frame-generation mod through the block the mod
 // shares with the radio (src/player/mvfg_bridge.h).
 //
 // The mod (ps5-mvfg with the bridge, see its native/m3b3/fmradio.inc) keeps a block in the game's memory with two
@@ -31,7 +31,7 @@
 //   Stations: square twice removes the marked station. Browse: the first row picks the country.
 //   Music: square the next view, All, Folders, Artists, Albums, Genres (groups, list, glist and goto with a group);
 //   in a grouped view cross opens a group and plays in it, circle goes back to the groups.
-//   /data/gta6-free-radio-fm/radiomenu.log     one line per step
+//   /data/gta6-free-radio-fm/menu.log     one line per step
 //
 // Host preview:  make preview  (builds build/menu-preview), then  build/menu-preview <covers dir> out.ppm
 //   (prints a hash of the menu's tiles). The card alone:  ./menu toast <dir with sample-cover.png> <out dir>
@@ -55,8 +55,8 @@
 #include "roboto_ttf.h"             /* build/, made by tools/embed.py from assets/Roboto-Medium.ttf */
 #include "../player/radio_version.h"
 #include "qr3.h"
-#include "../vip/vip_genres.h"
-#define GENRES VIP_GENRES
+#include "../vip/genres.h"
+#define GENRES RADIO_GENRES
 
 #define W 512
 #define H 1024
@@ -251,7 +251,7 @@ typedef struct {
     char pkey[ROWS][256];                                   /* Music: each row's picture (a group shows its first entry's) */
     int idx[ROWS];                                          /* Music in a group: each row's entry in the music folder */
 } view;
-/* The views of the Music tab; the player calls their kinds folder, artist, album, genre (MKINDS, vipradio.c). */
+/* The views of the Music tab; the player calls their kinds folder, artist, album, genre (MKINDS, player.c). */
 static const char *const MVIEWS[6] = { "All", "Folders", "Artists", "Albums", "Genres", "Playlists" };
 static view g_v;
 static pic g_now_pic, g_row_pic[ROWS];
@@ -954,7 +954,7 @@ static int refresh(int force_list) {
             int n = g_v.nnames, count = k ? g_v.counts[k - 1] : 0;
             g_v.sub[n][0] = g_v.rgenre[n][0] = g_v.rkey[n][0] = 0;
             if (!k) {
-                snprintf(g_v.names[n], 256, "Country: %s", VIP_COUNTRY[g_v.country][1]);
+                snprintf(g_v.names[n], 256, "Country: %s", RADIO_COUNTRY[g_v.country][1]);
                 snprintf(g_v.sub[n], 48, "Cross: the next country");
             } else {
                 snprintf(g_v.names[n], 256, "%s", k > 1 ? GENRES[k - 2] : "Most popular");
@@ -1277,7 +1277,8 @@ static int toast_step(uint64_t now, uint8_t *pic, struct mvfg_bridge *b, uint64_
 }
 
 int main(void) {
-    g_log = fopen(RADIO_DATA "/radiomenu.log", "w");
+    remove(RADIO_DATA "/radiomenu.log");          /* the log's name before 0.56 */
+    g_log = fopen(RADIO_DATA "/menu.log", "w");
     if (!stbtt_InitFont(&g_font, g_roboto_ttf, 0)) { say("font failed"); return 1; }
     tile_init();
     static uint8_t pic[MVFG_BUF_BYTES];
@@ -1287,7 +1288,7 @@ int main(void) {
     int open = 0, want = 0, have = 0, dirty = 0, fails = 0, told = 0;
     uint64_t repeat_at = 0;
     { FILE *o = fopen(RADIO_DATA "/menu.pid", "w"); if (o) { fprintf(o, "%ld\n", (long)getpid()); fclose(o); } }
-    say("radiomenu " RADIO_VERSION);
+    say("Free Radio FM menu " RADIO_VERSION);
     for (;;) {
         uint64_t now = now_ms();
         if (now - pid_at > 3000) {
@@ -1421,18 +1422,18 @@ int main(void) {
                     if (edge & B_UP) { if (at > 0) { g_v.sel--; dirty = 1; } else if (g_v.boff >= ROWS) { page = -ROWS; last = 1; } else { g_v.onrow = 1; dirty = 1; } }
                     if (page) {
                         g_v.boff += page; g_v.sel = g_v.boff + (last ? ROWS - 1 : 0); g_v.nnames = 0; g_v.bstate = 0;
-                        snprintf(c, sizeof c, "find %d %s %s", g_v.boff, g_v.country ? VIP_COUNTRY[g_v.country][0] : "-", g_v.btag); player(c, NULL, 0);
+                        snprintf(c, sizeof c, "find %d %s %s", g_v.boff, g_v.country ? RADIO_COUNTRY[g_v.country][0] : "-", g_v.btag); player(c, NULL, 0);
                         dirty = 1; poll_at = now - 1200;
                     }
                     edge &= ~(B_CIRCLE | B_CROSS | B_SQUARE | B_LEFT | B_RIGHT | B_UP | B_DOWN);
                 } else if ((edge & B_CROSS) && g_v.sel == 0) {   /* the first row: the next country */
-                    g_v.country = (g_v.country + 1) % VIP_COUNTRIES;
+                    g_v.country = (g_v.country + 1) % RADIO_COUNTRIES;
                     edge &= ~B_CROSS; dirty = 1; poll_at = 0;
                 } else if (edge & B_CROSS) {                 /* "Most popular" or a genre: its stations */
                     g_v.bsel = g_v.sel;
                     snprintf(g_v.btag, sizeof g_v.btag, "%s", g_v.sel > 1 ? GENRES[g_v.sel - 2] : "");
                     g_v.bview = 1; g_v.boff = 0; g_v.sel = 0; g_v.nnames = 0; g_v.bstate = 0; g_v.bmsg[0] = 0;
-                    snprintf(c, sizeof c, "find 0 %s %s", g_v.country ? VIP_COUNTRY[g_v.country][0] : "-", g_v.btag); player(c, NULL, 0);
+                    snprintf(c, sizeof c, "find 0 %s %s", g_v.country ? RADIO_COUNTRY[g_v.country][0] : "-", g_v.btag); player(c, NULL, 0);
                     edge &= ~B_CROSS; dirty = 1; poll_at = now - 1200;
                 }
             }

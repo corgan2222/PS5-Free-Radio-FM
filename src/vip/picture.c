@@ -1,6 +1,6 @@
-// Pictures for the radio wheel (see vip_pic.h).
-#include "vip_pic.h"
-#ifndef VIP_PIC_NO_FILES
+// Pictures for the radio wheel (see picture.h).
+#include "picture.h"
+#ifndef PIC_NO_FILES
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_JPEG
 #define STBI_ONLY_PNG
@@ -9,35 +9,35 @@
 #include "../third_party/stb_image.h"
 #endif
 
-void vip_pic_scale(const unsigned char *src, int w, int h, unsigned char out[VIP_PIC_BYTES]) {
-    for (int y = 0; y < VIP_PIC_SIDE; y++) {
-        int y0 = y * h / VIP_PIC_SIDE, y1 = (y + 1) * h / VIP_PIC_SIDE;
+void pic_scale(const unsigned char *src, int w, int h, unsigned char out[PIC_BYTES]) {
+    for (int y = 0; y < PIC_SIDE; y++) {
+        int y0 = y * h / PIC_SIDE, y1 = (y + 1) * h / PIC_SIDE;
         if (y1 <= y0) y1 = y0 + 1;                 /* a source smaller than the target: the nearest pixel */
-        for (int x = 0; x < VIP_PIC_SIDE; x++) {
-            int x0 = x * w / VIP_PIC_SIDE, x1 = (x + 1) * w / VIP_PIC_SIDE;
+        for (int x = 0; x < PIC_SIDE; x++) {
+            int x0 = x * w / PIC_SIDE, x1 = (x + 1) * w / PIC_SIDE;
             if (x1 <= x0) x1 = x0 + 1;
             unsigned sum[4] = { 0, 0, 0, 0 }, n = (unsigned)((y1 - y0) * (x1 - x0));
             for (int sy = y0; sy < y1; sy++)
                 for (int sx = x0; sx < x1; sx++)
                     for (int c = 0; c < 4; c++) sum[c] += src[((long)sy * w + sx) * 4 + c];
-            for (int c = 0; c < 4; c++) out[(y * VIP_PIC_SIDE + x) * 4 + c] = (unsigned char)(sum[c] / n);
+            for (int c = 0; c < 4; c++) out[(y * PIC_SIDE + x) * 4 + c] = (unsigned char)(sum[c] / n);
         }
     }
 }
 
-#ifndef VIP_PIC_NO_FILES
-int vip_pic_load(const char *path, unsigned char out[VIP_PIC_BYTES]) {
+#ifndef PIC_NO_FILES
+int pic_load(const char *path, unsigned char out[PIC_BYTES]) {
     int w = 0, h = 0, n = 0;
     unsigned char *px = stbi_load(path, &w, &h, &n, 4);
     if (!px) return 0;
     int ok = w > 0 && h > 0 && w <= 4096 && h <= 4096;
-    if (ok) vip_pic_scale(px, w, h, out);
+    if (ok) pic_scale(px, w, h, out);
     stbi_image_free(px);
     return ok;
 }
 #endif
 
-#ifndef VIP_PIC_NO_FILES
+#ifndef PIC_NO_FILES
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,7 +57,7 @@ static void pic_chunk(FILE *f, const char *type, const unsigned char *d, size_t 
     b[0] = (unsigned char)(c >> 24); b[1] = (unsigned char)(c >> 16); b[2] = (unsigned char)(c >> 8); b[3] = (unsigned char)c;
     fwrite(b, 1, 4, f);
 }
-int vip_pic_png(const char *path, const unsigned char *rgb, int w, int h) {
+int pic_png(const char *path, const unsigned char *rgb, int w, int h) {
     size_t row = (size_t)w * 3 + 1, raw = row * (size_t)h, zn = 0;
     unsigned char *z = malloc(raw + raw / 65535 * 5 + 16), head[13] = { (unsigned char)(w >> 24), (unsigned char)(w >> 16), (unsigned char)(w >> 8), (unsigned char)w,
         (unsigned char)(h >> 24), (unsigned char)(h >> 16), (unsigned char)(h >> 8), (unsigned char)h, 8, 2, 0, 0, 0 };   /* 8 bits, RGB */
@@ -84,7 +84,7 @@ int vip_pic_png(const char *path, const unsigned char *rgb, int w, int h) {
     free(z);
     return fclose(f) == 0;
 }
-int vip_pic_store(const char *base, const unsigned char *data, unsigned long len) {
+int pic_store(const char *base, const unsigned char *data, unsigned long len) {
     enum { KEEP_BYTES = 300000, KEEP_SIDE = 1024, SMALL = 256, MAX_SIDE = 5000 };
     char path[800], other[800];
     int w = 0, h = 0, n = 0, png = len > 4 && !memcmp(data, "\x89PNG", 4), ok = 0;
@@ -114,7 +114,7 @@ int vip_pic_store(const char *base, const unsigned char *data, unsigned long len
                 for (int c = 0; c < 3; c++) out[(y * tw + x) * 3 + c] = (unsigned char)(sum[c] / cnt);
             }
         }
-        if (px && out) ok = vip_pic_png(path, out, tw, th);
+        if (px && out) ok = pic_png(path, out, tw, th);
         if (px) stbi_image_free(px);
         free(out);
     }
@@ -123,12 +123,12 @@ int vip_pic_store(const char *base, const unsigned char *data, unsigned long len
 }
 #endif
 
-void vip_pic_default(unsigned char out[VIP_PIC_BYTES]) {
+void pic_default(unsigned char out[PIC_BYTES]) {
     static const unsigned char top[3] = { 0x2A, 0x0F, 0x52 }, bottom[3] = { 0xFF, 0x4F, 0x8B };
-    for (int y = 0; y < VIP_PIC_SIDE; y++)
-        for (int x = 0; x < VIP_PIC_SIDE; x++) {
-            unsigned char *p = out + (y * VIP_PIC_SIDE + x) * 4;
-            for (int c = 0; c < 3; c++) p[c] = (unsigned char)(top[c] + (bottom[c] - top[c]) * y / (VIP_PIC_SIDE - 1));
+    for (int y = 0; y < PIC_SIDE; y++)
+        for (int x = 0; x < PIC_SIDE; x++) {
+            unsigned char *p = out + (y * PIC_SIDE + x) * 4;
+            for (int c = 0; c < 3; c++) p[c] = (unsigned char)(top[c] + (bottom[c] - top[c]) * y / (PIC_SIDE - 1));
             p[3] = 255;
         }
 }

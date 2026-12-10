@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <time.h>
 
-static size_t vip_json_text(char *out, size_t o, size_t cap, const char *s) {
+static size_t notify_json_text(char *out, size_t o, size_t cap, const char *s) {
     for (; *s && o + 3 < cap; s++) {
         unsigned char c = (unsigned char)*s;
         if (c == '"' || c == '\\') { out[o++] = '\\'; out[o++] = (char)c; }
@@ -18,7 +18,7 @@ static size_t vip_json_text(char *out, size_t o, size_t cap, const char *s) {
 }
 
 /* `icon`: a picture as the system UI names it (/user/data/..., readable by all), or "" for none. Returns 0 when sent. */
-static int vip_notify(const char *title, const char *body, const char *icon) {
+static int notify_send(const char *title, const char *body, const char *icon) {
     typedef int (*send_fn)(int user, bool logged, const char *payload);
     static send_fn send;
     static int tried;
@@ -33,15 +33,15 @@ static int vip_notify(const char *title, const char *body, const char *icon) {
                                 "\"useCaseId\":\"IDC\",\"toastOverwriteType\":\"No\",\"isImmediate\":true,\"priority\":100,\"viewData\":{");
     if (icon[0]) {
         o += (size_t)snprintf(p + o, sizeof p - o, "\"icon\":{\"type\":\"Url\",\"parameters\":{\"url\":\"");
-        o = vip_json_text(p, o, sizeof p - 400, icon);
+        o = notify_json_text(p, o, sizeof p - 400, icon);
         o += (size_t)snprintf(p + o, sizeof p - o, "\"}},");
     }
     o += (size_t)snprintf(p + o, sizeof p - o, "\"message\":{\"body\":\"");
-    o = vip_json_text(p, o, sizeof p - 300, title);
+    o = notify_json_text(p, o, sizeof p - 300, title);
     o += (size_t)snprintf(p + o, sizeof p - o, "\"},\"subMessage\":{\"body\":\"");
-    o = vip_json_text(p, o, sizeof p - 200, body);
+    o = notify_json_text(p, o, sizeof p - 200, body);
     o += (size_t)snprintf(p + o, sizeof p - o, "\"}},\"platformViews\":{\"previewDisabled\":{\"viewData\":{\"message\":{\"body\":\"");
-    o = vip_json_text(p, o, sizeof p - 60, title);
+    o = notify_json_text(p, o, sizeof p - 60, title);
     snprintf(p + o, sizeof p - o, "\"}}}}},\"localNotificationId\":\"%ld\"}", (long)time(NULL));
     return send(0xFE, true, p);
 }

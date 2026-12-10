@@ -17,8 +17,8 @@
 #include "ri_cave.h"
 #include "txt_cave.h"
 #include "icon_cave.h"
-#include "vip_game.h"
-#include "vip_label.h"
+#include "game_hook.h"
+#include "label.h"
 
 #define BASE 0x400000ULL
 #define RI_ST 0xE7C6E00ULL          /* the state block (struct RS in cave/ri.c), 0x80 bytes cleared */
@@ -42,7 +42,7 @@
 #define TXT_A 0xE7C6D80ULL
 #define TXT_B 0xE7C6E80ULL
 
-static vip_log_fn L;
+static log_fn L;
 static pid_t g_pid = -1;
 static int g_state;                 /* 0 not tried, 1 installed, -1 refused for this game */
 static uint64_t g_station;
@@ -161,7 +161,7 @@ static uint64_t unlock(uint64_t obj) {
     return st;
 }
 
-void vip_game_init(vip_log_fn log) { L = log; }
+void game_init(log_fn log) { L = log; }
 
 /* 1 when `o` is the station's text object: the class, and a string that is the hidden station's own name or one of
    our two buffers. Only then is it written to. */
@@ -239,17 +239,17 @@ static void blank_step(void) {
     L("game: the hidden station's own track line is off");
 }
 
-void vip_game_label(const char *label) {
-    static char last[VIP_WHEEL_CAP];
+void game_label(const char *label) {
+    static char last[WHEEL_CAP];
     static pid_t for_pid;
-    char t[VIP_WHEEL_CAP], now[VIP_WHEEL_CAP];
+    char t[WHEEL_CAP], now[WHEEL_CAP];
     uint64_t str = 0, a = BASE + TXT_A, b = BASE + TXT_B;
     if (g_pid <= 0 || !g_station) return;
     if (for_pid != g_pid) { for_pid = g_pid; last[0] = 0; g_txt = TXT_OBJ; g_cap = 0; g_blank = 0; }
     blank_step();
     if (!text_ok(g_txt, &str)) { capture_step(); return; }
     int mine = str == a || str == b;
-    vip_wheel_text(t, label);
+    wheel_text(t, label);
     size_t l = strlen(last) + 1;                  /* something wrote over our text: again */
     if (mine && last[0] && (!rd(str, now, l) || memcmp(now, last, l))) last[0] = 0;
     if (!strcmp(t, last)) return;
@@ -259,10 +259,10 @@ void vip_game_label(const char *label) {
     memcpy(last, t, sizeof last);
     L("game: wheel text \"%s\"", t);
 }
-uint64_t vip_game_station(void) { return g_station; }
-uint32_t vip_game_flags(void) { uint32_t f = 0; return g_pid > 0 && rd(BASE + 0xADB71ACULL, &f, 4) ? f : 0; }
+uint64_t game_station(void) { return g_station; }
+uint32_t game_flags(void) { uint32_t f = 0; return g_pid > 0 && rd(BASE + 0xADB71ACULL, &f, 4) ? f : 0; }
 
-int vip_game_heard(int *on_foot) {
+int game_heard(int *on_foot) {
     uint64_t obj = 0, veh = 0, cur = 0;
     unsigned char on = 0;
     *on_foot = 0;
@@ -272,7 +272,7 @@ int vip_game_heard(int *on_foot) {
     return veh && cur == g_station && on == 1;
 }
 
-void vip_game_tick(pid_t pid, double now) {
+void game_tick(pid_t pid, double now) {
     if (pid != g_pid) { g_pid = pid; g_state = 0; g_station = 0; g_stable_since = 0; g_stable_obj = 0; }
     if (g_pid <= 0 || g_state < 0) return;
     /* wait until the game has built its radio: the list as it is in this version, unchanged for 10 s */

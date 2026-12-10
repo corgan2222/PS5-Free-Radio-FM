@@ -17,7 +17,7 @@
 #include <ps5/mdbg.h>
 #include "icon_cave.h"
 #include "txt_cave.h"
-#include "vip_icon.h"
+#include "wheel_icon.h"
 
 #define BASE 0x400000ULL
 #define RADIO_OBJ 0xDCEC6C0ULL      /* pointer to the radio object */
@@ -25,7 +25,7 @@
 #define O_WHEEL 0x964               /* how many of them are on the wheel */
 #define ST_ASSET 0x368
 #define HIDDEN_HASH 0xFD094486u     /* our station */
-#define ICON_DONOR 0x914C61B6u      /* the station whose icon key ours carries (vip_game.c, unlock) */
+#define ICON_DONOR 0x914C61B6u      /* the station whose icon key ours carries (game_hook.c, unlock) */
 #define HAL_A 0xAF8D9F0ULL          /* data pointers to the two UI HALs; HAL +0x9E80 = texture manager */
 #define HAL_B 0xAF8D9F8ULL
 #define TM_VT 0xA3E59A8ULL          /* texture manager vtable */
@@ -37,7 +37,7 @@
 
 enum { S_OFF = -1, S_START, S_IMG_ARM, S_IMG_WAIT, S_FILL, S_TEX_ARM, S_TEX_WAIT, S_PIN, S_PICK, S_LIVE };
 
-static vip_log_fn L;
+static log_fn L;
 static pid_t g_pid = -1;
 static int g_s;                     /* S_* */
 static long long g_t;               /* when the current state began, ms */
@@ -103,7 +103,7 @@ static uint64_t fnv(const unsigned char *p, size_t n) {
     return h;
 }
 
-/* The icon key the wheel asks for our station: the donor's, once vip_game.c has copied it into our entry. 0 = not
+/* The icon key the wheel asks for our station: the donor's, once game_hook.c has copied it into our entry. 0 = not
    (yet). The donor itself must not be on the wheel, or both stations would show our picture; that sets *bad. */
 static uint64_t icon_key(int *bad) {
     static uint64_t list[64];
@@ -397,9 +397,9 @@ static void live(const unsigned char *rgba, unsigned version) {
     }
 }
 
-void vip_icon_init(vip_log_fn log) { L = log; }
+void wheel_icon_init(log_fn log) { L = log; }
 
-void vip_icon_tick(pid_t pid, uint64_t station, const unsigned char *rgba, unsigned version) {
+void wheel_icon_tick(pid_t pid, uint64_t station, const unsigned char *rgba, unsigned version) {
     if (pid != g_pid) { g_pid = pid; go(S_START); g_key = g_img = g_tex = g_grc = g_hash = 0; g_ver = 0; g_px_said = g_cleared = 0; g_t_log = 0; g_px_row = -1; g_tries = 0; g_wait_until = 0; }
     if (g_pid <= 0 || !station || g_s == S_OFF) return;
     switch (g_s) {

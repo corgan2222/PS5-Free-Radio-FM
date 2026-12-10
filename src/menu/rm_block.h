@@ -1,4 +1,4 @@
-/* rm_block.h - the block between radiomenu (a payload) and its copy thread inside the game (cave/rmcopy.c).
+/* rm_block.h - the block between the menu (a payload) and its copy thread inside the game (cave/rmcopy.c).
  * It lives in the tail of the game's .bss at RVA 0xE7C6500 (RB_RVA), 0x100 bytes reserved. The game clears parts of
  * that tail now and then: the thread keeps everything it needs on its own stack and writes its fields again when it
  * finds them cleared; the payload writes its request again when a request goes unanswered.

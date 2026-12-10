@@ -38,7 +38,7 @@ typedef short s16;
 #define OUT_BUFFERS 0x28                 /* u64 in the output object: base of the mixer channel buffers */
 #define CHANNEL_STRIDE 0x400u            /* one channel buffer: 256 floats */
 
-/* Shared with the player (struct ri_st in vipradio.c); the player clears 0x80 bytes before first use. */
+/* Shared with the player (struct ri_st in player.c); the player clears 0x80 bytes before first use. */
 struct hook_state {
     u64 alloc;          /* +0x00 player: the game's malloc */
     u64 ring;           /* +0x08 hook: MIX_BLOCK_BYTES scratch, then RING_FRAMES frames */

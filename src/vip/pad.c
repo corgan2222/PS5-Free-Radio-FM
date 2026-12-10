@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <ps5/mdbg.h>
-#include "vip_game.h"
+#include "game_hook.h"
 
 #define BASE 0x400000ULL
 /* u32: L2 0x1, R2 0x2, L3 0x200, right 0x2000, left 0x8000 are measured; they follow the bit order of the PS3 pad, from
@@ -67,25 +67,25 @@ static int wheel_on_ours(uint64_t station) {
 }
 
 /* Call every 50 ms. `heard`: our music is the player's to control (our station in the vehicle, or the direct output
-   on foot, playing or paused). Returns VIP_PAD_*. */
-int vip_pad_poll(pid_t pid, uint64_t station, int heard, long long now_ms) {
+   on foot, playing or paused). Returns PAD_*. */
+int pad_poll(pid_t pid, uint64_t station, int heard, long long now_ms) {
     static long long wheel_seen, lock_until, up_since;
     static uint32_t trig;
     static int trig_n, trig_done, trig_in;
     uint32_t h = 0;
-    int ev = VIP_PAD_NONE;
+    int ev = PAD_NONE;
     if (pid != g_pid) { g_pid = pid; g_wheel_cb = 0; g_last = 0; }
     if (!heard || !rd(BASE + PAD0_HELD, &h, 4)) { g_last = 0; return ev; }
     int open = wheel_on_ours(station);
     if (open) wheel_seen = now_ms;
     int in_wheel = wheel_seen && now_ms - wheel_seen <= 300;
     if (in_wheel) {
-        if ((h & 0x200) && !(g_last & 0x200)) ev = VIP_PAD_FOLDER;
+        if ((h & 0x200) && !(g_last & 0x200)) ev = PAD_FOLDER;
     } else {
         int st = (h & STICK) != 0, was = (g_last & STICK) != 0;      /* a stick held, and a direction with it */
-        if (st && (h & 0x2000) && !(was && (g_last & 0x2000))) ev = VIP_PAD_NEXT;
-        if (st && (h & 0x8000) && !(was && (g_last & 0x8000))) ev = VIP_PAD_PREV;
-        if (st && (h & 0x4000) && !(was && (g_last & 0x4000))) ev = VIP_PAD_PAUSE;
+        if (st && (h & 0x2000) && !(was && (g_last & 0x2000))) ev = PAD_NEXT;
+        if (st && (h & 0x8000) && !(was && (g_last & 0x8000))) ev = PAD_PREV;
+        if (st && (h & 0x4000) && !(was && (g_last & 0x4000))) ev = PAD_PAUSE;
     }
     /* R2 / L2: a press is one trigger held for two polls, or a quick tap already released. After a skip both
        triggers must be up for 150 ms (analog flicker gave pairs), and 400 ms pass between skips. */
@@ -102,7 +102,7 @@ int vip_pad_poll(pid_t pid, uint64_t station, int heard, long long now_ms) {
         trig_n = 0;
     }
     if (fire && now_ms >= lock_until && trig_in) {
-        ev = which == 2 ? VIP_PAD_NEXT : VIP_PAD_PREV;
+        ev = which == 2 ? PAD_NEXT : PAD_PREV;
         lock_until = now_ms + 400;
         trig_done = 1;
     }

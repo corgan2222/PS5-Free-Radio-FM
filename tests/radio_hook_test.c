@@ -2,7 +2,7 @@
  *
  * The hook is included as plain C. The game around it is faked: the original GenerateFrame, the audio globals with
  * the mixer tick, the output object with the channel buffers, the game's malloc and a wave player object. The player
- * side is modelled the way vipradio.c drives it (ri_fill, ri_write, ri_flush, put_gain): it only ever touches the
+ * side is modelled the way player.c drives it (ri_fill, ri_write, ri_flush, put_gain): it only ever touches the
  * shared state through its byte offsets, so the test checks the contract, not the hook's own struct.
  *
  *   clang -Wall -Wextra -g -fsanitize=address,undefined -o /tmp/t tests/radio_hook_test.c && /tmp/t
@@ -20,7 +20,7 @@
 #endif
 #include HOOK_SRC
 
-/* The contract, as the player sees it (vipradio.c, vip_game.c). */
+/* The contract, as the player sees it (player.c, game_hook.c). */
 #define C_MAGIC 0x44415249u
 #define C_NFR 65536u
 #define C_BLK 0xC00u
@@ -89,7 +89,7 @@ static void wp_init(struct wave_player *w, uint16_t sound_id, uint16_t channels,
 }
 static unsigned char call(struct wave_player *w) { return radio_hook_frame(w->raw); }
 
-/* --- the player side, as vipradio.c does it --- */
+/* --- the player side, as player.c does it --- */
 static uint32_t player_w;
 static int16_t pcm_l(uint32_t n) { return (int16_t)(n * 7u - 900u); }
 static int16_t pcm_r(uint32_t n) { return (int16_t)(0u - n * 3u); }
@@ -103,7 +103,7 @@ static void player_write(uint32_t count) {         /* frame number n carries pcm
 }
 static void player_jump(uint32_t pos) { player_w = pos; *st32(O_WPOS) = pos; *st32(O_RPOS) = pos; }
 
-static void fresh_state(void) {                    /* what vip_game.c install() writes */
+static void fresh_state(void) {                    /* what game_hook.c install() writes */
     memset(&hook_state, 0, sizeof hook_state);
     *st32(O_TARGET) = 0xFFFF;
     set_gain(1.0f / 32768.0f);

@@ -1,7 +1,7 @@
-// vipradio: internet radio and SoundCloud on a station of its own in the radio wheel (GTA VI, PPSA38500 01.002.001).
+// The radio player: internet radio, SoundCloud and music files on a station of its own in the radio wheel (GTA VI, PPSA38500 01.002.001).
 //
 // The game's own wave player plays, for one station, what sits in a ring of PCM in game memory (the technique of
-// VI-Patch's radio inject). vip_game.c puts the hook and the station into the running game; this file fills the ring
+// VI-Patch's radio inject). game_hook.c puts the hook and the station into the running game; this file fills the ring
 // from streams.
 //
 //   Anywhere: R3 (or L3) + D-pad right / left = next / previous entry, + D-pad down = pause / resume.
@@ -9,8 +9,8 @@
 //     folder 0            "SoundCloud": the tracks in <data>/soundcloud.list
 //     folders 1..15       one per line of <data>/stations.txt
 //   UDP 127.0.0.1:9182    lock: one copy at a time; a new copy asks the old one to stop
-//   UDP 9181              control: next | prev | folder N | pause | resume | stop | vol N | status,
-//                         and for the web page: mode | cats | names N | play N | cat N | goto F N | rescan | time |
+//   UDP 127.0.0.1:9181    control, for the web page and the menu on the PS5 itself: next | prev | folder N | pause |
+//                         resume | stop | vol N | fvol N | status | cats | play N | cat N | goto F N | rescan | time |
 //                         opts ("<foot> <notify> <foot volume> <shuffle>") | foot pause|play (what a track does
 //                         while the player is on foot) | notify on|off | shuffle on|off (SoundCloud and Music: next
 //                         is a random other entry of the play scope; prev goes back through what played) |
@@ -24,12 +24,12 @@
 //                         lines "index<TAB>name<TAB>folder" from N; index: the entry's in the music folder) |
 //                         direct (on foot: go on through the PS5's own audio output, until a vehicle is entered) |
 //                         volstep N (the volume that counts right now, by N; answers "<1 on foot> <volume>")
-//                         and for the menu's station directory (vip_dir.h): find <offset> <country or -> <tag> |
+//                         and for the menu's station directory (directory.h): find <offset> <country or -> <tag> |
 //                         found | counts | add N | added | try N (plays station N of the page without adding
 //                         it) | del N (takes station N out of stations.txt)
-//   <data>/vipradio.txt   those settings, the volume, and what played last (it starts with that)
+//   <data>/settings.txt   those settings, the volume, and what played last (it starts with that)
 //   <data>/music.list     the music folder for the web page, see music.h
-//   <data>/vipradio.log   one line per step
+//   <data>/player.log     one line per step
 //   TCP 9180              the web page (web.c)
 //
 // It writes to game memory only where the radio's state block carries its magic number: small pieces of ordinary
@@ -63,13 +63,13 @@
 #include "../player/mvfg_bridge.h"
 #include "../player/radio_version.h"
 #include "../player/web.h"
-#include "vip_dir.h"
-#include "vip_game.h"
-#include "vip_label.h"
-#include "vip_icon.h"
-#include "vip_notify.h"
-#include "vip_out.h"
-#include "vip_pic.h"
+#include "directory.h"
+#include "game_hook.h"
+#include "label.h"
+#include "wheel_icon.h"
+#include "notify.h"
+#include "foot_audio.h"
+#include "picture.h"
 #include "music.h"
 #include "netfs.h"
 #include "dlna.h"
@@ -92,6 +92,8 @@
 #define MAX_TRACKS 4096
 #define OUT_HIGH 8192                   /* frames queued for the direct output, about 0.17 s */
 
+/* The state block shared with the hook (cave/radio_hook.c). clock (the hook's last tick), have (unused) and lock (the
+   hook's allocation claim) are here for the layout only; the player does not read them. */
 struct ri_st { uint64_t mallocfn, ring; uint32_t wpos, rpos, target, clock; float gain; uint32_t have, lock, ver; };
 enum { C_NONE, C_NEXT, C_PREV, C_FOLDER, C_PLAY, C_STOP, C_RELOAD, C_PREVIEW };
 
@@ -255,7 +257,7 @@ static void music_art_link(void) {
                     netfs_tags_put(e, ar, al, ge);
                     tagged = 1;
                 }
-                if (!pic && id3_picture(buf, need, &img, &len)) done = vip_pic_store(base, img, len);
+                if (!pic && id3_picture(buf, need, &img, &len)) done = pic_store(base, img, len);
             }
         }
         fclose(in);
@@ -263,7 +265,7 @@ static void music_art_link(void) {
         if (!tagged) netfs_tags_put(e, "", "", "");   /* no tag: known as one without */
         if (pic) continue;
         if (!done && has && (in = fopen(art, "rb"))) {
-            if ((buf = malloc(ART_MAX)) && (len = fread(buf, 1, ART_MAX, in)) > 0) vip_pic_store(base, buf, len);
+            if ((buf = malloc(ART_MAX)) && (len = fread(buf, 1, ART_MAX, in)) > 0) pic_store(base, buf, len);
             fclose(in);
             free(buf);
         }
@@ -415,7 +417,7 @@ static int step_pos(int back) {
 }
 static int is_live(int f) { return f > 0 && f != g_music; }   /* a station; the other folders hold tracks */
 
-// ---------------- the game: VI-Patch's ring ----------------
+// ---------------- the game: the ring the hook reads ----------------
 static pid_t g_pid = -1;
 static uint64_t g_ring;
 static uint32_t g_w;
@@ -433,10 +435,12 @@ static int g_notify = 1, g_note_pending;   /* a PS5 message for every new title,
 static char g_last_folder[64], g_last_track[256];   /* what played last: the folder's name and, for SoundCloud, the track's */
 static int g_offline;                   /* two opens failed and a plain request to the internet too */
 
+static void opts_save(void);
 static void opts_load(void) {
     char l[400];
-    int v;
-    FILE *f = fopen(DATA "/vipradio.txt", "r");
+    int v, old = 0;
+    FILE *f = fopen(DATA "/settings.txt", "r");
+    if (!f && (f = fopen(DATA "/vipradio.txt", "r"))) old = 1;   /* the file's name before 0.56 */
     while (f && fgets(l, sizeof l, f)) {
         if (sscanf(l, "foot_pause=%d", &v) == 1) g_foot_pause = !!v;
         if (sscanf(l, "notify=%d", &v) == 1) g_notify = !!v;
@@ -448,9 +452,10 @@ static void opts_load(void) {
         if (!strncmp(l, "last_track=", 11)) snprintf(g_last_track, sizeof g_last_track, "%s", l + 11);
     }
     if (f) fclose(f);
+    if (old) { opts_save(); if (!access(DATA "/settings.txt", F_OK)) remove(DATA "/vipradio.txt"); }   /* from now on the new name */
 }
 static void opts_save(void) {
-    FILE *f = fopen(DATA "/vipradio.txt", "w");
+    FILE *f = fopen(DATA "/settings.txt", "w");
     if (f) {
         fprintf(f, "foot_pause=%d\nnotify=%d\nshuffle=%d\nvolume=%d\nfoot_volume=%d\nlast_folder=%s\nlast_track=%s\n", g_foot_pause, g_notify,
                 g_shuffle, g_volume, g_foot_vol, g_last_folder, g_last_track);
@@ -487,14 +492,14 @@ static int wr(uint64_t a, const void *i, size_t n) {
 }
 
 static int g_on_foot, g_heard = -1;     /* from the game, four times a second */
-static int g_pad_event;                 /* VIP_PAD_* waiting for poll_cmd */
+static int g_pad_event;                 /* PAD_* waiting for poll_cmd */
 /* Silent while the player is on foot: the game keeps a parked car's radio audible, here it stops. */
 static void put_gain(void) { float g = g_on_foot ? 0.0f : (float)g_volume / 100.0f / 32768.0f; if (g_ring) wr(RI_STATE + 0x20, &g, 4); }
 static void put_label(void) { if (g_ring) wr(RI_TITLE, g_label, strlen(g_label) + 1); }
 
 /* The picture the wheel shows for our station: a track's cover, a station's own file <data>/icons/<name>.jpg or
    .png, else a plain tile. */
-static unsigned char g_pic[VIP_PIC_BYTES];
+static unsigned char g_pic[PIC_BYTES];
 static unsigned g_pic_ver;
 /* A station's or track's name as a file name: the signs a path cannot hold become _ (the web page and the menu do
    the same). */
@@ -507,12 +512,12 @@ static void set_pic(const char *entry) {
     char path[400], name[256];
     file_name(name, sizeof name, entry);
     snprintf(path, sizeof path, g_fcur == g_music ? DATA "/mcovers/%s.jpg" : !is_live(g_fcur) ? DATA "/covers/%s.jpg" : DATA "/icons/%s.jpg", name);
-    int ok = vip_pic_load(path, g_pic);
+    int ok = pic_load(path, g_pic);
     if (!ok && (is_live(g_fcur) || g_fcur == g_music)) {
         snprintf(path, sizeof path, g_fcur == g_music ? DATA "/mcovers/%s.png" : DATA "/icons/%s.png", name);
-        ok = vip_pic_load(path, g_pic);
+        ok = pic_load(path, g_pic);
     }
-    if (!ok) vip_pic_default(g_pic);
+    if (!ok) pic_default(g_pic);
     g_pic_ver++;
 }
 
@@ -535,11 +540,11 @@ static void send_note(void) {
         chmod(path, 0644);
         snprintf(icon, sizeof icon, "/user" DATA "/%s", rel);
     }
-    int rc = vip_notify(g_title, g_f[g_fcur].name, icon);
+    int rc = notify_send(g_title, g_f[g_fcur].name, icon);
     L("note: \"%s\" (%s)%s", g_title, icon[0] ? "with picture" : "no picture", rc ? ": not sent" : "");
 }
 
-/* Frames queued in the game, -1 while there is no ring (VI-Patch's Custom radio not set up, or no game). */
+/* Frames queued in the game, -1 while there is no ring (the hook not in yet, or no game). */
 static long ri_fill(void) {
     static double pid_at, label_at, tick_at;
     double t = now_s();
@@ -551,8 +556,8 @@ static long ri_fill(void) {
     static double pad_at;
     if (t - pad_at > 0.05) {                      /* the pad in the radio wheel */
         pad_at = t;
-        int ev = vip_pad_poll(g_pid, vip_game_station(), g_heard == 1 || (g_direct && g_on_foot), (long long)(t * 1000.0));
-        if (ev != VIP_PAD_NONE) g_pad_event = ev;
+        int ev = pad_poll(g_pid, game_station(), g_heard == 1 || (g_direct && g_on_foot), (long long)(t * 1000.0));
+        if (ev != PAD_NONE) g_pad_event = ev;
     }
     if (t - tick_at > 0.25) {                     /* the hook and the station, once the game is ready */
         tick_at = t;
@@ -560,7 +565,7 @@ static long ri_fill(void) {
            up when the place is taken. So while an mvfg process runs and its module is not in yet (its bridge block has
            no magic), a game this radio has not set up is left alone: until the module is in, or for five minutes. */
         int hold = 0;
-        if (g_pid > 0 && g_mvfg && !vip_game_station() && t - g_game_since < 300) {
+        if (g_pid > 0 && g_mvfg && !game_station() && t - g_game_since < 300) {
             uint64_t bridge = 0;
             uint32_t ours = 0;
             rd(RI_STATE + 0x2C, &ours, 4);
@@ -570,11 +575,11 @@ static long ri_fill(void) {
             if (hold && said != g_pid) { said = g_pid; L("game: ps5-mvfg is still loading, the radio waits for it (five minutes at most)"); }
         }
         if (hold) return -1;
-        vip_game_tick(g_pid, t);
-        vip_game_label(g_label);
-        vip_icon_tick(g_pid, vip_game_station(), g_pic_ver ? g_pic : NULL, g_pic_ver);
-        g_game_paused = ((vip_game_flags() >> 8) & 0xFF) != 0;   /* the game's own pause screen */
-        int foot = 0, heard = vip_game_heard(&foot);
+        game_tick(g_pid, t);
+        game_label(g_label);
+        wheel_icon_tick(g_pid, game_station(), g_pic_ver ? g_pic : NULL, g_pic_ver);
+        g_game_paused = ((game_flags() >> 8) & 0xFF) != 0;   /* the game's own pause screen */
+        int foot = 0, heard = game_heard(&foot);
         if (heard != g_heard || foot != g_on_foot) {
             L("game: %s, %s", foot ? "on foot" : "in a vehicle", heard == 1 ? "our station plays" : heard == 0 ? "our station does not play" : "radio unknown");
             if (heard == 1 && g_paused) { g_paused = 0; L("game: our station is on, the pause ends"); }
@@ -624,7 +629,7 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         g_paused = 0;
         L("direct: on foot, the PS5's own audio output takes over");
     }
-    if (!strncmp(c, "try ", 4)) return vip_dir_entry(atoi(c + 4), g_preview, sizeof g_preview) ? C_PREVIEW : C_NONE;
+    if (!strncmp(c, "try ", 4)) return dir_entry(atoi(c + 4), g_preview, sizeof g_preview) ? C_PREVIEW : C_NONE;
     if (!strncmp(c, "del ", 4)) {                   /* station N (0 = the first) out of stations.txt; its folder is N + 1 */
         int want = atoi(c + 4), n = 0, gone = 0;
         char line[768], keep[768];
@@ -699,12 +704,12 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         char cc[4] = "";
         const char *p = strchr(c + 5, ' '), *tag = p ? strchr(p + 1, ' ') : NULL;
         if (p && p[1] != '-') snprintf(cc, sizeof cc, "%.*s", (int)strcspn(p + 1, " ") > 2 ? 2 : (int)strcspn(p + 1, " "), p + 1);
-        vip_dir_find(tag ? tag + 1 : "", cc, atoi(c + 5));
+        dir_find(tag ? tag + 1 : "", cc, atoi(c + 5));
         m = snprintf(a, sizeof a, "ok");
-    } else if (!strncmp(c, "found", 5)) m = vip_dir_found(a, sizeof a);
-    else if (!strncmp(c, "counts", 6)) m = vip_dir_counts(a, sizeof a);
-    else if (!strncmp(c, "added", 5)) m = vip_dir_added(a, sizeof a);
-    else if (!strncmp(c, "add ", 4)) { vip_dir_add(atoi(c + 4)); m = snprintf(a, sizeof a, "ok"); }
+    } else if (!strncmp(c, "found", 5)) m = dir_found(a, sizeof a);
+    else if (!strncmp(c, "counts", 6)) m = dir_counts(a, sizeof a);
+    else if (!strncmp(c, "added", 5)) m = dir_added(a, sizeof a);
+    else if (!strncmp(c, "add ", 4)) { dir_add(atoi(c + 4)); m = snprintf(a, sizeof a, "ok"); }
     else if (!strncmp(c, "volstep ", 8)) {         /* on foot the direct output's own volume, else the radio's */
         int *v = g_on_foot ? &g_foot_vol : &g_volume, d = atoi(c + 8);
         *v = *v + d < 0 ? 0 : *v + d > 100 ? 100 : *v + d;
@@ -775,13 +780,13 @@ static int poll_cmd(void) {
     socklen_t fl = sizeof from;
     ssize_t n;
     int r = C_NONE;
-    if (vip_dir_changed()) load_list();           /* a station added from the menu: the list again, what plays goes on */
+    if (dir_changed()) load_list();           /* a station added from the menu: the list again, what plays goes on */
     if (g_pad_event) {                            /* a button in the radio wheel */
         int ev = g_pad_event;
         g_pad_event = 0;
-        if (ev == VIP_PAD_PAUSE) { g_paused = !g_paused; L("pad: %s", g_paused ? "pause" : "resume"); return C_NONE; }
-        if (ev == VIP_PAD_NEXT) { L("pad: next"); return C_NEXT; }
-        if (ev == VIP_PAD_PREV) { L("pad: previous"); return C_PREV; }
+        if (ev == PAD_PAUSE) { g_paused = !g_paused; L("pad: %s", g_paused ? "pause" : "resume"); return C_NONE; }
+        if (ev == PAD_NEXT) { L("pad: next"); return C_NEXT; }
+        if (ev == PAD_PREV) { L("pad: previous"); return C_PREV; }
         int k = g_fcur;
         for (int i = 0; i < g_nf; i++) { k = (k + 1) % g_nf; if (g_f[k].n) break; }
         if (k != g_fcur) { g_want_folder = k; L("pad: folder %d (%s)", k, g_f[k].name); return C_FOLDER; }
@@ -805,13 +810,13 @@ static int deliver(const int16_t *out, int k, int live) {
         if (c) return c;
         long q = ri_fill();                       /* also while paused: it reads the pad and the game's state */
         if (g_direct && g_on_foot && !g_paused && !g_game_paused) {   /* on foot and asked for: straight to the PS5's audio output */
-            int r = vip_out_ready(g_pid);
+            int r = foot_audio_ready(g_pid);
             if (r < 0) { g_direct = 0; continue; }
-            long oq = r ? vip_out_fill() : -1;
+            long oq = r ? foot_audio_fill() : -1;
             if (oq >= 0 && oq < OUT_HIGH) {
                 static int16_t loud[PKT * 2];         /* the game applies the volume for the radio; here it is ours to do */
                 for (int j = 0; j < k * 2; j++) loud[j] = (int16_t)(out[j] * g_foot_vol / 100);
-                vip_out_write(loud, (uint32_t)k);
+                foot_audio_write(loud, (uint32_t)k);
                 g_played += (uint64_t)k;
                 return C_NONE;
             }
@@ -901,7 +906,7 @@ static int play(const char *entry, int live) {
     name_of(entry, name, sizeof name);
     snprintf(g_title, sizeof g_title, "%s", name);
     set_pic(name);
-    vip_label(g_label, sizeof g_label, g_f[g_fcur].name, live ? "" : name);
+    wheel_label(g_label, sizeof g_label, g_f[g_fcur].name, live ? "" : name);
     put_label();
     const char *key = strstr(url_of(entry), "api_key=");   /* a sign-in token stays out of the log */
     L("open %.*s", key ? (int)(key - url_of(entry)) : (int)strlen(url_of(entry)), url_of(entry));
@@ -955,7 +960,7 @@ static int play(const char *entry, int live) {
             if (t && t[0] && strcmp(t, shown)) {
                 snprintf(shown, sizeof shown, "%s", t);
                 snprintf(g_title, sizeof g_title, "%s", strcmp(t, name) ? t : name);
-                vip_label(g_label, sizeof g_label, g_f[g_fcur].name, strcmp(t, name) ? t : "");
+                wheel_label(g_label, sizeof g_label, g_f[g_fcur].name, strcmp(t, name) ? t : "");
                 put_label();
                 g_note_pending = 1;
             }
@@ -1057,7 +1062,7 @@ int main(void) {
     netfs_http_get = http_get;
     netfs_http_bytes = http_head_bytes;
     netfs_http_req = http_request;
-    netfs_art_store = vip_pic_store;
+    netfs_art_store = pic_store;
     netfs_init(DATA);
     mkdir(MVFG_RADIO_DIR, 0777);                  /* the frame-generation mod sets up its block only when this exists */
     struct sockaddr_in a;
@@ -1074,8 +1079,9 @@ int main(void) {
         if (c >= 0) { sendto(c, "stop", 4, 0, (struct sockaddr *)&a, sizeof a); close(c); }
         usleep(100000);
     }
-    g_log = fopen(DATA "/vipradio.log", "w");
-    L("vipradio " RADIO_VERSION);
+    remove(DATA "/vipradio.log");                 /* the log's name before 0.56 */
+    g_log = fopen(DATA "/player.log", "w");
+    L("Free Radio FM player " RADIO_VERSION);
     {   /* the PS5's plain text notice, as other payloads show it when they load */
         struct { char pad[45]; char message[3075]; } req;
         int sceKernelSendNotificationRequest(int device, void *req, size_t size, int blocking);
@@ -1087,10 +1093,10 @@ int main(void) {
     opts_load();
     chmod(DATA, 0755);                            /* the system UI reads the pictures for its messages from here */
     chmod(DATA "/covers", 0755);
-    vip_game_init(L);
-    vip_icon_init(L);
-    vip_out_init(L);
-    vip_dir_init(DATA, check_station, fetch_icon, L);
+    game_init(L);
+    wheel_icon_init(L);
+    foot_audio_init(L);
+    dir_init(DATA, check_station, fetch_icon, L);
     mkdir(DATA "/icons", 0755);
     g_ctl = socket(AF_INET, SOCK_DGRAM, 0);
     a.sin_port = htons(RADIO_CTL_PORT);           /* loopback only: the web page and the menu run on the PS5 itself */

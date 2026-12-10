@@ -1,10 +1,10 @@
-// The station directory for the in-game menu (see vip_dir.h).
+// The station directory for the in-game menu (see directory.h).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include "vip_dir.h"
-#include "vip_genres.h"
+#include "directory.h"
+#include "genres.h"
 
 // ---------------- the directory's answer ----------------
 /* The value of "key" inside the flat object [obj, end): a string without its quotes and escapes, or a number as
@@ -60,7 +60,7 @@ static void tidy(char *s, size_t max) {
     s[n] = 0;
 }
 
-int vip_dir_parse(const char *json, struct dir_row *rows, int max) {
+int dir_parse(const char *json, struct dir_row *rows, int max) {
     int n = 0;
     for (const char *p = json; *p && n < max;) {
         const char *obj = strchr(p, '{');
@@ -89,8 +89,8 @@ int vip_dir_parse(const char *json, struct dir_row *rows, int max) {
     return n;
 }
 
-/* The stations a tag has, out of the directory's list of tags: counts[1 + i] for VIP_GENRES[i]. */
-void vip_dir_parse_counts(const char *json, int counts[17]) {
+/* The stations a tag has, out of the directory's list of tags: counts[1 + i] for RADIO_GENRES[i]. */
+void dir_parse_counts(const char *json, int counts[17]) {
     for (const char *p = json; *p;) {
         const char *obj = strchr(p, '{');
         if (!obj) break;
@@ -98,12 +98,12 @@ void vip_dir_parse_counts(const char *json, int counts[17]) {
         if (!end) break;
         char name[48], num[16];
         if (field(obj, end, "name", name, sizeof name) && field(obj, end, "stationcount", num, sizeof num))
-            for (int i = 0; i < 16; i++) if (!strcmp(name, VIP_GENRES[i])) counts[1 + i] = atoi(num);
+            for (int i = 0; i < 16; i++) if (!strcmp(name, RADIO_GENRES[i])) counts[1 + i] = atoi(num);
         p = end + 1;
     }
 }
 
-#ifndef VIP_DIR_NO_NET
+#ifndef DIR_NO_NET
 #include <dirent.h>
 #include <pthread.h>
 #include <unistd.h>
@@ -115,7 +115,7 @@ static const char *const SERVERS[] = { "https://de1.api.radio-browser.info", "ht
 static char g_dir[128];
 static int (*g_check)(const char *url, char *why, size_t cap);
 static int (*g_icon)(const char *name, const char *url);
-static vip_log_fn L;
+static log_fn L;
 static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
 static struct dir_row g_row[DIR_PAGE];
 static int g_n, g_state = 2, g_offset, g_finding, g_adding, g_changed, g_counting;
@@ -123,8 +123,8 @@ static unsigned g_gen;                          /* +1 with every question: an ol
 static char g_tag[40], g_cc[4], g_result[200];
 static int g_counts[17] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
 
-void vip_dir_init(const char *data_dir, int (*check)(const char *url, char *why, size_t cap),
-                  int (*icon)(const char *name, const char *url), vip_log_fn log) {
+void dir_init(const char *data_dir, int (*check)(const char *url, char *why, size_t cap),
+                  int (*icon)(const char *name, const char *url), log_fn log) {
     snprintf(g_dir, sizeof g_dir, "%s", data_dir);
     g_check = check; g_icon = icon; L = log;
 }
@@ -182,7 +182,7 @@ static void *find_thread(void *arg) {
         snprintf(path, sizeof path, "/json/stations/search?limit=%d&offset=%d&hidebroken=true&codec=MP3&order=clickcount&reverse=true%s%s%s%s",
                  DIR_PAGE, offset, enc[0] ? "&tag=" : "", enc, cc[0] ? "&countrycode=" : "", cc);
         long len = ask(path, json, sizeof json);
-        if (len >= 0) n = vip_dir_parse(json, rows, DIR_PAGE);
+        if (len >= 0) n = dir_parse(json, rows, DIR_PAGE);
         for (int i = 0; i < n; i++) {                                      /* a name for each logo's file: a number of its address */
             unsigned h = 2166136261u;
             for (const char *p = rows[i].icon; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
@@ -215,7 +215,7 @@ static void *find_thread(void *arg) {
     }
 }
 
-void vip_dir_find(const char *tag, const char *cc, int offset) {
+void dir_find(const char *tag, const char *cc, int offset) {
     pthread_t t;
     pthread_mutex_lock(&g_mx);
     snprintf(g_tag, sizeof g_tag, "%s", tag);
@@ -230,7 +230,7 @@ void vip_dir_find(const char *tag, const char *cc, int offset) {
     else pthread_detach(t);
 }
 
-int vip_dir_found(char *out, size_t cap) {
+int dir_found(char *out, size_t cap) {
     pthread_mutex_lock(&g_mx);
     int m = snprintf(out, cap, "%d %d", g_state, g_offset);
     for (int i = 0; i < g_n && m < (int)cap - 180; i++)
@@ -245,7 +245,7 @@ static void *count_thread(void *arg) {
     (void)arg;
     for (int i = 0; i < 17; i++) c[i] = 0;
     long len = ask("/json/tags?order=stationcount&reverse=true&limit=400&hidebroken=true", json, sizeof json);
-    if (len >= 0) vip_dir_parse_counts(json, c);
+    if (len >= 0) dir_parse_counts(json, c);
     if (ask("/json/stats", json, sizeof json) >= 0) {                      /* all stations, for "Most popular" */
         const char *p = strstr(json, "\"stations\":");
         if (p) c[0] = atoi(p + 11);
@@ -258,7 +258,7 @@ static void *count_thread(void *arg) {
     return NULL;
 }
 
-int vip_dir_counts(char *out, size_t cap) {
+int dir_counts(char *out, size_t cap) {
     pthread_t t;
     int m = 0, start;
     pthread_mutex_lock(&g_mx);
@@ -336,7 +336,7 @@ static void *add_thread(void *arg) {
     return NULL;
 }
 
-void vip_dir_add(int n) {
+void dir_add(int n) {
     pthread_t t;
     struct dir_row *r = NULL;
     pthread_mutex_lock(&g_mx);
@@ -347,14 +347,14 @@ void vip_dir_add(int n) {
     else pthread_detach(t);
 }
 
-int vip_dir_added(char *out, size_t cap) {
+int dir_added(char *out, size_t cap) {
     pthread_mutex_lock(&g_mx);
     int m = snprintf(out, cap, "%s", g_result);
     pthread_mutex_unlock(&g_mx);
     return m;
 }
 
-int vip_dir_entry(int n, char *out, size_t cap) {
+int dir_entry(int n, char *out, size_t cap) {
     int ok = 0;
     pthread_mutex_lock(&g_mx);
     if (n >= 0 && n < g_n) { snprintf(out, cap, "%s=%s", g_row[n].name, g_row[n].url); ok = 1; }
@@ -362,7 +362,7 @@ int vip_dir_entry(int n, char *out, size_t cap) {
     return ok;
 }
 
-int vip_dir_changed(void) {
+int dir_changed(void) {
     pthread_mutex_lock(&g_mx);
     int c = g_changed;
     g_changed = 0;

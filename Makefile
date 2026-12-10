@@ -39,8 +39,8 @@ build/smb2/.done: $(SMB_SRCS) $(SMB_DIR)/config.h
 	mkdir -p build/smb2 && cd build/smb2 && $(CC) -target x86_64-sie-ps5 -O2 -w -DHAVE_CONFIG_H -I../../$(SMB_DIR) \
 		-I../../$(SMB_DIR)/include -I../../$(SMB_DIR)/include/smb2 -I../../$(SMB_DIR)/lib -c $(addprefix ../../,$(SMB_SRCS)) && touch .done
 
-PLAYER_SRCS := src/vip/vipradio.c src/vip/vip_game.c src/vip/vip_pad.c src/vip/vip_icon.c src/vip/vip_pic.c \
-               src/vip/vip_out.c src/vip/vip_dir.c src/player/audio_stream.c src/player/as_core.c \
+PLAYER_SRCS := src/vip/player.c src/vip/game_hook.c src/vip/pad.c src/vip/wheel_icon.c src/vip/picture.c \
+               src/vip/foot_audio.c src/vip/directory.c src/player/audio_stream.c src/player/as_core.c \
                src/player/resampler.c src/player/soundcloud.c src/player/hls_aac.c src/player/fmp4.c src/player/web.c \
                src/player/netfs.c src/player/jellyfin.c src/player/dlna.c
 PLAYER_DEPS := $(wildcard src/player/*.h src/vip/*.h)
@@ -52,15 +52,15 @@ $(PLAYER): build/smb2/.done $(PLAYER_SRCS) $(PLAYER_DEPS)
 $(FONT_H): assets/Roboto-Medium.ttf tools/embed.py
 	$(PYTHON) tools/embed.py $< $@ g_roboto_ttf
 
-MENU_DEPS := src/menu/qr3.h src/menu/rm_block.h src/menu/rm_cave.h src/vip/vip_genres.h src/player/radio_version.h \
+MENU_DEPS := src/menu/qr3.h src/menu/rm_block.h src/menu/rm_cave.h src/vip/genres.h src/player/radio_version.h \
              src/player/mvfg_bridge.h $(FONT_H)
 
-$(MENU): src/menu/radiomenu.c $(MENU_DEPS)
-	$(CC) $(CFLAGS) -Isrc/third_party -Ibuild -o $@ src/menu/radiomenu.c -lkernel_sys -lkernel
+$(MENU): src/menu/menu.c $(MENU_DEPS)
+	$(CC) $(CFLAGS) -Isrc/third_party -Ibuild -o $@ src/menu/menu.c -lkernel_sys -lkernel
 
 preview: build/menu-preview
-build/menu-preview: src/menu/radiomenu.c $(MENU_DEPS)
-	$(HOSTCC) -DHOST -O1 -Isrc/third_party -Isrc/player -Ibuild -o $@ src/menu/radiomenu.c -lm
+build/menu-preview: src/menu/menu.c $(MENU_DEPS)
+	$(HOSTCC) -DHOST -O1 -Isrc/third_party -Isrc/player -Ibuild -o $@ src/menu/menu.c -lm
 
 # ---- host tests ----
 
@@ -70,7 +70,7 @@ build/host-smb2/.done: $(SMB_SRCS) $(SMB_DIR)/config.h
 	mkdir -p build/host-smb2 && cd build/host-smb2 && $(HOSTCC) -O1 -w -DHAVE_CONFIG_H -I../../$(SMB_DIR) \
 		-I../../$(SMB_DIR)/include -I../../$(SMB_DIR)/include/smb2 -I../../$(SMB_DIR)/lib -c $(addprefix ../../,$(SMB_SRCS)) && touch .done
 
-TESTS := audio_stream resampler jsmin m3u music shuffle qr3 vip_dir vip_label vip_pic web netfs soundcloud fmp4 radio_hook
+TESTS := audio_stream resampler jsmin m3u music shuffle qr3 directory label picture web netfs soundcloud fmp4 radio_hook
 
 $(T)/audio_stream: tests/audio_stream_test.c src/player/as_core.c src/player/as_core.h
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ tests/audio_stream_test.c src/player/as_core.c -lpthread
@@ -86,12 +86,12 @@ $(T)/radio_hook: tests/radio_hook_test.c src/vip/cave/radio_hook.c
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ tests/radio_hook_test.c
 $(T)/qr3: tests/qr3_test.c src/menu/qr3.h
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/menu -o $@ $<
-$(T)/vip_dir: tests/vip_dir_test.c src/vip/vip_dir.c src/vip/vip_dir.h
-	$(HOSTCC) $(HOSTCFLAGS) -DVIP_DIR_NO_NET -Isrc/vip -o $@ tests/vip_dir_test.c src/vip/vip_dir.c
-$(T)/vip_label: tests/vip_label_test.c src/vip/vip_label.h
+$(T)/directory: tests/directory_test.c src/vip/directory.c src/vip/directory.h
+	$(HOSTCC) $(HOSTCFLAGS) -DDIR_NO_NET -Isrc/vip -o $@ tests/directory_test.c src/vip/directory.c
+$(T)/label: tests/label_test.c src/vip/label.h
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/vip -o $@ $<
-$(T)/vip_pic: tests/vip_pic_test.c src/vip/vip_pic.c src/vip/vip_pic.h
-	$(HOSTCC) $(HOSTCFLAGS) -Isrc/vip -o $@ tests/vip_pic_test.c src/vip/vip_pic.c
+$(T)/picture: tests/picture_test.c src/vip/picture.c src/vip/picture.h
+	$(HOSTCC) $(HOSTCFLAGS) -Isrc/vip -o $@ tests/picture_test.c src/vip/picture.c
 $(T)/web: tests/web_test.c tests/sc_stub.c src/player/web.c src/player/web.h
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ tests/web_test.c src/player/web.c tests/sc_stub.c -lpthread
 $(T)/netfs: build/host-smb2/.done tests/netfs_test.c src/player/netfs.c src/player/jellyfin.c src/player/dlna.c
@@ -103,7 +103,7 @@ $(T):
 	mkdir -p $@
 
 test: $(addprefix $(T)/,$(TESTS)) build/menu-preview
-	@set -e; for t in audio_stream resampler jsmin m3u music shuffle vip_dir vip_label vip_pic netfs soundcloud fmp4 radio_hook; do \
+	@set -e; for t in audio_stream resampler jsmin m3u music shuffle directory label picture netfs soundcloud fmp4 radio_hook; do \
 		echo "== $$t"; ./$(T)/$$t > $(T)/$$t.log 2>&1 || { cat $(T)/$$t.log; exit 1; }; tail -n 1 $(T)/$$t.log; done
 	@echo "== web"; d=$$(mktemp -d); ./$(T)/web $$d > $(T)/web.log 2>&1 || { cat $(T)/web.log; exit 1; }; rm -rf $$d; tail -n 1 $(T)/web.log
 	@echo "== qr3"; if $(PYTHON) -c "import qrcode" 2>/dev/null; then $(PYTHON) tests/qr3_check.py $(T)/qr3; \
