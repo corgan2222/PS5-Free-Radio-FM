@@ -10,7 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "soundcloud.h"
-#include "stream.h"
+#include "audio_stream.h"
 
 #ifndef SC_CACHE
 #include "radio_version.h"
@@ -83,7 +83,7 @@ static int client_id(char id[33], int refresh) {
     }
     char *page = malloc(PAGE_MAX), *js = malloc(JS_MAX);
     int found = -1;
-    if (page && js && vr_http_get("https://soundcloud.com/", page, PAGE_MAX) == 200) {
+    if (page && js && http_get("https://soundcloud.com/", page, PAGE_MAX) == 200) {
         const char *urls[32];
         int n = 0;
         for (char *p = page; n < 32 && (p = strstr(p, "https://a-v2.sndcdn.com/assets/")); p++) {
@@ -94,7 +94,7 @@ static int client_id(char id[33], int refresh) {
             p = e;
         }
         for (int i = n - 1; i >= 0 && found; i--) {   /* the id sits in one of the last files */
-            if (vr_http_get(urls[i], js, JS_MAX) != 200) continue;
+            if (http_get(urls[i], js, JS_MAX) != 200) continue;
             for (const char *p = js; (p = strstr(p, "client_id")); p += 9) {
                 const char *v = p + 9;
                 if ((v[0] == ':' || v[0] == '=') && v[1] == '"' && strlen(v) > 34 && is_id(v + 2)) {
@@ -135,7 +135,7 @@ int sc_resolve(const char *page, char *out, size_t out_sz, char *title, size_t t
     for (int attempt = 0; attempt < 2 && rc; attempt++) {
         if (client_id(id, attempt)) break;
         snprintf(req, sizeof req, SC_API "/resolve?url=%s&client_id=%s", enc, id);
-        long st = vr_http_get(req, json, JSON_MAX);
+        long st = http_get(req, json, JSON_MAX);
         if (st == 401 || st == 403) continue;      /* the cached id is no longer valid: read it again */
         if (st != 200) break;
 
@@ -154,7 +154,7 @@ int sc_resolve(const char *page, char *out, size_t out_sz, char *title, size_t t
         if (dur) sc_duration_ms = atol(dur + 16);
 
         snprintf(req, sizeof req, "%s?client_id=%s&track_authorization=%s", media, id, auth);
-        if (vr_http_get(req, json, JSON_MAX) != 200 || !json_str(json, "url", out, out_sz)) break;
+        if (http_get(req, json, JSON_MAX) != 200 || !json_str(json, "url", out, out_sz)) break;
         if (title && title_sz) {
             if (user[0] && name[0]) snprintf(title, title_sz, "%s - %s", user, name);
             else snprintf(title, title_sz, "%s", name);
@@ -301,13 +301,13 @@ int sc_sync(const char *dir) {
         char enc[1024];
         url_encode(line, enc, sizeof enc);
         snprintf(req, sizeof req, SC_API "/resolve?url=%s&client_id=%s", enc, id);
-        if (vr_http_fetch(&keep, req, json, 8u << 20, NULL) != 200) continue;
+        if (http_fetch(&keep, req, json, 8u << 20, NULL) != 200) continue;
         const char *v = jmember(json, "id");
         if (!v) continue;
         snprintf(uid, sizeof uid, "%.*s", (int)(jskip(v) - v), v);
         snprintf(req, sizeof req, SC_API "/stream/users/%s?limit=100&client_id=%s", uid, id);
         for (int page = 0; page < 6 && req[0]; page++) {
-            if (vr_http_fetch(&keep, req, json, 8u << 20, NULL) != 200) break;
+            if (http_fetch(&keep, req, json, 8u << 20, NULL) != 200) break;
             for (const char *it = jfirst(jmember(json, "collection")); it; it = jnext(it)) {
                 const char *t = jmember(it, "track"), *pl = jmember(it, "playlist");
                 if (t) sync_track(y, t);
@@ -324,7 +324,7 @@ int sc_sync(const char *dir) {
     for (int i = 0; i < nids && y->n < SC_MAX_TRACKS;) {   /* the playlist tracks that came as ids, 40 per request */
         int o = snprintf(req, sizeof req, SC_API "/tracks?client_id=%s&ids=", id);
         for (int k = 0; k < 40 && i < nids; k++, i++) o += snprintf(req + o, sizeof req - (size_t)o, "%s%s", k ? "%2C" : "", y->ids[i]);
-        if (vr_http_fetch(&keep, req, json, 8u << 20, NULL) != 200) continue;
+        if (http_fetch(&keep, req, json, 8u << 20, NULL) != 200) continue;
         for (const char *t = jfirst(json); t; t = jnext(t)) sync_track(y, t);
     }
     fclose(y->list);
@@ -344,14 +344,14 @@ int sc_sync(const char *dir) {
         snprintf(path, sizeof path, "%s/covers/%s.jpg", dir, y->art[i][0]);
         if (!access(path, F_OK)) continue;
         size_t len = 0;
-        if (vr_http_fetch(&keep, y->art[i][1], json, 8u << 20, &len) != 200 || len < 100) continue;
+        if (http_fetch(&keep, y->art[i][1], json, 8u << 20, &len) != 200 || len < 100) continue;
         FILE *f = fopen(path, "wb");
         if (f) { fwrite(json, 1, len, f); fclose(f); }
     }
 done:
     if (in) fclose(in);
     if (y && y->list) fclose(y->list);
-    vr_http_done(&keep);
+    http_keep_close(&keep);
     if (y) { free(y->seen); free(y->art); }
     free(y);
     free(json);

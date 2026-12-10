@@ -16,13 +16,13 @@
 /* For web folders: fetches a page, returns the HTTP status. Set before the first scan. */
 extern long (*netfs_http_get)(const char *url, char *out, size_t cap);
 
-/* For the pictures of a web folder: a file's first bytes, see vr_http_bytes. */
+/* For the pictures of a web folder: a file's first bytes, see http_head_bytes. */
 extern long (*netfs_http_bytes)(const char *url, char *out, size_t cap, size_t *len, int tag_only);
 
 /* Optional: stores a picture as `base`.jpg or `base`.png and returns 1. Without it the bytes go to `base`.jpg as they are. */
 extern int (*netfs_art_store)(const char *base, const unsigned char *data, unsigned long len);
 
-/* For Jellyfin and DLNA: a request with header lines and an optional POST body, see vr_http_req. */
+/* For Jellyfin and DLNA: a request with header lines and an optional POST body, see http_request. */
 extern long (*netfs_http_req)(const char *url, const char *const *headers, const char *post_body, char *out, size_t cap, size_t *len);
 
 void netfs_init(const char *data_dir);

@@ -1,0 +1,213 @@
+// The stream reader's parts without network or decoder, see as_core.h.
+#include <ctype.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <time.h>
+#include "as_core.h"
+
+// ---- byte ring ----
+
+int ring_init(struct byte_ring *r, size_t size) {
+    memset(r, 0, sizeof *r);
+    if (!(r->data = malloc(size))) return -1;
+    r->size = size;
+    pthread_mutex_init(&r->lock, NULL);
+    pthread_cond_init(&r->changed, NULL);
+    return 0;
+}
+
+void ring_free(struct byte_ring *r) {
+    if (!r->data) return;
+    free(r->data);
+    pthread_mutex_destroy(&r->lock);
+    pthread_cond_destroy(&r->changed);
+    r->data = NULL;
+}
+
+static struct timespec deadline_in(int ms) {
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    t.tv_sec += ms / 1000;
+    t.tv_nsec += (long)(ms % 1000) * 1000000L;
+    if (t.tv_nsec >= 1000000000L) { t.tv_sec++; t.tv_nsec -= 1000000000L; }
+    return t;
+}
+
+int ring_write(struct byte_ring *r, const uint8_t *p, size_t n) {
+    pthread_mutex_lock(&r->lock);
+    while (n && !r->reader_gone) {
+        if (r->count == r->size) {                /* full: the decoder is behind or paused */
+            struct timespec t = deadline_in(1000);
+            pthread_cond_timedwait(&r->changed, &r->lock, &t);
+            continue;
+        }
+        size_t end = (r->start + r->count) % r->size;
+        size_t k = r->size - r->count;            /* free bytes, of which the first run ends at the buffer's end */
+        if (k > r->size - end) k = r->size - end;
+        if (k > n) k = n;
+        memcpy(r->data + end, p, k);
+        r->count += k;
+        p += k;
+        n -= k;
+        pthread_cond_broadcast(&r->changed);
+    }
+    int gone = r->reader_gone;
+    pthread_mutex_unlock(&r->lock);
+    return gone ? -1 : 0;
+}
+
+size_t ring_read(struct byte_ring *r, uint8_t *p, size_t n, int wait_ms) {
+    size_t got = 0;
+    pthread_mutex_lock(&r->lock);
+    struct timespec t = deadline_in(wait_ms);
+    while (got < n) {
+        if (!r->count) {
+            if (r->writer_done || pthread_cond_timedwait(&r->changed, &r->lock, &t)) break;
+            continue;
+        }
+        size_t k = r->count < r->size - r->start ? r->count : r->size - r->start;
+        if (k > n - got) k = n - got;
+        memcpy(p + got, r->data + r->start, k);
+        r->start = (r->start + k) % r->size;
+        r->count -= k;
+        got += k;
+        t = deadline_in(wait_ms);
+        pthread_cond_broadcast(&r->changed);
+    }
+    pthread_mutex_unlock(&r->lock);
+    return got;
+}
+
+size_t ring_wait_for(struct byte_ring *r, size_t want, int wait_ms) {
+    pthread_mutex_lock(&r->lock);
+    struct timespec t = deadline_in(wait_ms);
+    while (r->count < want && !r->writer_done && !pthread_cond_timedwait(&r->changed, &r->lock, &t)) {}
+    size_t have = r->count;
+    pthread_mutex_unlock(&r->lock);
+    return have;
+}
+
+void ring_writer_done(struct byte_ring *r) {
+    pthread_mutex_lock(&r->lock);
+    r->writer_done = 1;
+    pthread_cond_broadcast(&r->changed);
+    pthread_mutex_unlock(&r->lock);
+}
+
+void ring_reader_gone(struct byte_ring *r) {
+    pthread_mutex_lock(&r->lock);
+    r->reader_gone = 1;
+    pthread_cond_broadcast(&r->changed);
+    pthread_mutex_unlock(&r->lock);
+}
+
+// ---- ICY metadata ----
+
+void icy_start(struct icy_filter *f, unsigned interval) {
+    memset(f, 0, sizeof *f);
+    f->interval = interval;
+    f->audio_left = interval;
+}
+
+int icy_feed(struct icy_filter *f, const uint8_t *p, size_t n, int (*audio)(void *ud, const uint8_t *p, size_t n),
+             void *ud) {
+    if (!f->interval) return n && audio(ud, p, n) ? -1 : 0;
+    while (n) {
+        if (f->audio_left) {                      /* audio up to the next length byte */
+            size_t k = n < f->audio_left ? n : f->audio_left;
+            if (audio(ud, p, k)) return -1;
+            f->audio_left -= (unsigned)k;
+            p += k;
+            n -= k;
+        } else if (!f->meta_left) {               /* the length byte; a zero means no text this time */
+            f->meta_left = *p * 16u;
+            f->meta_len = 0;
+            p++;
+            n--;
+            if (!f->meta_left) f->audio_left = f->interval;
+        } else {                                  /* text, possibly split over several calls */
+            size_t k = n < f->meta_left ? n : f->meta_left;
+            memcpy(f->meta + f->meta_len, p, k);
+            f->meta_len += (unsigned)k;
+            f->meta_left -= (unsigned)k;
+            p += k;
+            n -= k;
+            if (!f->meta_left) {
+                f->meta[f->meta_len] = 0;
+                char t[sizeof f->title];
+                if (icy_title(f->meta, f->meta_len, t, sizeof t) && t[0]) { memcpy(f->title, t, sizeof t); f->titles++; }
+                f->audio_left = f->interval;
+            }
+        }
+    }
+    return 0;
+}
+
+/* 1 when s[0..n) starts with a key and its opening quote: letters, then "='". */
+static int starts_key(const char *s, size_t n) {
+    size_t i = 0;
+    while (i < n && isalpha((unsigned char)s[i])) i++;
+    return i > 0 && i + 1 < n && s[i] == '=' && s[i + 1] == '\'';
+}
+
+int icy_title(const char *meta, size_t len, char *out, size_t cap) {
+    static const char key[] = "StreamTitle='";
+    size_t k = sizeof key - 1, from = 0;
+    while (len && !meta[len - 1]) len--;          /* the zero padding */
+    while (from + k <= len && memcmp(meta + from, key, k)) from++;
+    if (from + k > len || !cap) return 0;
+    from += k;
+    size_t end = len;                             /* no "';" at all: the rest, without a closing quote */
+    for (size_t i = from; i + 1 < len; i++) {
+        if (meta[i] != '\'' || meta[i + 1] != ';') continue;
+        size_t after = i + 2;
+        if (after == len || starts_key(meta + after, len - after)) { end = i; break; }
+    }
+    if (end == len && end > from && meta[end - 1] == '\'') end--;
+    size_t take = end - from < cap - 1 ? end - from : cap - 1;
+    memcpy(out, meta + from, take);
+    out[take] = 0;
+    return 1;
+}
+
+// ---- header lines ----
+
+int header_value(const char *line, size_t len, const char *name, char *out, size_t cap) {
+    size_t k = strlen(name);
+    if (len <= k || line[k] != ':' || strncasecmp(line, name, k) || !cap) return 0;
+    const char *v = line + k + 1, *end = line + len;
+    while (v < end && (*v == ' ' || *v == '\t')) v++;
+    while (end > v && (end[-1] == '\r' || end[-1] == '\n' || end[-1] == ' ' || end[-1] == '\t')) end--;
+    size_t take = (size_t)(end - v) < cap - 1 ? (size_t)(end - v) : cap - 1;
+    memcpy(out, v, take);
+    out[take] = 0;
+    return 1;
+}
+
+int header_is_status(const char *line, size_t len) {
+    return (len >= 5 && !memcmp(line, "HTTP/", 5)) || (len >= 4 && !memcmp(line, "ICY ", 4));
+}
+
+// ---- MP3 length ----
+
+/* Layer III bit rates in kbit/s by the header's 4-bit index (0 = free format, 15 = invalid): MPEG-1, then MPEG-2
+   and 2.5 (ISO/IEC 11172-3 and 13818-3). */
+static const unsigned short KBPS_MPEG1[16] = {
+    0, 32, 40, 48, 56, 64, 80, 96,
+    112, 128, 160, 192, 224, 256, 320, 0,
+};
+static const unsigned short KBPS_MPEG2[16] = {
+    0, 8, 16, 24, 32, 40, 48, 56,
+    64, 80, 96, 112, 128, 144, 160, 0,
+};
+
+long mp3_length_ms(uint64_t pcm_frames, unsigned rate, const uint8_t frame[4], uint64_t bytes, uint64_t audio_start) {
+    if (pcm_frames != UINT64_MAX && rate) return (long)(pcm_frames * 1000 / rate);
+    if (frame[0] != 0xFF || (frame[1] & 0xE0) != 0xE0) return 0;   /* not a frame header */
+    unsigned version = (frame[1] >> 3) & 3;      /* 3: MPEG-1, 2: MPEG-2, 0: MPEG-2.5, 1: reserved */
+    if (version == 1) return 0;
+    unsigned kbps = (version == 3 ? KBPS_MPEG1 : KBPS_MPEG2)[frame[2] >> 4];
+    if (!kbps || bytes == UINT64_MAX || bytes <= audio_start) return 0;
+    return (long)((bytes - audio_start) * 8 / kbps);  /* bits / (kbit/s) = ms */
+}

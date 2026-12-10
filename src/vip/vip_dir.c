@@ -107,7 +107,7 @@ void vip_dir_parse_counts(const char *json, int counts[17]) {
 #include <dirent.h>
 #include <pthread.h>
 #include <unistd.h>
-#include "../player/stream.h"
+#include "../player/audio_stream.h"
 
 static const char *const SERVERS[] = { "https://de1.api.radio-browser.info", "https://de2.api.radio-browser.info", "https://all.api.radio-browser.info" };
 static char g_dir[128];
@@ -134,8 +134,8 @@ static long ask(const char *path, char *out, size_t cap) {
         void *keep = NULL;
         size_t len = 0;
         snprintf(url, sizeof url, "%s%s", SERVERS[s], path);
-        long st = vr_http_fetch(&keep, url, out, cap - 1, &len);
-        vr_http_done(&keep);
+        long st = http_fetch(&keep, url, out, cap - 1, &len);
+        http_keep_close(&keep);
         if (st == 200 && len < cap) { out[len] = 0; return (long)len; }
         L("directory: %s answered %ld", SERVERS[s], st);
     }
@@ -148,8 +148,8 @@ static void logo(const struct dir_row *r) {
     char path[300];
     void *keep = NULL;
     size_t len = 0;
-    long st = vr_http_fetch(&keep, r->icon, buf, sizeof buf, &len);
-    vr_http_done(&keep);
+    long st = http_fetch(&keep, r->icon, buf, sizeof buf, &len);
+    http_keep_close(&keep);
     const unsigned char *b = (const unsigned char *)buf;
     int png = len > 8 && !memcmp(b, "\x89PNG", 4), jpg = len > 3 && b[0] == 0xFF && b[1] == 0xD8;
     if (st != 200 || (!png && !jpg)) return;
