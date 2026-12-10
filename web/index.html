@@ -180,9 +180,16 @@
   progress::-moz-progress-bar { background: var(--pink); }
   .form { margin-top: 12px; }
   .form .add:first-child { margin-top: 0; }
+  /* a notice over the page: a failure must be seen wherever the page is scrolled to */
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 20; max-width: min(560px, calc(100vw - 32px));
+    padding: 14px 18px; border-radius: 14px; background: var(--night); border: 2px solid var(--hot); color: var(--ink);
+    font-size: 15px; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); cursor: pointer; }
+  .toast[hidden] { display: none; }
+  .toast b { display: block; color: var(--sun); margin-bottom: 2px; }
 </style>
 </head>
 <body>
+<div class="toast" id="toast" role="alert" hidden></div>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-smb" viewBox="0 0 24 24"><path d="M3 4h6l2 2h10v9H3z"/><path d="M12 15v4M6.5 19h11"/><circle cx="5" cy="19" r="1.5"/><circle cx="19" cy="19" r="1.5"/></symbol>
   <symbol id="i-web" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></symbol>
@@ -795,8 +802,27 @@ Array.prototype.forEach.call(document.querySelectorAll("input[name=akind]"), fun
 });
 /* Network shares: computers, their shares, the folders in a share. */
 var net = { host: "", share: "", path: [] };
+/* What a failure means, in plain words: the servers answer in their own terms. */
+function plain(m) {
+  if (/ACCESS_DENIED|LOGON_FAILURE|WRONG_PASSWORD|ACCOUNT_/.test(m)) return "Access denied. Enter the user name and password for this computer, then try again.";
+  if (/BAD_NETWORK_NAME/.test(m)) return "This shared folder does not exist on that computer.";
+  if (/HOST_UNREACHABLE|TIMED_OUT|timed out|Connection refused|No route|resolve/i.test(m)) return "The computer does not answer. Check its name or address and that it is switched on.";
+  return m;
+}
+var toastTimer = 0;
+function toast(m) {
+  var t = $("toast");
+  if (!m) { t.hidden = true; return; }
+  t.textContent = "";
+  t.appendChild(el("b", null, "That did not work"));
+  t.appendChild(document.createTextNode(plain(m)));
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { t.hidden = true; }, 9000);
+}
+$("toast").onclick = function () { toast(""); };
 function netMsg(t) { $("b-msg").textContent = t || ""; }
-function netFail(e) { netMsg(e.message); }
+function netFail(e) { netMsg(plain(e.message)); toast(e.message); }
 function netCred() { return $("n-user").value.trim() + "\n" + $("n-pass").value; }
 function netAt() { return "smb://" + [net.host, net.share].concat(net.path).join("/"); }
 function netRows(items, pick, empty, list) {
@@ -877,7 +903,7 @@ function drawSources(list) {
 }
 function netSources() { return api("/api/net/sources", "").then(function (s) { if (s) drawSources(s); }).catch(function () {}); }
 function srcMsg(t) { $("n-msg").textContent = t || ""; }
-function srcFail(e) { srcMsg(e.message); }
+function srcFail(e) { srcMsg(plain(e.message)); toast(e.message); }
 /* Reading the sources runs on the PS5 in the background: a bar while it runs, then the list again. */
 var scanTimer = null;
 function showProgress(p) {
@@ -907,7 +933,7 @@ $("n-open").onclick = function () { var h = $("n-host").value.trim(); if (h) net
 $("n-use").onclick = function () { netMsg(""); api("/api/net/add", netAt() + "\n" + netCred() + "\n").then(scanWatch).catch(netFail); };
 $("n-web").onsubmit = function (ev) {
   ev.preventDefault(); $("w-msg").textContent = "";
-  api("/api/net/add", $("n-url").value.trim() + "\n\n\n").then(scanWatch).catch(function (e) { $("w-msg").textContent = e.message; });
+  api("/api/net/add", $("n-url").value.trim() + "\n\n\n").then(scanWatch).catch(function (e) { $("w-msg").textContent = plain(e.message); toast(e.message); });
 };
 $("m-scan").onclick = function () { api("/api/net/scan", "").then(scanWatch).catch(srcFail); };
 netSources().then(function () {                               /* a reading that runs already: its bar */
@@ -916,7 +942,7 @@ netSources().then(function () {                               /* a reading that 
 /* Jellyfin: find a server, sign in with user name and password or with Quick Connect. */
 var jfPoll = null;
 function jfMsg(t) { $("j-msg").textContent = t || ""; }
-function jfFail(e) { jfMsg(e.message); }
+function jfFail(e) { jfMsg(plain(e.message)); toast(e.message); }
 function jfHost() { var h = $("j-host").value.trim(); if (!h) jfMsg("Type the server's address first, or search."); return h; }
 function jfStop() { if (jfPoll) clearInterval(jfPoll); jfPoll = null; $("j-code").hidden = true; }
 function jfAdded(r) { jfStop(); $("j-pass").value = ""; jfMsg("Signed in. Your library is being read, see Sources."); scanWatch(r); }
@@ -960,7 +986,7 @@ $("j-cancel").onclick = function () { jfStop(); jfMsg("Quick Connect cancelled."
 /* DLNA media servers: find one, open its folders, use one. */
 var dl = { control: "", name: "", path: [] }, dlServers = [];
 function dlMsg(t) { $("d-msg").textContent = t || ""; }
-function dlFail(e) { dlMsg(e.message); }
+function dlFail(e) { dlMsg(plain(e.message)); toast(e.message); }
 function dlId() { return dl.path.length ? dl.path[dl.path.length - 1].id : "0"; }
 function dlList() {
   $("d-use").hidden = true; $("d-where").textContent = "";
