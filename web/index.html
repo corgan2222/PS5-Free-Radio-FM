@@ -3,9 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="darkreader-lock">
 <title>Free Radio FM</title>
 <style>
   :root {
+    color-scheme: dark;
     --night: #140a26; --deep: #24103f; --pink: #ff4fa3; --hot: #ff2e88; --orange: #ff9a3c;
     --sun: #ffd166; --teal: #2de2e6; --ink: #fff3fb; --dim: #c9b3e6; --line: rgba(255, 255, 255, .12);
   }
@@ -104,6 +107,16 @@
   .bars i { width: 5px; border-radius: 2px; background: var(--orange); height: 60%; }
   .bars i:nth-child(2) { background: var(--sun); height: 100%; }
   .find { width: 100%; margin-bottom: 10px; }
+  .keys h2 { margin-bottom: 4px; }
+  .krow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; font-size: 14px; }
+  .krow b { color: var(--teal); min-width: 96px; font-size: 13px; letter-spacing: 1px; text-transform: uppercase; }
+  .krow span { white-space: nowrap; }
+  kbd {
+    display: inline-block; min-width: 30px; text-align: center; font: 700 13px/1.5 inherit; padding: 2px 8px; margin-right: 3px;
+    border-radius: 999px; background: #d6d6e2; color: var(--night);
+  }
+  kbd.f { width: 28px; min-width: 0; padding: 2px 0; border-radius: 50%; background: #3e2e62; font-size: 15px; }
+  kbd.x { color: #7cb2e8; } kbd.t { color: #40e2a0; } kbd.c { color: #ff6666; }
   .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
   .tabs button { flex: 1; font-size: 17px; padding: 11px 16px; }
   .tabs button[aria-selected=true] { background: var(--pink); border-color: var(--pink); color: var(--night); }
@@ -124,6 +137,27 @@
     <div class="tag">Your stations · your PS5 <span class="by">by Corgan<span id="ver"></span></span></div>
     <div class="demo" id="demo" hidden>Preview with sample data</div>
   </header>
+
+  <section class="card keys" aria-label="Controls on the PS5">
+    <h2>Controls on the PS5</h2>
+    <div class="krow"><b>Menu</b>
+      <span><kbd>L1</kbd><kbd>R1</kbd><kbd>→</kbd>open</span>
+      <span><kbd class="f x">✕</kbd>play</span>
+      <span><kbd class="f t">△</kbd>pause</span>
+      <span><kbd class="f c">○</kbd>close</span>
+      <span><kbd>L1</kbd><kbd>R1</kbd>tab</span>
+      <span><kbd>L2</kbd><kbd>R2</kbd>volume</span>
+      <span><kbd>←</kbd><kbd>→</kbd>page</span>
+    </div>
+    <div class="krow"><b>Anywhere</b>
+      <span><kbd>R3</kbd><kbd>←</kbd><kbd>→</kbd>previous / next</span>
+      <span><kbd>R3</kbd><kbd>↓</kbd>pause</span>
+    </div>
+    <div class="krow"><b>Radio wheel</b>
+      <span><kbd>L2</kbd><kbd>R2</kbd>previous / next</span>
+      <span><kbd>L3</kbd>next folder</span>
+    </div>
+  </section>
 
   <section class="card" id="nowcard" aria-live="polite">
     <h2>On air</h2>
@@ -163,7 +197,7 @@
       </span>
     </div>
     <p class="note">You hear it in a vehicle with the radio on your station. Getting in ends a pause. On foot it plays once
-      you open the menu (L1 + R1 + right) or start something here. L3 + D-pad down pauses anywhere.</p>
+      you open the menu or start something here.</p>
   </section>
 
   <section class="card" id="library">
@@ -220,7 +254,7 @@ var state = { now: "", paused: false, vol: 35, mode: "always", folder: -1, pos: 
 var tracks = [], dates = [], tracksFor = -1;
 var demo = false;
 var SAMPLE = {
-  version: "0.18",
+  version: "",
   now: "Sven Gordon - Grooveable", paused: false, vol: 35, mode: "custom", tracks: 600, folder: 0, pos: 2, elapsed: 1375, dur: 4980,
   stations: [
     { name: "Deutschlandfunk", genre: "Info", url: "https://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3" },
@@ -268,8 +302,10 @@ function setTab(t) {
 /* A station without a picture gets one: its initials on the colour of its genre. The same colour marks the genre. */
 function genreColor(g) {
   if (!g) return "#2de2e6";
-  for (var h = 0, i = 0, t = g.toLowerCase(); i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) >>> 0;
-  return "hsl(" + h % 360 + ", 72%, 58%)";
+  var t = g.toLowerCase().trim(), known = GENRE_COLORS[GENRE_ALIAS[t] || t];
+  if (known) return known;                                    /* one of the sixteen: its own colour */
+  for (var h = 0, i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) >>> 0;
+  return "hsl(" + h % 360 + ", 45%, 70%)";                    /* any other genre: a paler colour from its name */
 }
 function initials(name) {
   var w = name.replace(/[^0-9A-Za-zÀ-�]+/g, " ").trim().split(/\s+/);
@@ -409,6 +445,13 @@ $("addstation").onsubmit = function (ev) {
 /* The station directory: the first of its servers that answers. */
 var DIRECTORY = ["https://de1.api.radio-browser.info", "https://de2.api.radio-browser.info", "https://all.api.radio-browser.info"];
 var GENRES = ["techno", "house", "trance", "drum and bass", "electronic", "ambient", "chillout", "rock", "metal", "pop", "hip hop", "jazz", "classical", "80s", "90s", "news"];
+/* Sixteen colours as far apart as the colour circle allows: every 22.5 degrees, strong and soft in turn, and handed
+   out seven steps at a time so that neighbours in the list differ most. */
+var GENRE_COLORS = {}, GENRE_ALIAS = { "dnb": "drum and bass", "drum & bass": "drum and bass", "drum'n'bass": "drum and bass", "info": "news", "hiphop": "hip hop", "electro": "electronic", "chill": "chillout" };
+GENRES.forEach(function (g, i) {
+  var k = i * 7 % 16;
+  GENRE_COLORS[g] = "hsl(" + k * 22.5 + ", " + (k % 2 ? 62 : 90) + "%, " + (k % 2 ? 62 : 70) + "%)";
+});
 var find = { q: "", tag: "", country: "", offset: 0 };
 function findStations(i) {
   i = i || 0;
