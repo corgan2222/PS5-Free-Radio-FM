@@ -164,6 +164,8 @@ static void opts_save(void) {
     if (f) { fprintf(f, "foot_pause=%d\nnotify=%d\nvolume=%d\nfoot_volume=%d\n", g_foot_pause, g_notify, g_volume, g_foot_vol); fclose(f); }
 }
 
+static int g_mvfg;                      /* a ps5-mvfg process runs (seen by game_pid) */
+static double g_game_since;             /* when this game process was first seen */
 static pid_t game_pid(void) {
     int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_PROC };
     size_t size = 0;
@@ -172,11 +174,13 @@ static pid_t game_pid(void) {
     unsigned char *buf = malloc(size);
     if (!buf) return -1;
     pid_t pid = -1;
+    g_mvfg = 0;
     if (sysctl(mib, 3, buf, &size, NULL, 0) == 0) {
         size_t stride = (size_t)((const struct kinfo_proc *)buf)->ki_structsize;
         for (size_t at = 0; stride && at + stride <= size; at += stride) {
             const struct kinfo_proc *p = (const struct kinfo_proc *)(buf + at);
-            if (strncmp(p->ki_comm, "eboot.bin", COMMLEN) == 0) { pid = p->ki_pid; break; }
+            if (pid < 0 && strncmp(p->ki_comm, "eboot.bin", COMMLEN) == 0) pid = p->ki_pid;
+            if (strstr(p->ki_comm, "mvfg")) g_mvfg = 1;
         }
     }
     free(buf);
@@ -244,7 +248,7 @@ static long ri_fill(void) {
     if (t - pid_at > 3.0) {
         pid_at = t;
         pid_t p = game_pid();
-        if (p != g_pid) { g_pid = p; g_ring = 0; L(p > 0 ? "game: running (pid %d)" : "game: not running", (int)p); }
+        if (p != g_pid) { g_pid = p; g_ring = 0; g_game_since = t; L(p > 0 ? "game: running (pid %d)" : "game: not running", (int)p); }
     }
     static double pad_at;
     if (t - pad_at > 0.05) {                      /* the pad in the radio wheel */
@@ -254,6 +258,20 @@ static long ri_fill(void) {
     }
     if (t - tick_at > 0.25) {                     /* the hook and the station, once the game is ready */
         tick_at = t;
+        /* ps5-mvfg loads its module into the same free code this radio uses, minutes after the game started, and gives
+           up when the place is taken. So while an mvfg process runs and its module is not in yet (its bridge block has
+           no magic), a game this radio has not set up is left alone: until the module is in, or for five minutes. */
+        int hold = 0;
+        if (g_pid > 0 && g_mvfg && !vip_game_station() && t - g_game_since < 300) {
+            uint64_t bridge = 0;
+            uint32_t ours = 0;
+            rd(RI_STATE + 0x2C, &ours, 4);
+            rd(BASE + 0xE7C5800ULL, &bridge, 8);
+            hold = ours != RI_MAGIC && bridge != 0x4742444d46365347ULL;
+            static pid_t said;
+            if (hold && said != g_pid) { said = g_pid; L("game: ps5-mvfg is still loading, the radio waits for it (five minutes at most)"); }
+        }
+        if (hold) return -1;
         vip_game_tick(g_pid, t);
         vip_game_label(g_label);
         vip_icon_tick(g_pid, vip_game_station(), g_pic_ver ? g_pic : NULL, g_pic_ver);
