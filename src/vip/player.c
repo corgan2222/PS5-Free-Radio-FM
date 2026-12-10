@@ -22,6 +22,9 @@
 //                         "name<TAB>entries<TAB>its first entry's name" from N; sorted by name, "Unknown" for
 //                         entries without one) | glist K N name ("<entries> <what plays among them or -1>", then 8
 //                         lines "index<TAB>name<TAB>folder" from N; index: the entry's in the music folder) |
+//                         groups 0 source N, glist 0 source N name, goto 0 N source name (the same for the
+//                         SoundCloud tracks by the source the sync listed them for; glist lines
+//                         "index<TAB>name<TAB>artist<TAB>title") |
 //                         direct (on foot: go on through the PS5's own audio output, until a vehicle is entered) |
 //                         volstep N (the volume that counts right now, by N; answers "<1 on foot> <volume>") |
 //                         seek +N | -N | =N (seconds from here or from the start; answers "<position> <length>", "0 0"
@@ -126,6 +129,7 @@ static struct music_meta g_mm[MAX_TRACKS];   /* entry k of the music folder: its
 static int g_nlocal[2];                 /* music files on the PS5, on USB drives */
 static int g_ord_ok[6];                 /* g_ord[kind] holds the music folder sorted by that kind's value */
 static int g_ord[6][MAX_TRACKS];
+static int g_ord0[MAX_TRACKS], g_ord0_ok;       /* the SoundCloud folder sorted by source */
 static int g_hist_folder = -1;          /* what played before, for prev while shuffling; positions in this folder */
 
 static void name_of(const char *e, char *out, size_t cap);
@@ -196,6 +200,7 @@ static void load_list(void) {
     }
     playlists_load();
     memset(g_ord_ok, 0, sizeof g_ord_ok);
+    g_ord0_ok = 0;
     g_hist_folder = -1;
     music_list_write();
 }
@@ -371,33 +376,43 @@ static int kind_of(const char *s, size_t *len) {
     }
     return -1;
 }
-/* Entry k's value for a kind: its group's name. */
-static const char *mkey(int k, int kind) {
+/* The SoundCloud track k's source, "" when the sync did not name one. */
+static const char *sc_source_of(int k) {
+    const char *p = g_sc_parts[k] ? strchr(g_sc_parts[k], '\t') : NULL;
+    p = p ? strchr(p + 1, '\t') : NULL;
+    return p ? p + 1 : "";
+}
+/* Entry k's value for a kind: its group's name. The groups are the music folder's (f = g_music) or, by source only,
+   the SoundCloud folder's (f = 0). */
+static const char *mkey(int f, int k, int kind) {
     const struct music_meta *m = &g_mm[k];
+    if (!f) { const char *s = sc_source_of(k); return s[0] ? s : "Unknown"; }
     if (kind == 5) return source_of(k);
     const char *v = kind == 0 ? m->folder : kind == 1 ? m->artist : kind == 2 ? m->album : kind == 3 ? m->genre : m->playlist;
     return v[0] || kind == 4 ? v : "Unknown";     /* an entry in no playlist is in no group of that kind */
 }
-static int g_sort_kind;
+static int g_sort_kind, g_sort_folder;
 static int by_key(const void *a, const void *b) {
-    int x = *(const int *)a, y = *(const int *)b, c = strcasecmp(mkey(x, g_sort_kind), mkey(y, g_sort_kind));
+    int x = *(const int *)a, y = *(const int *)b, c = strcasecmp(mkey(g_sort_folder, x, g_sort_kind), mkey(g_sort_folder, y, g_sort_kind));
     return c ? c : x - y;                         /* inside a group: the folder's order */
 }
-/* The music folder sorted by a kind's value, made once per list. */
-static const int *order(int kind) {
-    if (!g_ord_ok[kind]) {
-        for (int k = 0; k < g_f[g_music].n; k++) g_ord[kind][k] = k;
+/* Folder f sorted by a kind's value, made once per list. */
+static const int *order(int f, int kind) {
+    int *o = f ? g_ord[kind] : g_ord0, *ok = f ? &g_ord_ok[kind] : &g_ord0_ok;
+    if (!*ok) {
+        for (int k = 0; k < g_f[f].n; k++) o[k] = k;
         g_sort_kind = kind;
-        qsort(g_ord[kind], (size_t)g_f[g_music].n, sizeof (int), by_key);
-        g_ord_ok[kind] = 1;
+        g_sort_folder = f;
+        qsort(o, (size_t)g_f[f].n, sizeof (int), by_key);
+        *ok = 1;
     }
-    return g_ord[kind];
+    return o;
 }
-/* The entries of one group into out, in the folder's order. Returns how many. */
-static int group_members(int kind, const char *name, int *out) {
-    const int *o = order(kind);
+/* The entries of one group of folder f into out, in the folder's order. Returns how many. */
+static int group_members(int f, int kind, const char *name, int *out) {
+    const int *o = order(f, kind);
     int n = 0;
-    for (int i = 0; i < g_f[g_music].n; i++) if (!strcasecmp(mkey(o[i], kind), name)) out[n++] = o[i];
+    for (int i = 0; i < g_f[f].n; i++) if (!strcasecmp(mkey(f, o[i], kind), name)) out[n++] = o[i];
     return n;
 }
 
@@ -409,7 +424,7 @@ static char g_scope_name[128];
 static int g_scope[MAX_TRACKS], g_hist[32], g_nhist;
 /* The entries next / prev / shuffle choose from: the group a title was started from, else the whole folder. */
 static int scope_list(int *out) {
-    int n = g_fcur == g_music && g_scope_kind >= 0 ? group_members(g_scope_kind, g_scope_name, out) : 0;
+    int n = (g_fcur == g_music || !g_fcur) && g_scope_kind >= 0 ? group_members(g_fcur, g_scope_kind, g_scope_name, out) : 0;
     for (int k = 0; !n && k < g_f[g_fcur].n; k++) out[k] = k;
     return n ? n : g_f[g_fcur].n;
 }
@@ -465,6 +480,7 @@ static int next_source(void) {
     for (int i = 1; i < 9; i++) {
         int s = (now + i) % 9;
         if (!wheel_src_has(s)) continue;
+        if (s < 2) g_scope_kind = -1;            /* SoundCloud from the wheel: all of it */
         g_want_folder = s == 0 ? 0 : s == 1 ? (g_station_last >= 1 && g_station_last < g_music && g_f[g_station_last].n ? g_station_last : 1) : g_music;
         snprintf(g_want_src, sizeof g_want_src, "%s", s >= 2 ? WHEEL_SRC[s] : "");
         return 1;
@@ -676,6 +692,21 @@ static void ri_flush(void) { static uint32_t n; if (!g_ring) return; n++; wr(RI_
 
 // ---------------- control ----------------
 static int g_ctl = -1;
+/* A SoundCloud track as a line of an answer: "name<TAB>artist<TAB>title", the name being the key of its picture. */
+static int sc_row(char *out, size_t cap, int k, const char *name) {
+    char ar[96], ti[176], so[96];
+    sc_parts(name, g_sc_parts[k], ar, sizeof ar, ti, sizeof ti, so, sizeof so);
+    int n = snprintf(out, cap, "%s\t%s\t%s", name, ar, ti);
+    return n < 0 ? 0 : (size_t)n < cap ? n : (int)cap - 1;
+}
+/* "groups" and "glist" name a folder first or not: the music folder unless "0 " (SoundCloud) leads. -1: another. */
+static int group_folder(const char **p) {
+    if (**p < '0' || **p > '9') return g_music;
+    char *e;
+    long f = strtol(*p, &e, 10);
+    *p = e + (*e == ' ');
+    return f == 0 || f == g_music ? (int)f : -1;
+}
 static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     char a[4200];                                   /* eight lines of up to 400 signs; the menu reads 4200 */
     int m = 0;
@@ -746,7 +777,8 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         int f = -1, k = -1, at = 0, kind = -1;
         size_t kl = 0;
         if (sscanf(c + 5, "%d %d %n", &f, &k, &at) < 2 || f < 0 || f >= g_nf || k < 0 || k >= g_f[f].n) return C_NONE;
-        if (at && f == g_music) kind = kind_of(c + 5 + at, &kl);
+        if (at && (f == g_music || !f)) kind = kind_of(c + 5 + at, &kl);
+        if (!f && kind != 5) kind = -1;             /* SoundCloud has groups by source only */
         g_scope_kind = kind;
         if (kind >= 0) snprintf(g_scope_name, sizeof g_scope_name, "%s", c + 5 + at + kl + (c[5 + at + kl] == ' '));
         if (f == g_fcur && !is_live(f)) hist_push(g_f[f].pos);
@@ -788,50 +820,54 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
             if (first < 0 || first > g_f[f].n) first = first < 0 ? 0 : g_f[f].n;   /* first + 8 below must not overflow */
             m = snprintf(a, sizeof a, "%d %d", g_f[f].n, f == g_fcur ? g_f[f].pos : -1);
             for (int k = first; k < g_f[f].n && k < first + 8 && m < (int)sizeof a - 520; k++) {
-                char nm[256], ar[96], ti[176];
+                char nm[256];
                 const char *e = g_tracks[g_f[f].first + k], *dir = f == g_music ? g_mm[k].folder : "";
                 name_of(e, nm, sizeof nm);
-                if (!f) {                           /* a SoundCloud track: its name (the key of its picture), artist, title */
-                    sc_parts(nm, g_sc_parts[k], ar, sizeof ar, ti, sizeof ti);
-                    m += snprintf(a + m, sizeof a - (size_t)m, "\n%s\t%s\t%s", nm, ar, ti);
-                } else if (f != g_music) m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", nm);
+                if (!f) { a[m++] = '\n'; m += sc_row(a + m, sizeof a - (size_t)m, k, nm); }
+                else if (f != g_music) m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", nm);
                 else m += snprintf(a + m, sizeof a - (size_t)m, "\n%s\t%s%s%s", nm, dir, dir[0] ? " - " : "", source_of(k));   /* a music entry: folder and source after a tab */
             }
         }
-    } else if (!strncmp(c, "groups ", 7)) {          /* "groups K N" */
+    } else if (!strncmp(c, "groups ", 7)) {          /* "groups [F] K N": F the music folder, or 0 for SoundCloud by source */
         size_t kl = 0;
-        int kind = kind_of(c + 7, &kl), first = atoi(c + 7 + kl), ng = 0, mine = -1, n = g_f[g_music].n;
-        const int *o = kind >= 0 ? order(kind) : NULL;
+        const char *p = c + 7;
+        int f = group_folder(&p), kind = f >= 0 ? kind_of(p, &kl) : -1, first = atoi(p + kl), ng = 0, mine = -1, n = f >= 0 ? g_f[f].n : 0;
+        if (!f && kind != 5) kind = -1;
+        const int *o = kind >= 0 ? order(f, kind) : NULL;
         if (first < 0 || first > n) first = first < 0 ? 0 : n;
         char line[4200] = "";
         int l = 0;
         for (int i = 0; o && i < n;) {             /* runs of one value in the sorted folder */
             int j = i;
-            while (j < n && !strcasecmp(mkey(o[j], kind), mkey(o[i], kind))) j++;
-            if (!mkey(o[i], kind)[0]) { i = j; continue; }
-            for (int k = i; k < j && g_fcur == g_music; k++) if (o[k] == g_f[g_music].pos) mine = ng;
+            while (j < n && !strcasecmp(mkey(f, o[j], kind), mkey(f, o[i], kind))) j++;
+            if (!mkey(f, o[i], kind)[0]) { i = j; continue; }
+            for (int k = i; k < j && g_fcur == f; k++) if (o[k] == g_f[f].pos) mine = ng;
             if (ng >= first && ng < first + 8 && l < (int)sizeof line - 400) {
                 char nm[256];
-                name_of(g_tracks[g_f[g_music].first + o[i]], nm, sizeof nm);
-                l += snprintf(line + l, sizeof line - (size_t)l, "\n%s\t%d\t%s", mkey(o[i], kind), j - i, nm);
+                name_of(g_tracks[g_f[f].first + o[i]], nm, sizeof nm);
+                l += snprintf(line + l, sizeof line - (size_t)l, "\n%s\t%d\t%s", mkey(f, o[i], kind), j - i, nm);
             }
             ng++;
             i = j;
         }
         if (o) m = snprintf(a, sizeof a, "%d %d%s", ng, mine, line);
-    } else if (!strncmp(c, "glist ", 6)) {           /* "glist K N name" */
+    } else if (!strncmp(c, "glist ", 6)) {           /* "glist [F] K N name" */
         size_t kl = 0;
-        int kind = kind_of(c + 6, &kl), first = 0, at = 0;
-        if (kind >= 0 && sscanf(c + 6 + kl, " %d %n", &first, &at) == 1 && at) {
-            int n = group_members(kind, c + 6 + kl + at, g_scope), mine = -1;
-            for (int i = 0; i < n && g_fcur == g_music; i++) if (g_scope[i] == g_f[g_music].pos) mine = i;
+        const char *p = c + 6;
+        int f = group_folder(&p), kind = f >= 0 ? kind_of(p, &kl) : -1, first = 0, at = 0;
+        if (!f && kind != 5) kind = -1;
+        if (kind >= 0 && sscanf(p + kl, " %d %n", &first, &at) == 1 && at) {
+            int n = group_members(f, kind, p + kl + at, g_scope), mine = -1;
+            for (int i = 0; i < n && g_fcur == f; i++) if (g_scope[i] == g_f[f].pos) mine = i;
             m = snprintf(a, sizeof a, "%d %d", n, mine);
             if (first < 0 || first > n) first = first < 0 ? 0 : n;
-            for (int i = first; i < n && i < first + 8 && m < (int)sizeof a - 400; i++) {
+            for (int i = first; i < n && i < first + 8 && m < (int)sizeof a - 520; i++) {
                 char nm[256];
-                name_of(g_tracks[g_f[g_music].first + g_scope[i]], nm, sizeof nm);
+                name_of(g_tracks[g_f[f].first + g_scope[i]], nm, sizeof nm);
+                m += snprintf(a + m, sizeof a - (size_t)m, "\n%d", g_scope[i]);
+                if (!f) { a[m++] = '\t'; m += sc_row(a + m, sizeof a - (size_t)m, g_scope[i], nm); continue; }
                 const char *dir = g_mm[g_scope[i]].folder;
-                m += snprintf(a + m, sizeof a - (size_t)m, "\n%d\t%s\t%s%s%s", g_scope[i], nm, dir, dir[0] ? " - " : "", source_of(g_scope[i]));
+                m += snprintf(a + m, sizeof a - (size_t)m, "\t%s\t%s%s%s", nm, dir, dir[0] ? " - " : "", source_of(g_scope[i]));
             }
         }
     }

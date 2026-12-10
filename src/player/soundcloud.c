@@ -229,15 +229,54 @@ static int jstring(const char *val, char *out, size_t cap) {
     return out[0] != 0;
 }
 
-#define SC_MAX_TRACKS 600
+/* Each line of soundcloud.txt is a source: a profile or a playlist. Each brings up to SC_PER_SOURCE tracks, all
+   together at most SC_MAX_TRACKS (the player holds 4096 entries for everything); a source over either limit is cut
+   and says so in soundcloud.sources. A track two sources name is listed once, for the first. */
+#define SC_PER_SOURCE 600
+#define SC_MAX_TRACKS 2400
 struct sync {
     FILE *list, *dates, *parts;
     char (*seen)[160];          /* track pages already written */
     char (*art)[2][256];        /* per track: name, picture address */
     int n;
-    char ids[SC_MAX_TRACKS][24]; int nids;   /* playlist tracks the answer only names by id */
+    char ids[SC_PER_SOURCE][24]; int nids;   /* playlist tracks the answer only names by id */
     int ids_done;
+    char src[96];               /* the source being read: its name */
+    int src_n, capped;          /* its tracks so far; a limit cut it */
 };
+
+/* The track's title as artist and title: split at the first separator of the first kind it holds, else the title
+   as it is and the uploader as the artist. Runs of blanks become one, both parts are trimmed, and a split that would
+   leave a part empty is not made. */
+void sc_split_title(const char *t, const char *uploader, char *artist, size_t acap, char *title, size_t tcap) {
+    static const char *const SEP[] = { " - ", " \xE2\x80\x93 ", " \xE2\x80\x94 ", " @ ", "_" };   /* - en dash em dash @ _ */
+    char a[300] = "", b[300];
+    snprintf(b, sizeof b, "%s", t);
+    for (size_t k = 0; k < sizeof SEP / sizeof *SEP; k++) {
+        const char *at = strstr(t, SEP[k]);
+        if (!at) continue;
+        char x[300], y[300];
+        snprintf(x, sizeof x, "%.*s", (int)(at - t), t);
+        snprintf(y, sizeof y, "%s", at + strlen(SEP[k]));
+        if (strspn(x, " ") == strlen(x) || strspn(y, " ") == strlen(y)) continue;
+        snprintf(a, sizeof a, "%s", x);
+        snprintf(b, sizeof b, "%s", y);
+        break;
+    }
+    if (!a[0]) snprintf(a, sizeof a, "%s", uploader);
+    char *part[2] = { a, b };
+    for (int i = 0; i < 2; i++) {                    /* blanks: one at a time, none at either end */
+        char *o = part[i];
+        for (const char *p = part[i]; *p; p++) if (*p != ' ' || (o > part[i] && o[-1] != ' ')) *o++ = *p;
+        while (o > part[i] && o[-1] == ' ') o--;
+        *o = 0;
+    }
+    snprintf(artist, acap, "%s", a);
+    snprintf(title, tcap, "%s", b);
+}
+
+/* A text as one column of soundcloud.parts: no tabs or line breaks. */
+static void column(char *s) { for (; *s; s++) if (*s == '\t' || (unsigned char)*s < 0x20) *s = ' '; }
 
 /* A name as it may stand left of "=" in the list and as a file name: no = | and no path characters. */
 static void list_name(char *s) {
@@ -249,14 +288,14 @@ static void list_name(char *s) {
 
 static void sync_track(struct sync *y, const char *t) {
     char title[160], user[80], page[160], art[256], name[256];
-    if (y->n >= SC_MAX_TRACKS) return;
+    if (y->n >= SC_MAX_TRACKS || y->src_n >= SC_PER_SOURCE) { y->capped = 1; return; }
     if (!jstring(jmember(t, "title"), title, sizeof title)) {      /* only an id: ask for the track later */
         const char *id = jmember(t, "id");
-        if (id && !y->ids_done && y->nids < SC_MAX_TRACKS) snprintf(y->ids[y->nids++], sizeof y->ids[0], "%.*s", (int)(jskip(id) - id), id);
+        if (id && !y->ids_done && y->nids < SC_PER_SOURCE) snprintf(y->ids[y->nids++], sizeof y->ids[0], "%.*s", (int)(jskip(id) - id), id);
         return;
     }
     if (!jstring(jmember(t, "permalink_url"), page, sizeof page)) return;
-    for (int i = 0; i < y->n; i++) if (!strcmp(y->seen[i], page)) return;
+    for (int i = 0; i < y->n; i++) if (!strcmp(y->seen[i], page)) return;   /* an earlier source has it */
     const char *u = jmember(t, "user");
     jstring(jmember(u, "username"), user, sizeof user);
     if (!jstring(jmember(t, "artwork_url"), art, sizeof art)) jstring(jmember(u, "avatar_url"), art, sizeof art);
@@ -270,17 +309,30 @@ static void sync_track(struct sync *y, const char *t) {
     if (!jstring(jmember(t, "display_date"), when, sizeof when)) jstring(jmember(t, "created_at"), when, sizeof when);
     when[10] = 0;
     if (y->dates) fprintf(y->dates, "%s\n", when);
-    if (y->parts) {                                  /* artist and title apart, as the API names them */
-        size_t ul = strlen(user);
-        const char *t2 = ul && !strncasecmp(title, user, ul) && !strncmp(title + ul, " - ", 3) ? title + ul + 3 : title;
-        for (char *c = user; *c; c++) if (*c == '\t' || (unsigned char)*c < 0x20) *c = ' ';
-        for (char *c = title; *c; c++) if (*c == '\t' || (unsigned char)*c < 0x20) *c = ' ';
-        fprintf(y->parts, "%s\t%s\n", user, t2);
+    if (y->parts) {                                  /* artist, title and source apart */
+        char ar[300], ti[300];
+        column(user);
+        column(title);
+        sc_split_title(title, user, ar, sizeof ar, ti, sizeof ti);
+        fprintf(y->parts, "%s\t%s\t%s\n", ar, ti, y->src);
     }
     snprintf(y->seen[y->n], sizeof y->seen[0], "%s", page);
     snprintf(y->art[y->n][0], 256, "%s", name);
     snprintf(y->art[y->n][1], 256, "%s", art);
     y->n++;
+    y->src_n++;
+}
+
+/* The tracks of the current source that came only as ids, 40 per request. */
+static void sync_ids(struct sync *y, void **keep, const char *id, char *json, char *req, size_t reqcap) {
+    int nids = y->nids;
+    y->ids_done = 1;                                  /* a track without a title in these answers is not asked for again */
+    for (int i = 0; i < nids && !y->capped;) {
+        int o = snprintf(req, reqcap, SC_API "/tracks?client_id=%s&ids=", id);
+        for (int k = 0; k < 40 && i < nids; k++, i++) o += snprintf(req + o, reqcap - (size_t)o, "%s%s", k ? "%2C" : "", y->ids[i]);
+        if (http_fetch(keep, req, json, 8u << 20, NULL) != 200) continue;
+        for (const char *t = jfirst(json); t; t = jnext(t)) sync_track(y, t);
+    }
 }
 
 static int sync_run(const char *dir) {
@@ -304,39 +356,50 @@ static int sync_run(const char *dir) {
     snprintf(ptmp, sizeof ptmp, "%s/soundcloud.parts.tmp", dir);
     snprintf(ppath, sizeof ppath, "%s/soundcloud.parts", dir);
     y->parts = fopen(ptmp, "w");
+    char stmp[512], spath[512];
+    snprintf(stmp, sizeof stmp, "%s/soundcloud.sources.tmp", dir);
+    snprintf(spath, sizeof spath, "%s/soundcloud.sources", dir);
+    FILE *srcs = fopen(stmp, "w");
 
     while (fgets(line, sizeof line, in)) {
         line[strcspn(line, "\r\n")] = 0;
         if (!sc_is_soundcloud(line)) continue;
-        char enc[1024];
+        char enc[1024], kind[16] = "";
+        const char *why = "";
+        y->src_n = y->nids = y->ids_done = y->capped = 0;
+        snprintf(y->src, sizeof y->src, "%s", line);
         url_encode(line, enc, sizeof enc);
         snprintf(req, sizeof req, SC_API "/resolve?url=%s&client_id=%s", enc, id);
-        if (http_fetch(&keep, req, json, 8u << 20, NULL) != 200) continue;
+        if (http_fetch(&keep, req, json, 8u << 20, NULL) != 200) why = "unreachable";
+        else jstring(jmember(json, "kind"), kind, sizeof kind);
         const char *v = jmember(json, "id");
-        if (!v) continue;
-        snprintf(uid, sizeof uid, "%.*s", (int)(jskip(v) - v), v);
-        snprintf(req, sizeof req, SC_API "/stream/users/%s?limit=100&client_id=%s", uid, id);
-        for (int page = 0; page < 6 && req[0]; page++) {
-            if (http_fetch(&keep, req, json, 8u << 20, NULL) != 200) break;
-            for (const char *it = jfirst(jmember(json, "collection")); it; it = jnext(it)) {
-                const char *t = jmember(it, "track"), *pl = jmember(it, "playlist");
-                if (t) sync_track(y, t);
-                for (const char *pt = jfirst(jmember(pl, "tracks")); pt; pt = jnext(pt)) sync_track(y, pt);
+        char nm[96];                                     /* the source's name: the playlist's title, the user's name */
+        if (!why[0] && jstring(jmember(json, !strcmp(kind, "playlist") ? "title" : "username"), nm, sizeof nm)) snprintf(y->src, sizeof y->src, "%s", nm);
+        column(y->src);
+        if (why[0]) {
+        } else if (!strcmp(kind, "playlist")) {          /* a playlist (.../sets/...): its tracks, some only as ids */
+            for (const char *pt = jfirst(jmember(json, "tracks")); pt; pt = jnext(pt)) sync_track(y, pt);
+        } else if (!strcmp(kind, "user") && v) {         /* a profile: its stream of tracks, reposts and playlists */
+            snprintf(uid, sizeof uid, "%.*s", (int)(jskip(v) - v), v);
+            snprintf(req, sizeof req, SC_API "/stream/users/%s?limit=100&client_id=%s", uid, id);
+            for (int page = 0; page < 6 && req[0] && !y->capped; page++) {
+                if (http_fetch(&keep, req, json, 8u << 20, NULL) != 200) break;
+                for (const char *it = jfirst(jmember(json, "collection")); it; it = jnext(it)) {
+                    const char *t = jmember(it, "track"), *pl = jmember(it, "playlist");
+                    if (t) sync_track(y, t);
+                    for (const char *pt = jfirst(jmember(pl, "tracks")); pt; pt = jnext(pt)) sync_track(y, pt);
+                }
+                char next[1024];
+                req[0] = 0;
+                if (jstring(jmember(json, "next_href"), next, sizeof next))
+                    snprintf(req, sizeof req, "%s%sclient_id=%s", next, strchr(next, '?') ? "&" : "?", id);
             }
-            char next[1024];
-            req[0] = 0;
-            if (jstring(jmember(json, "next_href"), next, sizeof next))
-                snprintf(req, sizeof req, "%s%sclient_id=%s", next, strchr(next, '?') ? "&" : "?", id);
-        }
+        } else why = "unknown";
+        sync_ids(y, &keep, id, json, req, sizeof req);
+        if (!why[0]) why = y->capped ? "cap" : !y->src_n ? "none" : "";
+        if (srcs) fprintf(srcs, "%s\t%s\t%d\t%s\n", line, y->src, y->src_n, why);
     }
-    int nids = y->nids;
-    y->ids_done = 1;                                  /* a track without a title in these answers is not asked for again */
-    for (int i = 0; i < nids && y->n < SC_MAX_TRACKS;) {   /* the playlist tracks that came as ids, 40 per request */
-        int o = snprintf(req, sizeof req, SC_API "/tracks?client_id=%s&ids=", id);
-        for (int k = 0; k < 40 && i < nids; k++, i++) o += snprintf(req + o, sizeof req - (size_t)o, "%s%s", k ? "%2C" : "", y->ids[i]);
-        if (http_fetch(&keep, req, json, 8u << 20, NULL) != 200) continue;
-        for (const char *t = jfirst(json); t; t = jnext(t)) sync_track(y, t);
-    }
+    if (srcs && !fclose(srcs)) rename(stmp, spath);   /* what each source brought, also when none brought anything */
     fclose(y->list);
     y->list = NULL;
     total = y->n;
@@ -373,18 +436,14 @@ done:
     return total;
 }
 
-void sc_parts(const char *name, const char *parts, char *artist, size_t acap, char *title, size_t tcap) {
-    const char *tab = parts ? strchr(parts, '\t') : NULL, *dash = strstr(name, " - ");
-    if (tab && tab[1]) {
+void sc_parts(const char *name, const char *parts, char *artist, size_t acap, char *title, size_t tcap, char *source, size_t scap) {
+    const char *tab = parts ? strchr(parts, '\t') : NULL, *tab2 = tab ? strchr(tab + 1, '\t') : NULL;
+    size_t tl = tab ? (tab2 ? (size_t)(tab2 - tab - 1) : strcspn(tab + 1, "\r\n")) : 0;
+    snprintf(source, scap, "%.*s", tab2 ? (int)strcspn(tab2 + 1, "\r\n") : 0, tab2 ? tab2 + 1 : "");
+    if (tl) {
         snprintf(artist, acap, "%.*s", (int)(tab - parts), parts);
-        snprintf(title, tcap, "%.*s", (int)strcspn(tab + 1, "\r\n"), tab + 1);
-    } else if (dash) {
-        snprintf(artist, acap, "%.*s", (int)(dash - name), name);
-        snprintf(title, tcap, "%s", dash + 3);
-    } else {
-        snprintf(artist, acap, "%s", "");
-        snprintf(title, tcap, "%s", name);
-    }
+        snprintf(title, tcap, "%.*s", (int)tl, tab + 1);
+    } else sc_split_title(name, "", artist, acap, title, tcap);   /* synced before the parts were kept */
 }
 
 /* Two syncs at once would write the same temporary files: the second one returns at once. */

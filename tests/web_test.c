@@ -214,6 +214,13 @@ int main(int argc, char **argv) {
 
     assert(http(port, "POST", "/api/soundcloud", "https://soundcloud.com/someone\nhttps://evil.example/x\n", out, sizeof out) == 200);
     assert(http(port, "GET", "/api/state", "", out, sizeof out) == 200 && strstr(out, "\"profiles\":[\"https://soundcloud.com/someone\"]"));
+    snprintf(p, sizeof p, "%s/soundcloud.sources", dir);   /* what the last sync brought per source */
+    f = fopen(p, "w");
+    fputs("https://soundcloud.com/someone\tSome \"One\"\t600\tcap\nhttps://soundcloud.com/x/sets/y\thttps://soundcloud.com/x/sets/y\t0\tunreachable\nbroken line\n", f);
+    fclose(f);
+    assert(http(port, "GET", "/api/state", "", out, sizeof out) == 200);
+    assert(strstr(out, "\"sources\":[{\"url\":\"https://soundcloud.com/someone\",\"name\":\"Some \\\"One\\\"\",\"n\":600,\"why\":\"cap\"},"
+                       "{\"url\":\"https://soundcloud.com/x/sets/y\",\"name\":\"https://soundcloud.com/x/sets/y\",\"n\":0,\"why\":\"unreachable\"}]}"));
 
     /* Host names a user reaches the PS5 by, and those a foreign site would send */
     assert(web_host_ok("192.0.2.10:9180") && web_host_ok("192.0.2.10") && web_host_ok("[2001:db8::1]:9180") && web_host_ok("localhost:9180"));

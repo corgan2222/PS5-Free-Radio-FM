@@ -5,7 +5,8 @@
 //   GET  /                the page (<dir>/web/index.html)
 //   GET  /api/state       {"version","now","paused","vol","folder","pos","tracks","elapsed","dur","audible" (somebody hears it),
 //                         "offline","foot","notify","fvol","shuffle","music" (the music folder's number),"mtracks",
-//                         "mlocal":[on the PS5, on USB],"stations":[{name,genre,url}],"profiles":[...]}
+//                         "mlocal":[on the PS5, on USB],"stations":[{name,genre,url}],"profiles":[...],
+//                         "sources":[{url,name,n,why}] (what the last sync brought per line of soundcloud.txt)}
 //   GET  /api/music       [["Name","Folder","Artist","Album","Genre","Source","Playlist"], ...]: the music folder, in the
 //                         player's order ("" where unknown; music.h)
 //   POST /api/net/<op>    the network browser: hosts | shares | dirs | sources | add | del | scan | progress | jf_find | jf_login |
@@ -157,6 +158,25 @@ static size_t state_json(char *out, size_t cap) {
             if (!sc_is_soundcloud(line)) continue;
             if (n++) out[o++] = ',';
             o = web_json_str(out, o, cap, line);
+        }
+        fclose(f);
+    }
+    o += (size_t)snprintf(out + o, cap - o, "],\"sources\":[");   /* what the last sync brought per profile or playlist */
+    snprintf(path, sizeof path, "%s/soundcloud.sources", g_dir);
+    n = 0;
+    if ((f = fopen(path, "r"))) {
+        while (fgets(line, sizeof line, f) && o + 800 < cap) {
+            line[strcspn(line, "\r\n")] = 0;
+            char *col[4] = { line, NULL, NULL, NULL };   /* address, name, tracks, why */
+            for (int k = 1; k < 4 && col[k - 1]; k++) if ((col[k] = strchr(col[k - 1], '\t'))) *col[k]++ = 0;
+            if (!col[3]) continue;
+            o += (size_t)snprintf(out + o, cap - o, "%s{\"url\":", n++ ? "," : "");
+            o = web_json_str(out, o, cap, col[0]);
+            o += (size_t)snprintf(out + o, cap - o, ",\"name\":");
+            o = web_json_str(out, o, cap, col[1]);
+            o += (size_t)snprintf(out + o, cap - o, ",\"n\":%d,\"why\":", atoi(col[2]));
+            o = web_json_str(out, o, cap, col[3]);
+            out[o++] = '}';
         }
         fclose(f);
     }
