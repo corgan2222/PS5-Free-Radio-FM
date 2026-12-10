@@ -99,6 +99,12 @@ int main(int argc, char **argv) {
     f = fopen(p, "w");
     fputs("JPEGDATA", f);
     fclose(f);
+    snprintf(p, sizeof p, "%s/icons", dir);
+    mkdir(p, 0777);
+    snprintf(p, sizeof p, "%s/icons/Plain.jpg", dir);
+    f = fopen(p, "w");
+    fputs("ICONDATA", f);
+    fclose(f);
     snprintf(p, sizeof p, "%s/stations.txt", dir);
 
     pthread_t t;
@@ -110,6 +116,9 @@ int main(int argc, char **argv) {
     assert(http(port, "GET", "/cover?n=1", "", out, sizeof out) == 200 && strstr(out, "image/jpeg") && strstr(out, "JPEGDATA"));
     assert(http(port, "GET", "/cover?n=0", "", out, sizeof out) == 404);      /* no picture stored */
     assert(http(port, "GET", "/cover?n=99", "", out, sizeof out) == 404);     /* no such track */
+    assert(http(port, "GET", "/icon?n=1", "", out, sizeof out) == 200 && strstr(out, "image/jpeg") && strstr(out, "ICONDATA"));
+    assert(http(port, "GET", "/icon?n=0", "", out, sizeof out) == 404);       /* a station without a picture */
+    assert(http(port, "GET", "/icon?n=9", "", out, sizeof out) == 404);       /* no such station */
     assert(http(port, "GET", "/api/state", "", out, sizeof out) == 200);
     assert(strstr(out, "{\"version\":\"0."));
     assert(strstr(out, "\"now\":\"He said \\\"hi\\\" \\\\ there\""));           /* quotes and backslash escaped */

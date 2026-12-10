@@ -6,6 +6,7 @@
 //   GET  /api/tracks      ["Artist - Title", ...]: the SoundCloud list, in order
 //   GET  /api/dates       ["2025-11-30", ...]: the day each of them was published, "" where unknown
 //   GET  /cover?n=N       the picture of SoundCloud track N (covers/<name>.jpg)
+//   GET  /icon?n=N        the picture of station N (icons/<name>.png or .jpg), 404 when it has none
 //   POST /api/stations    body = stations.txt, lines "Name|Genre=http..."; an address that is new is tried first,
 //                         and nothing is saved when it does not play: 422 {"error":"Name: reason"}
 //   POST /api/icon        body = station name, newline, address of a PNG or JPEG: the PS5 fetches it as that
@@ -334,6 +335,24 @@ static void serve(int c) {
             send(c, h, (size_t)n, 0);
             for (size_t o = 0; o < len;) { ssize_t k = send(c, out + o, len - o, 0); if (k <= 0) break; o += (size_t)k; }
         } else reply(c, "404 Not Found", "text/plain", "no picture", 10);
+    } else if (!post && !strncmp(path, "/icon?n=", 8)) {
+        char p[700], line[768], *name = NULL, *genre, *url;
+        size_t len = 0;
+        const char *type = "image/png";
+        int want = atoi(path + 8), n = 0;
+        snprintf(p, sizeof p, "%s/stations.txt", g_dir);
+        FILE *f = fopen(p, "r");
+        while (f && fgets(line, sizeof line, f))
+            if (web_split_station(line, &name, &genre, &url) && n++ == want) break; else name = NULL;
+        if (f) fclose(f);
+        for (int e = 0; name && e < 2 && !len; e++) {
+            for (char *s = name; *s; s++)                /* the same replacements as when the picture was stored */
+                if (*s == '/' || *s == '\\' || *s == ':' || *s == '*' || *s == '?' || *s == '"' || *s == '<' || *s == '>' || *s == '|') *s = '_';
+            snprintf(p, sizeof p, "%s/icons/%s.%s", g_dir, name, e ? "jpg" : "png");
+            if ((f = fopen(p, "rb"))) { len = fread(out, 1, sizeof out, f); fclose(f); if (e) type = "image/jpeg"; }
+        }
+        if (len) reply(c, "200 OK", type, out, len);
+        else reply(c, "404 Not Found", "text/plain", "no picture", 10);
     } else if (!post && !strcmp(path, "/api/state")) {
         reply(c, "200 OK", "application/json", out, state_json(out, sizeof out));
     } else if (post && !strcmp(path, "/api/stations")) {

@@ -198,8 +198,16 @@ static void put_label(void) { if (g_ring) wr(RI_TITLE, g_label, strlen(g_label) 
    .png, else a plain tile. */
 static unsigned char g_pic[VIP_PIC_BYTES];
 static unsigned g_pic_ver;
-static void set_pic(const char *name) {
-    char path[400];
+/* A station's or track's name as a file name: the signs a path cannot hold become _ (the web page and the menu do
+   the same). */
+static void file_name(char *out, size_t cap, const char *name) {
+    snprintf(out, cap, "%s", name);
+    for (char *s = out; *s; s++)
+        if (*s == '/' || *s == '\\' || *s == ':' || *s == '*' || *s == '?' || *s == '"' || *s == '<' || *s == '>' || *s == '|') *s = '_';
+}
+static void set_pic(const char *entry) {
+    char path[400], name[256];
+    file_name(name, sizeof name, entry);
     snprintf(path, sizeof path, g_fcur == 0 ? DATA "/covers/%s.jpg" : DATA "/icons/%s.jpg", name);
     int ok = vip_pic_load(path, g_pic);
     if (!ok && g_fcur > 0) { snprintf(path, sizeof path, DATA "/icons/%s.png", name); ok = vip_pic_load(path, g_pic); }
@@ -213,11 +221,17 @@ static void send_note(void) {
     struct stat st;
     g_note_pending = 0;
     if (!g_notify || !g_nt) return;
-    name_of(g_tracks[cur_index()], name, sizeof name);
-    snprintf(path, sizeof path, DATA "/covers/%s.jpg", name);
-    if (g_fcur == 0 && !stat(path, &st)) {        /* the system UI knows /data as /user/data and must be able to read it */
+    name_of(g_tracks[cur_index()], path, sizeof path);
+    file_name(name, sizeof name, path);
+    /* a track's cover, a station's own picture; the system UI knows /data as /user/data and must be able to read it */
+    static const char *const where[3] = { "covers/%s.jpg", "icons/%s.png", "icons/%s.jpg" };
+    for (int i = g_fcur == 0 ? 0 : 1; i < (g_fcur == 0 ? 1 : 3) && !icon[0]; i++) {
+        char rel[300];
+        snprintf(rel, sizeof rel, where[i], name);
+        snprintf(path, sizeof path, DATA "/%s", rel);
+        if (stat(path, &st)) continue;
         chmod(path, 0644);
-        snprintf(icon, sizeof icon, "/user" DATA "/covers/%s.jpg", name);
+        snprintf(icon, sizeof icon, "/user" DATA "/%s", rel);
     }
     int rc = vip_notify(g_title, g_f[g_fcur].name, icon);
     L("note: \"%s\" (%s)%s", g_title, icon[0] ? "with picture" : "no picture", rc ? ": not sent" : "");
@@ -482,12 +496,13 @@ static int play(const char *entry, int live) {
 
 /* For the web page: a station's picture from an address into <data>/icons/<name>.png or .jpg (what the menu and the
    wheel show for it). Only PNG and JPEG, at most 600 KB. Returns 0 when it is stored. */
-static int fetch_icon(const char *name, const char *url) {
+static int fetch_icon(const char *station, const char *url) {
     static char buf[600 * 1024];
     size_t len = 0;
     void *keep = NULL;
-    char path[400];
-    if (!name[0] || strlen(name) > 120 || strpbrk(name, "/\\:*?\"<>|") || strstr(name, "..")) return -1;
+    char path[400], name[160];
+    if (!station[0] || strlen(station) > 120 || station[0] == '.') return -1;
+    file_name(name, sizeof name, station);
     if (strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) return -1;
     long st = vr_http_fetch(&keep, url, buf, sizeof buf, &len);
     vr_http_done(&keep);
@@ -499,6 +514,7 @@ static int fetch_icon(const char *name, const char *url) {
     if (!f) return -1;
     size_t w = fwrite(buf, 1, len, f);
     fclose(f);
+    chmod(path, 0644);
     L("icon for %s: %zu bytes stored", name, w);
     return w == len ? 0 : -1;
 }

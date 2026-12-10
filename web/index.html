@@ -301,9 +301,15 @@ function render() {
   $(state.notify ? "n-on" : "n-off").checked = true;
   if (demo && !$("tracks").children.length) drawTracks();
   markTrack();
-  var ul = $("stations"); ul.textContent = "";
+  var ul = $("stations"), sig = JSON.stringify(state.stations) + state.folder;
+  if (sig !== ul.dataset.sig) {                               /* again only when it changed: its pictures need not load every poll */
+  ul.dataset.sig = sig; ul.textContent = "";
   state.stations.forEach(function (s, i) {
     var li = el("li"), name = el("div", "name");
+    var box = el("div", "artbox"), img = el("img", "art"); img.alt = ""; img.loading = "lazy";
+    img.onerror = function () { img.removeAttribute("src"); };
+    if (!demo) img.src = "/icon?n=" + i; else if (s.icon) img.src = s.icon;   /* without a PS5: straight from the directory */
+    box.appendChild(img); li.appendChild(box);
     name.appendChild(el("b", null, s.name)); name.appendChild(el("small", null, s.url));
     li.appendChild(name);
     if (s.genre) li.appendChild(el("span", "genre", s.genre));
@@ -318,6 +324,7 @@ function render() {
     li.appendChild(up); li.appendChild(del); ul.appendChild(li);
   });
   if (!state.stations.length) ul.appendChild(el("li", "sub", "No stations yet."));
+  }
   var pl = $("profiles"); pl.textContent = "";
   state.profiles.forEach(function (p, i) {
     var li = el("li"), name = el("div", "name"); name.appendChild(el("b", null, p)); li.appendChild(name);
@@ -391,9 +398,11 @@ function foundRow(st) {
   var add = el("button", "go", have ? "Added" : "Add"); add.setAttribute("aria-label", "Add " + name); add.disabled = have;
   add.onclick = function () {
     add.disabled = true;
-    state.stations.push({ name: name, genre: genre, url: addr });
+    state.stations.push({ name: name, genre: genre, url: addr, icon: img.hasAttribute("src") ? st.favicon : "" });
     saveStations("Added " + name, true, name);
-    if (img.hasAttribute("src")) api("/api/icon", name + "\n" + st.favicon).catch(function () {});   /* its picture, when the PS5 can use it */
+    if (img.hasAttribute("src")) api("/api/icon", name + "\n" + st.favicon).then(function () {
+      $("stations").dataset.sig = ""; render();               /* the PS5 has it now: show it in the list */
+    }).catch(function () {});                                 /* not a PNG or JPEG, or not reachable: no picture */
   };
   li.appendChild(box); li.appendChild(nm); li.appendChild(hear); li.appendChild(add);
   return li;
@@ -425,6 +434,7 @@ $("findstation").onsubmit = function (ev) {
   browse(false);
 };
 $("f-more").onclick = function () { browse(true); };
+$("f-country").onchange = function () { find.q = $("f-q").value.trim(); find.country = $("f-country").value; browse(false); };
 $("addprofile").onsubmit = function (ev) {
   ev.preventDefault();
   var url = $("p-url").value.trim();
