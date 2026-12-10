@@ -2,7 +2,7 @@
 // One thread, one request at a time, HTTP/1.0 style answers. Everything it changes goes through files in the data
 // folder or through the player's own control port (UDP 127.0.0.1:9112), so it shares no state with the player.
 //   GET  /                the page (<dir>/web/index.html)
-//   GET  /api/state       {"version","now","paused","vol","mode","folder","pos","tracks","stations":[{name,genre,url}],"profiles":[...]}
+//   GET  /api/state       {"version","audible" (somebody hears it),"now","paused","vol","mode","folder","pos","tracks","stations":[{name,genre,url}],"profiles":[...]}
 //   GET  /api/tracks      ["Artist - Title", ...]: the SoundCloud list, in order
 //   GET  /api/dates       ["2025-11-30", ...]: the day each of them was published, "" where unknown
 //   GET  /cover?n=N       the picture of SoundCloud track N (covers/<name>.jpg)
@@ -100,8 +100,8 @@ static size_t state_json(char *out, size_t cap) {
     if (ctl("cats", cats, sizeof cats) > 0) folder = atoi(cats);
     ctl("mode", mode, sizeof mode);
     char tm[48] = "";
-    int elapsed = 0, dur = 0;
-    if (ctl("time", tm, sizeof tm) > 0) sscanf(tm, "%d %d", &elapsed, &dur);
+    int elapsed = 0, dur = 0, audible = 1;
+    if (ctl("time", tm, sizeof tm) > 0) sscanf(tm, "%d %d %d", &elapsed, &dur, &audible);
     char op[32] = "", foot[8] = "pause";
     int notify = 1, fvol = 40;
     if (ctl("opts", op, sizeof op) > 0) sscanf(op, "%7s %d %d", foot, &notify, &fvol);
@@ -113,8 +113,9 @@ static size_t state_json(char *out, size_t cap) {
     o = web_json_str(out, o, cap, now);
     o += (size_t)snprintf(out + o, cap - o, ",\"paused\":%s,\"vol\":%d,\"mode\":", paused ? "true" : "false", vol);
     o = web_json_str(out, o, cap, !strncmp(mode, "custom", 6) ? "custom" : "always");
-    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"elapsed\":%d,\"dur\":%d,\"foot\":\"%s\",\"notify\":%s,\"fvol\":%d,\"stations\":[",
-                          folder, pos - 1, tracks, elapsed, dur, !strcmp(foot, "play") ? "play" : "pause", notify ? "true" : "false", fvol);
+    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"elapsed\":%d,\"dur\":%d,\"audible\":%s,\"foot\":\"%s\",\"notify\":%s,\"fvol\":%d,\"stations\":[",
+                          folder, pos - 1, tracks, elapsed, dur, audible ? "true" : "false", !strcmp(foot, "play") ? "play" : "pause",
+                          notify ? "true" : "false", fvol);
     snprintf(path, sizeof path, "%s/stations.txt", g_dir);
     int n = 0;
     if ((f = fopen(path, "r"))) {

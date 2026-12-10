@@ -146,7 +146,8 @@ static void file_name(char *s) {                            /* the same replacem
 }
 /* Loads <dir>/<name>.jpg (or .png) scaled to size x size into p, unless p already holds it. */
 static void pic_load(pic *p, const char *dir, const char *name, int size) {
-    if (p->size == size && p->dir == dir && !strcmp(p->name, name)) return;
+    /* a picture that was missing is looked for again: a station's may arrive while the menu runs */
+    if (p->size == size && p->dir == dir && !strcmp(p->name, name) && p->ok) return;
     p->dir = dir;
     snprintf(p->name, sizeof p->name, "%s", name);
     p->size = size;
@@ -208,7 +209,7 @@ static void pic_draw(const pic *p, int x0, int y0, int size, int rad, rgb fallba
 
 // ---------------- what the menu shows ----------------
 typedef struct {
-    char now[200]; int paused, vol, volfoot, elapsed, dur;   /* vol: the one that counts now; volfoot: it is the on-foot one */
+    char now[200]; int paused, audible, vol, volfoot, elapsed, dur;   /* vol: the one that counts now; volfoot: it is the on-foot one */
     char cats[16][48]; int ncat, cat;
     int onrow, tab;                                         /* the tab row has the keys; 0 = SoundCloud, 1 = stations */
     int web; char addr[64];                                 /* the address panel is up; the web page's address */
@@ -286,7 +287,7 @@ static void draw(void) {
     if (g_v.cat > 0 && g_v.cat < g_v.ncat) pic_load(&g_now_pic, g_icons, g_v.cats[g_v.cat], 104);   /* a station plays */
     else pic_load(&g_now_pic, g_covers, g_v.now, 104);
     pic_draw(&g_now_pic, 34, 138, 104, 14, HOT);
-    text(g_v.paused ? "PAUSED" : "ON AIR", 154, 140, 17, g_v.paused ? DIM : PINK, 255);
+    text(g_v.paused ? "PAUSED" : g_v.audible ? "ON AIR" : "WAITING", 154, 140, 17, g_v.paused || !g_v.audible ? DIM : PINK, 255);
     {   /* the title on up to two lines, broken at a space */
         char a[300], b[300] = "";
         snprintf(a, sizeof a, "%s", g_v.now[0] ? g_v.now : "Nothing playing");
@@ -378,7 +379,7 @@ int main(int argc, char **argv) {
     if (argc < 3 || !stbtt_InitFont(&g_font, g_font_roboto, 0)) return 2;
     snprintf(g_covers, sizeof g_covers, "%s", argv[1]);
     snprintf(g_v.now, sizeof g_v.now, "Sven Gordon - Grooveable");
-    g_v.vol = 35; g_v.elapsed = 1375; g_v.dur = 4980;
+    g_v.vol = 35; g_v.elapsed = 1375; g_v.dur = 4980; g_v.audible = 1;
     const char *cats[] = { "SoundCloud", "Deutschlandfunk", "Nightwave Plaza", "Bassdrive DnB" };
     for (int i = 0; i < 4; i++) snprintf(g_v.cats[i], 48, "%s", cats[i]);
     g_v.ncat = 4; g_v.cat = 0;
@@ -557,7 +558,8 @@ static int refresh(int force_list) {
         }
     } else { g_v.total = 0; g_v.nnames = 0; snprintf(g_v.now, sizeof g_v.now, "The radio player is not running"); }
     g_v.elapsed = g_v.dur = 0;
-    if (player("time", r, sizeof r) > 0) sscanf(r, "%d %d", &g_v.elapsed, &g_v.dur);
+    g_v.audible = 1;
+    if (player("time", r, sizeof r) > 0) sscanf(r, "%d %d %d", &g_v.elapsed, &g_v.dur, &g_v.audible);
     if (player("volstep 0", r, sizeof r) > 0) sscanf(r, "%d %d", &g_v.volfoot, &g_v.vol);
     if (player("cats", r, sizeof r) > 0) {
         g_v.ncat = 0;

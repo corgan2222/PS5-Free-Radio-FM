@@ -35,7 +35,7 @@ static void *fake_player(void *arg) {
         const char *r = NULL;
         if (!strcmp(c, "status")) r = "playing 3/607 vol 35 He said \"hi\" \\ there";
         else if (!strcmp(c, "mode")) r = "custom";
-        else if (!strcmp(c, "time")) r = "75 3600";
+        else if (!strcmp(c, "time")) r = "75 3600 0";
         else if (!strcmp(c, "opts")) r = "play 0 55";
         else snprintf(g_last_cmd, sizeof g_last_cmd, "%s", c);
         if (r) sendto(s, r, strlen(r), 0, (struct sockaddr *)&from, fl);
@@ -128,7 +128,7 @@ int main(int argc, char **argv) {
     assert(strstr(out, "{\"version\":\"0."));
     assert(strstr(out, "\"now\":\"He said \\\"hi\\\" \\\\ there\""));           /* quotes and backslash escaped */
     assert(strstr(out, "\"paused\":false,\"vol\":35,\"mode\":\"custom\""));
-    assert(strstr(out, "\"elapsed\":75,\"dur\":3600,\"foot\":\"play\",\"notify\":false,\"fvol\":55"));
+    assert(strstr(out, "\"elapsed\":75,\"dur\":3600,\"audible\":false,\"foot\":\"play\",\"notify\":false,\"fvol\":55"));
     assert(strstr(out, "{\"name\":\"DLF\",\"genre\":\"Info\",\"url\":\"https://example.org/a.mp3\"}"));
     assert(strstr(out, "{\"name\":\"Plain\",\"genre\":\"\",\"url\":\"http://example.org/b\"}"));
     assert(!strstr(out, "broken"));

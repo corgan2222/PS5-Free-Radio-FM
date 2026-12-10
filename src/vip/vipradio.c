@@ -367,7 +367,9 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     if (!strncmp(c, "status", 6))
         m = snprintf(a, sizeof a, "%s %d/%d vol %d %s", g_paused ? "paused" : "playing", g_f[g_fcur].pos + 1, g_f[g_fcur].n, g_volume, g_title);
     else if (!strcmp(c, "mode")) m = snprintf(a, sizeof a, "custom");   /* the game decides where it is heard */
-    else if (!strncmp(c, "time", 4)) m = snprintf(a, sizeof a, "%d %d", (int)(g_played / 48000), g_dur_s);
+    else if (!strncmp(c, "time", 4))                /* seconds played, length, and 1 while somebody hears it */
+        m = snprintf(a, sizeof a, "%d %d %d", (int)(g_played / 48000), g_dur_s,
+                     !g_paused && (g_heard == 1 || (g_direct && g_on_foot && !g_game_paused)));
     else if (!strncmp(c, "opts", 4)) m = snprintf(a, sizeof a, "%s %d %d", g_foot_pause ? "pause" : "play", g_notify, g_foot_vol);
     else if (!strncmp(c, "volstep ", 8)) {         /* on foot the direct output's own volume, else the radio's */
         int *v = g_on_foot ? &g_foot_vol : &g_volume, d = atoi(c + 8);
