@@ -189,6 +189,30 @@ int header_is_status(const char *line, size_t len) {
     return (len >= 5 && !memcmp(line, "HTTP/", 5)) || (len >= 4 && !memcmp(line, "ICY ", 4));
 }
 
+// ---- host names ----
+
+int url_host_is_local(const char *url) {
+    static const char *const LAN[] = { ".local", ".lan", ".home", ".internal", ".localdomain", ".home.arpa" };
+    const char *h = strstr(url, "://");
+    h = h ? h + 3 : url;
+    size_t n = strcspn(h, "/?#");
+    const char *at = memchr(h, '@', n);                  /* user:password@ */
+    if (at) { n -= (size_t)(at + 1 - h); h = at + 1; }
+    if (n && h[0] == '[') return 1;                       /* an IPv6 literal */
+    const char *colon = memchr(h, ':', n);
+    if (colon) n = (size_t)(colon - h);
+    if (n && h[n - 1] == '.') n--;
+    if (!n) return 0;
+    size_t digits = 0;
+    for (size_t i = 0; i < n; i++) digits += (h[i] >= '0' && h[i] <= '9') || h[i] == '.';
+    if (digits == n || !memchr(h, '.', n) || (n == 9 && !strncasecmp(h, "localhost", 9))) return 1;
+    for (size_t i = 0; i < sizeof LAN / sizeof *LAN; i++) {
+        size_t k = strlen(LAN[i]);
+        if (n > k && !strncasecmp(h + n - k, LAN[i], k)) return 1;
+    }
+    return 0;
+}
+
 // ---- MP3 length ----
 
 /* Layer III bit rates in kbit/s by the header's 4-bit index (0 = free format, 15 = invalid): MPEG-1, then MPEG-2

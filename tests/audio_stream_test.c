@@ -201,12 +201,29 @@ static void test_length(void) {
     assert(mp3_length_ms(UINT64_MAX, 44100, free_format, 100000, 0) == 0);
 }
 
+/* Which names skip DNS over HTTPS: the home network's own names and addresses. */
+static void test_local_names(void) {
+    assert(url_host_is_local("http://nas/music/"));
+    assert(url_host_is_local("http://jellyfin:8096"));
+    assert(url_host_is_local("http://user:secret@nas:8080/x"));
+    assert(url_host_is_local("http://192.0.2.10:8096/Audio/1"));
+    assert(url_host_is_local("http://[2001:db8::1]:8096/"));
+    assert(url_host_is_local("http://media.local/a.mp3") && url_host_is_local("http://NAS.LAN./a"));
+    assert(url_host_is_local("http://box.home.arpa/") && url_host_is_local("http://localhost:9180/"));
+    assert(!url_host_is_local("https://soundcloud.com/demo-artist"));
+    assert(!url_host_is_local("https://radio.example:8000/stream?a=b.local"));
+    assert(!url_host_is_local("http://local.example.com/"));
+    assert(!url_host_is_local("http://nas.example.org@radio.example/"));   /* the host is after the @ */
+    assert(!url_host_is_local("http:///x"));
+}
+
 int main(void) {
     test_icy();
     test_titles();
     test_headers();
     test_ring();
     test_length();
+    test_local_names();
     puts("audio_stream ok");
     return 0;
 }

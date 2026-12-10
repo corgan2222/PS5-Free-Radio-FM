@@ -216,8 +216,10 @@ struct kid { char id[256], title[256]; };
 static void walk(struct walk *w, const char *id, const char *title, int depth, char *err, size_t ecap) {
     struct kid *kids = NULL;
     int nk = 0;
-    for (int start = 0, total = 1, k; start < total && *w->n < w->max; start += k) {
+    for (int start = 0, total = 1, k, had = -1; start < total && *w->n < w->max; start += k) {
         struct dlna_obj o;
+        if (*w->n + nk == had) break;                    /* the last page added nothing: a server that lies about its total */
+        had = *w->n + nk;
         if ((k = browse(w->control, id, start, w->buf, w->didl, &total, err, ecap)) <= 0) break;
         for (const char *p = w->didl; dlna_next(&p, &o);) {
             if (!o.item) {

@@ -329,14 +329,20 @@ static const char *source_of(int k) {
     if (!strchr(e, MUSIC_SEP)) return "Web";
     return strstr(e, "api_key=") ? "Jellyfin" : "DLNA";   /* only a Jellyfin address carries its sign-in token */
 }
+/* A column of music.list: a tab or a line break inside a name or tag would shift the columns or the lines. */
+static const char *flat(const char *s, char *buf, size_t cap) {
+    snprintf(buf, cap, "%s", s);
+    for (char *c = buf; *c; c++) if (*c == '\t' || *c == '\n' || *c == '\r') *c = ' ';
+    return buf;
+}
 static void music_list_write(void) {
-    char nm[256];
+    char nm[256], c0[256], c1[256], c2[256], c3[256], c4[256], c5[256];
     FILE *f = fopen(DATA "/music.list.tmp", "w");
     for (int k = 0; f && k < g_f[g_music].n; k++) {
         const struct music_meta *m = &g_mm[k];
         name_of(g_tracks[g_f[g_music].first + k], nm, sizeof nm);
-        for (char *c = nm; *c; c++) if (*c == '\t') *c = ' ';   /* a file's name may hold a tab */
-        fprintf(f, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", nm, m->folder, m->artist, m->album, m->genre, source_of(k), m->playlist);
+        fprintf(f, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", flat(nm, c0, sizeof c0), flat(m->folder, c1, sizeof c1), flat(m->artist, c2, sizeof c2),
+                flat(m->album, c3, sizeof c3), flat(m->genre, c4, sizeof c4), source_of(k), flat(m->playlist, c5, sizeof c5));
     }
     if (f && !fclose(f)) rename(DATA "/music.list.tmp", DATA "/music.list");   /* the web page never reads half a list */
 }
@@ -713,7 +719,7 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     } else if (!strncmp(c, "list ", 5)) {
         int f = -1, first = 0;
         if (sscanf(c + 5, "%d %d", &f, &first) >= 1 && f >= 0 && f < g_nf) {
-            if (first < 0) first = 0;
+            if (first < 0 || first > g_f[f].n) first = first < 0 ? 0 : g_f[f].n;   /* first + 8 below must not overflow */
             m = snprintf(a, sizeof a, "%d %d", g_f[f].n, f == g_fcur ? g_f[f].pos : -1);
             for (int k = first; k < g_f[f].n && k < first + 8 && m < (int)sizeof a - 400; k++) {
                 char nm[256];
@@ -727,6 +733,7 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         size_t kl = 0;
         int kind = kind_of(c + 7, &kl), first = atoi(c + 7 + kl), ng = 0, mine = -1, n = g_f[g_music].n;
         const int *o = kind >= 0 ? order(kind) : NULL;
+        if (first < 0 || first > n) first = first < 0 ? 0 : n;
         char line[4200] = "";
         int l = 0;
         for (int i = 0; o && i < n;) {             /* runs of one value in the sorted folder */
@@ -750,7 +757,8 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
             int n = group_members(kind, c + 6 + kl + at, g_scope), mine = -1;
             for (int i = 0; i < n && g_fcur == g_music; i++) if (g_scope[i] == g_f[g_music].pos) mine = i;
             m = snprintf(a, sizeof a, "%d %d", n, mine);
-            for (int i = first < 0 ? 0 : first; i < n && i < first + 8 && m < (int)sizeof a - 400; i++) {
+            if (first < 0 || first > n) first = first < 0 ? 0 : n;
+            for (int i = first; i < n && i < first + 8 && m < (int)sizeof a - 400; i++) {
                 char nm[256];
                 name_of(g_tracks[g_f[g_music].first + g_scope[i]], nm, sizeof nm);
                 const char *dir = g_mm[g_scope[i]].folder;
@@ -834,6 +842,73 @@ static int deliver(const int16_t *out, int k, int live) {
     }
 }
 
+/* Opening an address takes up to a minute (playlist, SoundCloud, TLS, the first audio). A thread of its own does it,
+   so that the main thread answers commands, reads the pad and follows the game meanwhile. */
+struct opening {
+    pthread_mutex_t mx;
+    int done, gone;                     /* done: the thread is through; gone: nobody waits for it any more */
+    char url[2100], why[200];
+    as_stream *s;
+    unsigned rate, ch;
+    int probe, probed, offline;         /* after a failure: ask the internet once */
+};
+static void *open_thread(void *arg) {
+    struct opening *o = arg;
+    as_stream *s = as_open(o->url, &o->rate, &o->ch);
+    if (!s) {
+        snprintf(o->why, sizeof o->why, "%s", as_error());
+        if (o->probe) {
+            char b[600];
+            o->offline = http_get("https://1.1.1.1/cdn-cgi/trace", b, sizeof b) != 200;
+            o->probed = 1;
+        }
+    }
+    pthread_mutex_lock(&o->mx);
+    o->s = s;
+    o->done = 1;
+    int gone = o->gone;
+    pthread_mutex_unlock(&o->mx);
+    if (gone) { as_close(s); pthread_mutex_destroy(&o->mx); free(o); }
+    return NULL;
+}
+static struct opening *open_start(const char *url, int probe) {
+    struct opening *o = calloc(1, sizeof *o);
+    pthread_t t;
+    if (!o) return NULL;
+    snprintf(o->url, sizeof o->url, "%s", url);
+    o->probe = probe;
+    pthread_mutex_init(&o->mx, NULL);
+    if (pthread_create(&t, NULL, open_thread, o)) {   /* no thread: open here, waiting */
+        o->s = as_open(o->url, &o->rate, &o->ch);
+        if (!o->s) snprintf(o->why, sizeof o->why, "%s", as_error());
+        o->done = 1;
+    } else pthread_detach(t);
+    return o;
+}
+/* The stream once it is open; NULL when it failed (o->why says why; the caller frees o) or when a command came
+   first (in *cmd; the thread then closes what it opens and frees o). */
+static as_stream *open_wait(struct opening *o, unsigned *rate, unsigned *ch, int *cmd) {
+    for (; o;) {
+        pthread_mutex_lock(&o->mx);
+        int done = o->done;
+        pthread_mutex_unlock(&o->mx);
+        if (done) { *rate = o->rate; *ch = o->ch; pthread_mutex_destroy(&o->mx); return o->s; }
+        int c = poll_cmd();
+        if (c) {
+            pthread_mutex_lock(&o->mx);
+            done = o->done;
+            o->gone = !done;
+            pthread_mutex_unlock(&o->mx);
+            if (done) { as_close(o->s); pthread_mutex_destroy(&o->mx); free(o); }
+            *cmd = c;
+            return NULL;
+        }
+        ri_fill();                              /* the pad and the game's state, as while playing */
+        usleep(20000);
+    }
+    return NULL;
+}
+
 static int play(const char *entry, int live) {
     unsigned rate = 0, ch = 0;
     char name[256];
@@ -846,37 +921,42 @@ static int play(const char *entry, int live) {
     L("open %.*s", key ? (int)(key - url_of(entry)) : (int)strlen(url_of(entry)), url_of(entry));
     g_played = 0;
     g_dur_s = 0;
-    as_stream *s = as_open(url_of(entry), &rate, &ch);
-    g_open_failed = !s;
+    int listed_s = secs_of(entry), cmd = C_NONE;   /* a command below may reload the list: entry is not read after it */
+    static int fails;
+    static double asked;
+    /* is it this address, or the internet? After a second failure in a row, one plain request tells */
+    struct opening *o = open_start(url_of(entry), fails >= 1 && now_s() - asked > 60);
+    as_stream *s = open_wait(o, &rate, &ch, &cmd);
+    g_open_failed = !s && !cmd;
+    if (cmd) return cmd;
     if (!s) {
-        L("cannot open: %s", as_error());
-        static int fails;
-        static double asked;
-        if (++fails >= 2 && now_s() - asked > 60) {   /* is it this address, or the internet? One plain request tells */
-            static char b[600];
+        L("cannot open: %s", o ? o->why : "out of memory");
+        if (++fails >= 2 && o && o->probed) {
             asked = now_s();
-            long st = http_get("https://1.1.1.1/cdn-cgi/trace", b, sizeof b);
-            g_offline = st != 200;
-            if (g_offline) L("net: no internet access (the probe answered %ld)", st);
+            g_offline = o->offline;
+            if (g_offline) L("net: no internet access (the probe got no answer)");
             fails = 0;
         }
+        free(o);
         for (int i = 0; i < 30; i++) { int c = poll_cmd(); if (c) return c; usleep(100000); }   /* not a busy loop on a dead address */
         return C_NONE;
     }
+    free(o);
     struct resampler rs;
     if (resampler_open(&rs, rate)) { L("cannot resample %u Hz", rate); as_close(s); return C_NONE; }
     g_dur_s = live ? 0 : (int)(as_length_ms(s) / 1000);
-    if (!live && !g_dur_s) g_dur_s = secs_of(entry);   /* a server's stream that sends no length: the length it listed */
+    if (!live && !g_dur_s) g_dur_s = listed_s;   /* a server's stream that sends no length: the length it listed */
     L("playing %s (%u Hz, %u ch, %d s)", name, rate, ch, g_dur_s);
     g_offline = 0;
     g_note_pending = 1;
     static int16_t in[CHUNK * 8], out[PKT * 2];
     static float outf[PKT * 2];
     char shown[256] = "";
-    int k = 0, end = 0, cmd = C_NONE;
+    int k = 0, end = 0;
     ri_flush();
     while (!end && !cmd) {
         long got = as_read(s, in, CHUNK);
+        if (got == AS_WAIT) { if (!(cmd = poll_cmd())) ri_fill(); continue; }   /* a slow segment: commands still count */
         if (got > 0) resampler_write(&rs, in, (size_t)got, ch); else { resampler_finish(&rs); end = 1; }
         for (int n; !cmd && (n = (int)resampler_read(&rs, outf + 2 * k, PKT - k)) > 0;) {
             if ((k += n) < PKT) continue;

@@ -192,7 +192,7 @@ void jf_scan(const char *src, const char *pass, char **files, int *n, int max, c
         if (st == 401) { snprintf(err, ecap, "Jellyfin at %s no longer accepts the sign-in: sign in again", server); break; }
         if (st != 200) { snprintf(err, ecap, "Jellyfin at %s answered HTTP %ld", server, st); break; }
         total = js_num(js_get(buf, "TotalRecordCount"), 0);
-        int got = 0;
+        int got = 0, before = *n;
         for (const char *it = js_first(js_get(buf, "Items")); it && *n < max; it = js_next(it), got++) {
             js_get_str(it, "Id", id, sizeof id);
             js_get_str(it, "Name", name, sizeof name);
@@ -215,7 +215,7 @@ void jf_scan(const char *src, const char *pass, char **files, int *n, int max, c
             }
             if (plen) netfs_art_write(e, (const uint8_t *)pic, plen);
         }
-        if (!got) break;                                     /* an empty or broken page: no endless asking */
+        if (*n == before) break;                             /* a page that added nothing: no endless asking */
         start += got;
     }
     free(buf);

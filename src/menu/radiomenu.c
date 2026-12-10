@@ -875,14 +875,20 @@ static void make_icon(const char *name, const char *genre) {
 /* What plays, from the player: status, time, cats, music into the view. Returns the playing entry's number in its
    folder (from 1), 0 when status found no answer; with stop, nothing more is asked then. */
 static int poll_now(int stop) {
+    enum { BUSY_MS = 20000 };                   /* the player may be busy this long, reading a slow share or folder */
+    static uint64_t heard_at;
+    static int last_cur;
     char r[4200];
     int cur = 0;
     if (player("status", r, sizeof r) > 0) {
         char st[16] = ""; int vol = 0, off = 0, total = 0;
+        heard_at = now_ms();
         if (sscanf(r, "%15s %d/%d vol %d %n", st, &cur, &total, &vol, &off) >= 4 && off > 0) {
             snprintf(g_v.now, sizeof g_v.now, "%s", r + off);
             g_v.vol = vol; g_v.paused = !strcmp(st, "paused");
         } else cur = 0;
+    } else if (heard_at && now_ms() - heard_at < BUSY_MS) {
+        return last_cur;                        /* busy, not gone: the view keeps what it said last */
     } else {
         g_v.total = 0; g_v.nnames = 0; snprintf(g_v.now, sizeof g_v.now, "The radio player is not running");
         if (stop) return 0;
@@ -903,7 +909,7 @@ static int poll_now(int stop) {
     }
     g_v.mus = -1;
     if (player("music", r, sizeof r) > 0) g_v.mus = atoi(r);
-    return cur;
+    return last_cur = cur;
 }
 
 /* Fills the view from the player. Returns 1 when something on screen changed. */
@@ -1276,7 +1282,8 @@ int main(void) {
     struct mvfg_bridge b;
     uint64_t bridge = BASE + MVFG_BRIDGE_OFF, seq = 0, pid_at = 0, drawn_at = 0, poll_at = 0;
     uint32_t prev = 0;
-    int open = 0, want = 0, have = 0, dirty = 0, fails = 0, repeat_at = 0, told = 0;
+    int open = 0, want = 0, have = 0, dirty = 0, fails = 0, told = 0;
+    uint64_t repeat_at = 0;
     { FILE *o = fopen(RADIO_DATA "/menu.pid", "w"); if (o) { fprintf(o, "%ld\n", (long)getpid()); fclose(o); } }
     say("radiomenu " RADIO_VERSION);
     for (;;) {
@@ -1313,7 +1320,7 @@ int main(void) {
         const uint32_t OPEN = B_L1 | B_R1 | B_RIGHT;
         int combo = (btn & OPEN) == OPEN, was = (prev & OPEN) == OPEN;
         if (btn & (B_L1 | B_R1)) edge &= ~B_RIGHT;           /* part of the combo, not a page step */
-        if (btn & (B_UP | B_DOWN)) { if (edge & (B_UP | B_DOWN)) repeat_at = (int)(now + 350); else if ((int)now > repeat_at) { edge |= btn & (B_UP | B_DOWN); repeat_at = (int)(now + 90); } }
+        if (btn & (B_UP | B_DOWN)) { if (edge & (B_UP | B_DOWN)) repeat_at = now + 350; else if (now > repeat_at) { edge |= btn & (B_UP | B_DOWN); repeat_at = now + 90; } }
         prev = btn;
         if (combo && !was && !b.mod_menu_open) {
             want = !(want || open);

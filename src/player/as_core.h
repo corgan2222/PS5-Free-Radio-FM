@@ -53,6 +53,11 @@ int header_value(const char *line, size_t len, const char *name, char *out, size
 /* 1 when the line starts a response ("HTTP/1.1 200 OK", "ICY 200 OK"): the headers before it were a redirect's. */
 int header_is_status(const char *line, size_t len);
 
+/* 1 when the host of `url` is one only the home network knows: a name without a dot, localhost, or one under .local,
+   .lan, .home, .internal, .localdomain or .home.arpa; also an IP address. Such names go to the system's resolver, all
+   others to DNS over HTTPS. */
+int url_host_is_local(const char *url);
+
 /* An MP3's playing time in ms without reading it through: from its frame count when an Xing or Info header gave one
    (`pcm_frames`, UINT64_MAX when not), else from `bytes` - `audio_start` at the bit rate of the first frame header
    `frame` (exact for a constant bit rate). 0 when neither is known. */

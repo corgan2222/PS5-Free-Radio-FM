@@ -32,8 +32,11 @@
 /* Shoutcast sends its status page instead of audio to an agent that calls itself Mozilla. */
 #define STATION_AGENT "gta6-free-radio-fm (internet radio player)"
 #define BROWSER_AGENT "Mozilla/5.0 (PlayStation 5) gta6-free-radio-fm"
+/* Public names are looked up over HTTPS: a PS5 set up for homebrew often has a DNS server that blocks or redirects
+   names (Sony's, among others), and its own resolver gives no way around that. A name only the home network knows
+   (url_host_is_local) cannot be found that way, so it goes to the system's resolver. */
 #ifndef AS_DOH_URL
-#define AS_DOH_URL "https://1.1.1.1/dns-query"   /* own name lookup: the PS5's resolver may be blocked */
+#define AS_DOH_URL "https://1.1.1.1/dns-query"
 #endif
 
 // ---- the error text, one per thread ----
@@ -82,7 +85,7 @@ static void http_setup(CURL *c, const char *url, const char *agent) {
     curl_easy_setopt(c, CURLOPT_CAINFO_BLOB, &roots);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
-    if (AS_DOH_URL[0]) curl_easy_setopt(c, CURLOPT_DOH_URL, AS_DOH_URL);
+    if (AS_DOH_URL[0] && !url_host_is_local(url)) curl_easy_setopt(c, CURLOPT_DOH_URL, AS_DOH_URL);
 }
 
 // ---- plain requests ----
@@ -110,7 +113,13 @@ static long perform_into(CURL *c, struct sink *s) {
     return status;
 }
 
-long http_fetch(void **keep, const char *url, char *out, size_t cap, size_t *len) {
+/* curl calls this about once a second, also while it resolves or connects: a cleared flag ends the transfer. */
+static int still_wanted(void *ud, curl_off_t a, curl_off_t b, curl_off_t c, curl_off_t d) {
+    (void)a; (void)b; (void)c; (void)d;
+    return !*(const volatile int *)ud;
+}
+
+long http_fetch_while(void **keep, const volatile int *alive, const char *url, char *out, size_t cap, size_t *len) {
     CURL *c = *keep ? *keep : curl_easy_init();
     if (len) *len = 0;
     if (!c) return -1;
@@ -120,9 +129,18 @@ long http_fetch(void **keep, const char *url, char *out, size_t cap, size_t *len
     out[0] = 0;
     curl_easy_reset(c);                          /* the connection stays, the options go */
     http_setup(c, url, BROWSER_AGENT);
+    if (alive) {
+        curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, still_wanted);
+        curl_easy_setopt(c, CURLOPT_XFERINFODATA, (void *)alive);
+    }
     long status = perform_into(c, &s);
     if (len) *len = s.len;
     return status;
+}
+
+long http_fetch(void **keep, const char *url, char *out, size_t cap, size_t *len) {
+    return http_fetch_while(keep, NULL, url, out, cap, len);
 }
 
 void http_keep_close(void **keep) {

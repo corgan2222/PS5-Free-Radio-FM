@@ -29,6 +29,7 @@ struct hls {
     pthread_mutex_t mx; pthread_cond_t cv;
     pthread_t thr;
     volatile int alive, ready, started;
+    time_t stall_since;         /* the reader's: since when hls_read found nothing, 0 while audio comes */
     uint8_t *buf;
 };
 
@@ -62,7 +63,7 @@ static void *hls_thread(void *arg) {
     const uint8_t *asc;
     unsigned long rate = 0;
     unsigned char ch = 0;
-    if (!h->map || http_fetch(&h->http, h->map, (char *)h->buf, SEG_MAX, &n) != 200) goto out;
+    if (!h->map || http_fetch_while(&h->http, &h->alive, h->map, (char *)h->buf, SEG_MAX, &n) != 200) goto out;
     size_t alen = fmp4_asc(h->buf, n, &asc);
     if (!alen || NeAACDecInit2(h->dec, (unsigned char *)asc, (unsigned long)alen, &rate, &ch) < 0 || !rate || !ch) goto out;
     h->rate = (unsigned)rate;
@@ -70,8 +71,8 @@ static void *hls_thread(void *arg) {
     if (!(h->ring = malloc((size_t)RING_FRAMES * h->ch * sizeof(int16_t)))) goto out;
     h->ready = 1;
     for (int i = 0; i < h->nseg && h->alive; i++) {
-        long st = http_fetch(&h->http, h->seg[i], (char *)h->buf, SEG_MAX, &n);
-        if (st != 200) st = http_fetch(&h->http, h->seg[i], (char *)h->buf, SEG_MAX, &n);   /* once more */
+        long st = http_fetch_while(&h->http, &h->alive, h->seg[i], (char *)h->buf, SEG_MAX, &n);
+        if (st != 200) st = http_fetch_while(&h->http, &h->alive, h->seg[i], (char *)h->buf, SEG_MAX, &n);   /* once more */
         if (st != 200) break;
         if (fmp4_samples(h->buf, n, on_sample, h) < 0) break;
     }
@@ -153,26 +154,27 @@ hls_t *hls_open(const char *m3u8, unsigned *rate, unsigned *ch) {
     return h;
 }
 
+/* Waits at most a second, so that the caller can answer commands while a slow segment comes in; gives up after
+   STALL_SECONDS without audio. */
 long hls_read(hls_t *h, int16_t *buf, long frames) {
-    long done = 0;
-    while (done < frames) {
-        pthread_mutex_lock(&h->mx);
-        while (!ring_have(h) && h->alive) {
-            struct timespec ts;
-            clock_gettime(CLOCK_REALTIME, &ts);
-            ts.tv_sec += 15;
-            if (pthread_cond_timedwait(&h->cv, &h->mx, &ts)) { pthread_mutex_unlock(&h->mx); return done; }
-        }
-        uint32_t have = ring_have(h);
-        long k = frames - done < (long)have ? frames - done : (long)have;
-        for (long i = 0; i < k; i++) {
-            memcpy(buf + (size_t)(done + i) * h->ch, h->ring + (size_t)h->tail * h->ch, h->ch * sizeof(int16_t));
-            h->tail = (h->tail + 1) % RING_FRAMES;
-        }
-        pthread_mutex_unlock(&h->mx);
-        done += k;
-        if (!k && !h->alive) break;
+    enum { STALL_SECONDS = 15 };
+    struct timespec ts;
+    pthread_mutex_lock(&h->mx);
+    if (!ring_have(h) && h->alive) {
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += 1;
+        pthread_cond_timedwait(&h->cv, &h->mx, &ts);
     }
-    return done;
+    uint32_t have = ring_have(h);
+    long k = frames < (long)have ? frames : (long)have;
+    for (long i = 0; i < k; i++) {
+        memcpy(buf + (size_t)i * h->ch, h->ring + (size_t)h->tail * h->ch, h->ch * sizeof(int16_t));
+        h->tail = (h->tail + 1) % RING_FRAMES;
+    }
+    pthread_mutex_unlock(&h->mx);
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    if (k || !h->alive) { h->stall_since = 0; return k; }
+    if (!h->stall_since) h->stall_since = ts.tv_sec;
+    return ts.tv_sec - h->stall_since < STALL_SECONDS ? AS_WAIT : 0;
 }
 

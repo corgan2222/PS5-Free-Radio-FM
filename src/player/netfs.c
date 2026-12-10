@@ -352,7 +352,7 @@ static void enum_cb(struct smb2_context *c, int status, void *data, void *cb) {
     struct srvsvc_NetrShareEnum_rep *rep = data;
     s->done = 1;
     s->status = status;
-    if (status) return;
+    if (status) { if (rep) smb2_free_data(c, rep); return; }   /* a refusal from the server still comes with its answer */
     for (uint32_t i = 0; i < rep->ses.ShareInfo.Level1.EntriesRead; i++) {
         struct srvsvc_SHARE_INFO_1 *e = &rep->ses.ShareInfo.Level1.Buffer->share_info_1[i];
         if ((e->type & 3) != SHARE_TYPE_DISKTREE || (e->type & SHARE_TYPE_HIDDEN) || !e->netname.utf8) continue;
@@ -739,7 +739,7 @@ int netfs_hosts(char *out, size_t cap) {
 struct nf_file { struct smb2_context *c; struct smb2fh *fh; int64_t pos, size; };
 
 nf_file *netfs_fopen(const char *url, char *err, size_t cap) {
-    char host[128], share[128], path[900], user[64] = "", pass[64] = "";
+    char host[128], share[128], path[900], user[sizeof g_src[0].user] = "", pass[sizeof g_src[0].pass] = "";
     size_t best = 0;
     if (smb_split(url, host, sizeof host, share, sizeof share, path, sizeof path)) { snprintf(err, cap, "not an SMB address"); return NULL; }
     pthread_mutex_lock(&g_mx);
