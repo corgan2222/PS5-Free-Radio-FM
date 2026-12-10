@@ -200,10 +200,10 @@ static size_t music_json(char *out, size_t cap) {
     out[o++] = '[';
     while (f && fgets(line, sizeof line, f) && o + 800 < cap) {
         line[strcspn(line, "\r\n")] = 0;
-        char *col[6] = { line, NULL, NULL, NULL, NULL, NULL };    /* name, folder, artist, album, genre, source */
-        for (int k = 1; k < 6 && col[k - 1]; k++) if ((col[k] = strchr(col[k - 1], '\t'))) *col[k]++ = 0;
+        char *col[7] = { line, NULL, NULL, NULL, NULL, NULL, NULL };    /* name, folder, artist, album, genre, source, playlist */
+        for (int k = 1; k < 7 && col[k - 1]; k++) if ((col[k] = strchr(col[k - 1], '\t'))) *col[k]++ = 0;
         if (n++) out[o++] = ',';
-        for (int k = 0; k < 6; k++) {
+        for (int k = 0; k < 7; k++) {
             out[o++] = k ? ',' : '[';
             o = web_json_str(out, o, cap, col[k] ? col[k] : "");
         }

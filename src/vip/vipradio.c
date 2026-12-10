@@ -76,6 +76,7 @@
 #include "dlna.h"
 #include "jellyfin.h"
 #include "id3art.h"
+#include "m3u.h"
 #include "shuffle.h"
 
 #define DATA RADIO_DATA
@@ -117,8 +118,8 @@ static char *g_tracks[MAX_TRACKS];
 static int g_nt;
 static struct music_meta g_mm[MAX_TRACKS];   /* entry k of the music folder: its folder, artist, album, genre */
 static int g_nlocal[2];                 /* music files on the PS5, on USB drives */
-static int g_ord_ok[4];                 /* g_ord[kind] holds the music folder sorted by that kind's value */
-static int g_ord[4][MAX_TRACKS];
+static int g_ord_ok[5];                 /* g_ord[kind] holds the music folder sorted by that kind's value */
+static int g_ord[5][MAX_TRACKS];
 static int g_hist_folder = -1;          /* what played before, for prev while shuffling; positions in this folder */
 
 static void name_of(const char *e, char *out, size_t cap);
@@ -126,7 +127,9 @@ static void file_name(char *out, size_t cap, const char *name);
 static void music_art_link(void);
 /* For the web page: the music folder's names and meta, one per line, in this player's order (music.h). */
 static void music_list_write(void);
-static const char *source_of(const char *e);
+static int g_m3u_first;                 /* music entries from here on were added by playlists */
+static const char *source_of(int k);
+static void playlists_load(void);
 static void add_entry(const char *line) { if (g_nt < MAX_TRACKS) g_tracks[g_nt++] = strdup(line); }
 static void load_list(void) {
     char l[768], path[256];
@@ -178,6 +181,7 @@ static void load_list(void) {
         if (!strncmp(e, DATA "/music/", sizeof DATA "/music/" - 1)) g_nlocal[0]++;
         else if (!strncmp(e, "/mnt/usb", 8)) g_nlocal[1]++;
     }
+    playlists_load();
     memset(g_ord_ok, 0, sizeof g_ord_ok);
     g_hist_folder = -1;
     music_list_write();
@@ -267,8 +271,60 @@ static void music_art_link(void) {
     }
     netfs_tags_save();
 }
+/* The .m3u files of the music folders: each is a playlist named after the file. A line is matched to a music entry by
+   its path (as written, or seen from the playlist's folder), else by its file name against any file entry; an address
+   (http) that is no entry yet becomes one. An entry belongs to the first playlist that names it.
+   ponytail: one playlist per entry and the folder's order inside it; a membership table would lift both. */
+static void playlists_load(void) {
+    static char *files[64];
+    int nf = music_find(DATA, ".m3u", files, 64);
+    g_m3u_first = g_f[g_music].n;
+    for (int i = 0; i < nf; i++) {
+        char pl[64], dir[700], line[1024], title[256], full[1800], want[256], have[256];
+        int secs, got = 0;
+        FILE *f = fopen(files[i], "rb");
+        char *text = f ? malloc(262144) : NULL;
+        size_t len = text ? fread(text, 1, 262143, f) : 0;
+        if (f) fclose(f);
+        music_name(files[i], pl, sizeof pl);
+        snprintf(dir, sizeof dir, "%.*s", (int)(strrchr(files[i], '/') - files[i]), files[i]);
+        if (text) text[len] = 0;
+        for (const char *p = text; p && m3u_next(&p, line, sizeof line, title, sizeof title, &secs);) {
+            int at = -1, n = g_f[g_music].n;
+            for (char *c = line; *c; c++) if (*c == '\\') *c = '/';
+            if (!strncasecmp(line, "http://", 7) || !strncasecmp(line, "https://", 8)) {
+                for (int k = 0; k < n && at < 0; k++) if (!strcmp(url_of(g_tracks[g_f[g_music].first + k]), line)) at = k;
+                if (at < 0 && g_nt < MAX_TRACKS && n < MAX_TRACKS) {   /* the music folder is the last one: a new entry goes behind it */
+                    char e[2100];
+                    if (!title[0]) music_name(line, title, sizeof title);
+                    for (char *c = title; *c; c++) if (*c == MUSIC_SEP || *c == '\t') *c = ' ';
+                    snprintf(e, sizeof e, "%s%c%s%c%d%c%c%c=%s", title, MUSIC_SEP, pl, MUSIC_SEP, secs, MUSIC_SEP, MUSIC_SEP, MUSIC_SEP, line);
+                    add_entry(e);
+                    at = g_f[g_music].n++;
+                    music_meta_of(e, &g_mm[at], netfs_tags_get);
+                }
+            } else {
+                snprintf(full, sizeof full, line[0] == '/' ? "%s%s" : "%s/%s", line[0] == '/' ? "" : dir, line);
+                music_name(line, want, sizeof want);
+                for (int k = 0; k < n && at < 0; k++) if (!strcasecmp(g_tracks[g_f[g_music].first + k], full)) at = k;
+                for (int k = 0; k < n && at < 0; k++) {
+                    const char *e = g_tracks[g_f[g_music].first + k];
+                    if (strchr(e, MUSIC_SEP)) continue;
+                    name_of(e, have, sizeof have);
+                    if (!strcasecmp(have, want)) at = k;
+                }
+            }
+            if (at >= 0 && !g_mm[at].playlist[0]) { snprintf(g_mm[at].playlist, sizeof g_mm[at].playlist, "%s", pl); got++; }
+        }
+        L("playlist %s: %d entries", pl, got);
+        free(text);
+        free(files[i]);
+    }
+}
 /* Where a music entry comes from, as the lists say it. */
-static const char *source_of(const char *e) {
+static const char *source_of(int k) {
+    const char *e = g_tracks[g_f[g_music].first + k];
+    if (k >= g_m3u_first) return "M3U";               /* an address that only a playlist names */
     if (e[0] == '/') return strncmp(e, "/mnt/usb", 8) ? "PS5" : "USB";
     if (!strncmp(e, "smb://", 6)) return "Net";
     if (!strchr(e, MUSIC_SEP)) return "Web";
@@ -281,16 +337,16 @@ static void music_list_write(void) {
         const struct music_meta *m = &g_mm[k];
         name_of(g_tracks[g_f[g_music].first + k], nm, sizeof nm);
         for (char *c = nm; *c; c++) if (*c == '\t') *c = ' ';   /* a file's name may hold a tab */
-        fprintf(f, "%s\t%s\t%s\t%s\t%s\t%s\n", nm, m->folder, m->artist, m->album, m->genre, source_of(g_tracks[g_f[g_music].first + k]));
+        fprintf(f, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", nm, m->folder, m->artist, m->album, m->genre, source_of(k), m->playlist);
     }
     if (f && !fclose(f)) rename(DATA "/music.list.tmp", DATA "/music.list");   /* the web page never reads half a list */
 }
 
 // ---------------- groups of the music folder: folder, artist, album, genre ----------------
-static const char *const KINDS[4] = { "folder", "artist", "album", "genre" };
+static const char *const KINDS[5] = { "folder", "artist", "album", "genre", "playlist" };
 /* "folder artist ..." at s: the kind's number and its length in *len, -1 when s names none. */
 static int kind_of(const char *s, size_t *len) {
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         size_t l = strlen(KINDS[i]);
         if (!strncmp(s, KINDS[i], l) && (s[l] == ' ' || !s[l])) { *len = l; return i; }
     }
@@ -299,8 +355,8 @@ static int kind_of(const char *s, size_t *len) {
 /* Entry k's value for a kind: its group's name. */
 static const char *mkey(int k, int kind) {
     const struct music_meta *m = &g_mm[k];
-    const char *v = kind == 0 ? m->folder : kind == 1 ? m->artist : kind == 2 ? m->album : m->genre;
-    return v[0] ? v : "Unknown";
+    const char *v = kind == 0 ? m->folder : kind == 1 ? m->artist : kind == 2 ? m->album : kind == 3 ? m->genre : m->playlist;
+    return v[0] || kind == 4 ? v : "Unknown";     /* an entry in no playlist is in no group of that kind */
 }
 static int g_sort_kind;
 static int by_key(const void *a, const void *b) {
@@ -660,7 +716,7 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
                 const char *e = g_tracks[g_f[f].first + k], *dir = f == g_music ? g_mm[k].folder : "";
                 name_of(e, nm, sizeof nm);
                 if (f != g_music) m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", nm);
-                else m += snprintf(a + m, sizeof a - (size_t)m, "\n%s\t%s%s%s", nm, dir, dir[0] ? " - " : "", source_of(e));   /* a music entry: folder and source after a tab */
+                else m += snprintf(a + m, sizeof a - (size_t)m, "\n%s\t%s%s%s", nm, dir, dir[0] ? " - " : "", source_of(k));   /* a music entry: folder and source after a tab */
             }
         }
     } else if (!strncmp(c, "groups ", 7)) {          /* "groups K N" */
@@ -672,6 +728,7 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         for (int i = 0; o && i < n;) {             /* runs of one value in the sorted folder */
             int j = i;
             while (j < n && !strcasecmp(mkey(o[j], kind), mkey(o[i], kind))) j++;
+            if (!mkey(o[i], kind)[0]) { i = j; continue; }
             for (int k = i; k < j && g_fcur == g_music; k++) if (o[k] == g_f[g_music].pos) mine = ng;
             if (ng >= first && ng < first + 8 && l < (int)sizeof line - 400) {
                 char nm[256];
@@ -693,7 +750,7 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
                 char nm[256];
                 name_of(g_tracks[g_f[g_music].first + g_scope[i]], nm, sizeof nm);
                 const char *dir = g_mm[g_scope[i]].folder;
-                m += snprintf(a + m, sizeof a - (size_t)m, "\n%d\t%s\t%s%s%s", g_scope[i], nm, dir, dir[0] ? " - " : "", source_of(g_tracks[g_f[g_music].first + g_scope[i]]));
+                m += snprintf(a + m, sizeof a - (size_t)m, "\n%d\t%s\t%s%s%s", g_scope[i], nm, dir, dir[0] ? " - " : "", source_of(g_scope[i]));
             }
         }
     }

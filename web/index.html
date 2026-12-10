@@ -281,6 +281,7 @@
         <input type="radio" name="mview" id="mv-artist" value="artist"><label for="mv-artist">Artists</label>
         <input type="radio" name="mview" id="mv-album" value="album"><label for="mv-album">Albums</label>
         <input type="radio" name="mview" id="mv-genre" value="genre"><label for="mv-genre">Genres</label>
+        <input type="radio" name="mview" id="mv-playlist" value="playlist"><label for="mv-playlist">Playlists</label>
       </div>
       <input type="text" class="find" id="m-find" placeholder="Search your music" aria-label="Search your music">
       <div class="crumb" id="m-crumb" hidden><button type="button" id="m-back">Back</button><b id="m-group"></b></div>
@@ -492,13 +493,14 @@ function setTab(t) {
 }
 /* Your music: all titles, or grouped by folder, artist, album or genre (the columns of /api/music). A title started
    inside a group keeps next, previous and shuffle in that group (the player's play scope). */
-var MCOL = { folder: 1, artist: 2, album: 3, genre: 4 }, MNAMES = { folder: "folders", artist: "artists", album: "albums", genre: "genres" };
+var MCOL = { folder: 1, artist: 2, album: 3, genre: 4, playlist: 6 }, MNAMES = { folder: "folders", artist: "artists", album: "albums", genre: "genres", playlist: "playlists" };
 var mview = "", mgroup = null;
 function mkey(m, kind) { return m[MCOL[kind]] || "Unknown"; }
 function lower(s) { return s.replace(/[A-Z]/g, function (c) { return c.toLowerCase(); }); }   /* as the player compares names */
 function groupsOf(kind) {
   var at = {}, list = [];
   music.forEach(function (m, i) {
+    if (kind === "playlist" && !m[6]) return;                 /* in no playlist: in no group of that kind */
     var k = mkey(m, kind), g = at[lower(k)];
     if (!g) { g = at[lower(k)] = { name: k, items: [] }; list.push(g); }
     g.items.push(i);

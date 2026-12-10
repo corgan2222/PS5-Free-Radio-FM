@@ -13,7 +13,7 @@
 
 static int music_cmp(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
 
-static void music_walk(const char *dir, int depth, char **out, int *n, int cap) {
+static void music_walk(const char *dir, int depth, char **out, int *n, int cap, const char *ext) {
     DIR *d = opendir(dir);
     struct dirent *e;
     while (d && *n < cap && (e = readdir(d))) {
@@ -21,23 +21,25 @@ static void music_walk(const char *dir, int depth, char **out, int *n, int cap) 
         struct stat st;
         if (e->d_name[0] == '.' || snprintf(p, sizeof p, "%s/%s", dir, e->d_name) >= (int)sizeof p || stat(p, &st)) continue;
         size_t l = strlen(p);
-        if (S_ISDIR(st.st_mode)) { if (depth < 4) music_walk(p, depth + 1, out, n, cap); }
-        else if (l > 4 && !strcasecmp(p + l - 4, ".mp3")) out[(*n)++] = strdup(p);
+        if (S_ISDIR(st.st_mode)) { if (depth < 4) music_walk(p, depth + 1, out, n, cap, ext); }
+        else if (l > 4 && !strcasecmp(p + l - 4, ext)) out[(*n)++] = strdup(p);
     }
     if (d) closedir(d);
 }
 
-/* Fills `out` with up to `cap` paths the caller frees; returns how many. */
-static int music_scan(const char *data, char **out, int cap) {
+/* The files with one ending (four signs, like ".mp3") under the music folders, sorted by path. Fills `out` with up to
+   `cap` paths the caller frees; returns how many. */
+static int music_find(const char *data, const char *ext, char **out, int cap) {
     int n = 0;
     char p[300];
     if (cap > MUSIC_MAX) cap = MUSIC_MAX;
     snprintf(p, sizeof p, "%s/music", data);
-    music_walk(p, 0, out, &n, cap);
-    for (int u = 0; u < 8; u++) { snprintf(p, sizeof p, "/mnt/usb%d/music", u); music_walk(p, 0, out, &n, cap); }
+    music_walk(p, 0, out, &n, cap, ext);
+    for (int u = 0; u < 8; u++) { snprintf(p, sizeof p, "/mnt/usb%d/music", u); music_walk(p, 0, out, &n, cap, ext); }
     qsort(out, (size_t)n, sizeof *out, music_cmp);
     return n;
 }
+static int music_scan(const char *data, char **out, int cap) { return music_find(data, ".mp3", out, cap); }
 
 /* What a file is called in the lists: its name without folder and ending. */
 static void music_name(const char *path, char *out, size_t cap) {
@@ -102,7 +104,7 @@ static void music_entry_folder(const char *e, char *out, size_t cap) {
 /* What the lists know of an entry besides its name. The player writes it for the web page into <data>/music.list, a
    line per entry of the music folder in the player's order: name, folder, artist, album, genre, separated by tabs
    (lines written before 0.47 hold only name and folder). */
-struct music_meta { char folder[64], artist[128], album[128], genre[64]; };
+struct music_meta { char folder[64], artist[128], album[128], genre[64], playlist[64]; };   /* playlist: the .m3u file that names it */
 
 /* An entry's meta: a media server's entry carries it, a file's tags come from `tags` (NULL: none), which returns 1
    when it knows the address. */
@@ -110,6 +112,7 @@ static void music_meta_of(const char *e, struct music_meta *m,
                           int (*tags)(const char *addr, char *artist, char *album, char *genre, size_t cap)) {
     char a[128] = "", b[128] = "", g[128] = "";
     music_entry_folder(e, m->folder, sizeof m->folder);
+    m->playlist[0] = 0;
     if (strchr(e, MUSIC_SEP)) {
         music_entry_field(e, MUSIC_F_ARTIST, a, sizeof a);
         music_entry_field(e, MUSIC_F_ALBUM, b, sizeof b);

@@ -248,7 +248,7 @@ typedef struct {
     int idx[ROWS];                                          /* Music in a group: each row's entry in the music folder */
 } view;
 /* The views of the Music tab; the player calls their kinds folder, artist, album, genre (MKINDS, vipradio.c). */
-static const char *const MVIEWS[5] = { "All", "Folders", "Artists", "Albums", "Genres" };
+static const char *const MVIEWS[6] = { "All", "Folders", "Artists", "Albums", "Genres", "Playlists" };
 static view g_v;
 static pic g_now_pic, g_row_pic[ROWS];
 
@@ -724,7 +724,7 @@ int main(int argc, char **argv) {
 #define TX0 25u   /* the panel's first tile column of 30: right edge, one tile free */
 #define TY0 4u    /* and its first tile row of 17 */
 _Static_assert(W * H * 5 == FM_BUF_BYTES && W * H * 4 == FM_COL_BYTES, "the picture fills one buffer of the bridge");
-static const char *const MKINDS[5] = { "", "folder", "artist", "album", "genre" };   /* by MVIEWS */
+static const char *const MKINDS[6] = { "", "folder", "artist", "album", "genre", "playlist" };   /* by MVIEWS */
 
 static pid_t g_pid = -1;
 static FILE *g_log;
@@ -1299,7 +1299,7 @@ int main(void) {
             } else if ((edge & B_SQUARE) && !(g_v.tab == 2 && g_v.bview) && g_v.tab != 1 && g_v.tab != 3) { g_v.web = 1; dirty = 1; edge = 0; }
             if (g_v.tab == 3 && !g_v.web) {                  /* Music: square the next view, circle out of a group */
                 if (edge & B_SQUARE) {
-                    g_v.mview = (g_v.mview + 1) % 5; g_v.mgroup[0] = 0; g_v.sel = 0; g_v.nnames = 0;
+                    g_v.mview = (g_v.mview + 1) % 6; g_v.mgroup[0] = 0; g_v.sel = 0; g_v.nnames = 0;
                     refresh(1); g_v.sel = g_v.cur > 0 ? g_v.cur : 0;
                     dirty = 1; poll_at = 0;
                 }
