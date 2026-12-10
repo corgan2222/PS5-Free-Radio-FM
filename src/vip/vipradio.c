@@ -573,12 +573,7 @@ static long ri_fill(void) {
         vip_game_tick(g_pid, t);
         vip_game_label(g_label);
         vip_icon_tick(g_pid, vip_game_station(), g_pic_ver ? g_pic : NULL, g_pic_ver);
-        {   /* ponytail: every change of the flags goes to the log until it is known what a cutscene sets; then only that */
-            static uint32_t last = ~0u;
-            uint32_t fl = vip_game_flags();
-            g_game_paused = ((fl >> 8) & 0xFF) != 0;
-            if (fl != last) { L("game: time flags %08x", fl); last = fl; }
-        }
+        g_game_paused = ((vip_game_flags() >> 8) & 0xFF) != 0;   /* the game's own pause screen */
         int foot = 0, heard = vip_game_heard(&foot);
         if (heard != g_heard || foot != g_on_foot) {
             L("game: %s, %s", foot ? "on foot" : "in a vehicle", heard == 1 ? "our station plays" : heard == 0 ? "our station does not play" : "radio unknown");
@@ -696,7 +691,6 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     }
     if (!strncmp(c, "status", 6))
         m = snprintf(a, sizeof a, "%s %d/%d vol %d %s", g_paused ? "paused" : "playing", g_f[g_fcur].pos + 1, g_f[g_fcur].n, g_volume, g_title);
-    else if (!strcmp(c, "mode")) m = snprintf(a, sizeof a, "custom");   /* the game decides where it is heard */
     else if (!strncmp(c, "time", 4))                /* seconds played, length, and 1 while somebody hears it */
         m = snprintf(a, sizeof a, "%d %d %d %d", (int)(g_played / 48000), g_dur_s,
                      !g_paused && (g_heard == 1 || (g_direct && g_on_foot && !g_game_paused)), g_offline);
@@ -771,14 +765,6 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         for (int k = 0; k < g_music && m < (int)sizeof a - 80; k++) m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", g_f[k].name);
     } else if (!strncmp(c, "music", 5)) {             /* where the MP3 files are: the folder's number, how many, how many local */
         m = snprintf(a, sizeof a, "%d %d %d %d", g_music, g_f[g_music].n, g_nlocal[0], g_nlocal[1]);
-    } else if (!strncmp(c, "names", 5)) {
-        int first = atoi(c + 5);
-        if (first < 0) first = 0;
-        for (int k = first; k < g_f[g_fcur].n && k < first + 8 && m < (int)sizeof a - 260; k++) {
-            char nm[256];
-            name_of(g_tracks[g_f[g_fcur].first + k], nm, sizeof nm);
-            m += snprintf(a + m, sizeof a - (size_t)m, "%s%s", k > first ? "\n" : "", nm);
-        }
     }
     if (m > 0 && from) sendto(g_ctl, a, (size_t)m, 0, (struct sockaddr *)from, fl);
     return C_NONE;

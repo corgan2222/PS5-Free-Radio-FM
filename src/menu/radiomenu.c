@@ -16,8 +16,10 @@
 // seconds, fades out in three steps, and the layer is switched off as when the menu closes. The card leaves the game
 // all its buttons (menu_open 0); opening the menu takes the layer over at once.
 //
-// The menu talks to the radio player over its control port (UDP 127.0.0.1:9181): status, time, cats, list F <first>,
-// goto F N, cat N, pause, resume, and for the third tab find, found, add, added, try. Three tabs: the SoundCloud tracks (pictures from <data>/covers/<name>.jpg, as the
+// The menu talks to the radio player over its control port (UDP 127.0.0.1:9181): status, time, cats, music, opts,
+// volstep, vol, fvol, foot, notify, shuffle, direct, list F <first>, groups, glist, goto F N, cat N, pause, resume, del,
+// and for the Browse tab find, found, counts, add, added, try. When the player gives no answer for a while (it may be
+// busy opening a stream), the menu keeps showing what it said last. Tabs: the SoundCloud tracks (pictures from <data>/covers/<name>.jpg, as the
 // player's sync stores them) and the stations (pictures from <data>/icons/<name>.jpg or .png, genres from
 // <data>/stations.txt), and Browse: a genre, then the most listened stations of the free directory radio-browser.info,
 // which the player asks. Cross adds a station (the player tries it first), square plays it without adding it.
@@ -609,11 +611,11 @@ static int toast_tiles_ok(void) {
 static int toast_preview(const char *covers, const char *out) {
     char p[600];
     static const struct { const char *file, *title, *source, *name; int busy; } c[] = {
-        { "toast-track", "Sven Gordon - Grooveable", "SoundCloud", "sample-cover", 0 },
+        { "toast-track", "Demo Artist - First Light", "SoundCloud", "sample-cover", 0 },
         { "toast-station", "Macintosh Plus - Lisa Frank 420 / Modern Computing", "Nightwave Plaza", "no such picture", 0 },
         { "toast-long", "Artist With A Rather Long Name feat. Another One - The Extended Twelve Inch Club Mix (Remastered 2026)",
           "Late Night Drive Mixes", "sample-cover", 0 },
-        { "toast-on-bg", "Sven Gordon - Grooveable", "SoundCloud", "sample-cover", 1 },
+        { "toast-on-bg", "Demo Artist - First Light", "SoundCloud", "sample-cover", 1 },
     };
     tile_init();
     for (size_t k = 0; k < sizeof c / sizeof *c; k++) {
@@ -630,7 +632,7 @@ static int toast_preview(const char *covers, const char *out) {
 static int music_preview(const char *covers, const char *out) {
     static const struct { const char *album, *first; int n; } al[] = {
         { "Blue Train", "John Coltrane - Blue Train", 5 }, { "Discovery", "Daft Punk - One More Time", 14 },
-        { "Grooveable", "Sven Gordon - Grooveable", 1 }, { "Homework", "Daft Punk - Revolution 909", 16 },
+        { "First Light", "Demo Artist - First Light", 1 }, { "Homework", "Daft Punk - Revolution 909", 16 },
         { "Kind of Blue", "Miles Davis - So What", 5 }, { "Moon Safari", "Air - La Femme d'Argent", 10 },
         { "Random Access Memories", "Daft Punk - Give Life Back to Music", 13 }, { "Unknown", "Track 01", 7 },
     };
@@ -669,7 +671,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "toast")) return argc < 4 ? 2 : toast_preview(argv[2], argv[3]);
     if (!strcmp(argv[1], "music")) return argc < 4 ? 2 : music_preview(argv[2], argv[3]);
     snprintf(g_covers, sizeof g_covers, "%s", argv[1]);
-    snprintf(g_v.now, sizeof g_v.now, "Sven Gordon - Grooveable");
+    snprintf(g_v.now, sizeof g_v.now, "Demo Artist - First Light");
     g_v.vol = 35; g_v.elapsed = 1375; g_v.dur = 4980; g_v.audible = 1;
     const char *cats[] = { "SoundCloud", "Deutschlandfunk", "Nightwave Plaza", "Bassdrive DnB" };
     for (int i = 0; i < 4; i++) snprintf(g_v.cats[i], 48, "%s", cats[i]);
@@ -682,10 +684,10 @@ int main(int argc, char **argv) {
         if (eq) { *eq = 0; snprintf(g_v.names[g_v.nnames++], 256, "%s", line); }
     }
     if (l) fclose(l);
-    if (!g_v.nnames) { snprintf(g_v.names[0], 256, "Sven Gordon - Grooveable"); g_v.nnames = 1; }
+    if (!g_v.nnames) { snprintf(g_v.names[0], 256, "Demo Artist - First Light"); g_v.nnames = 1; }
     g_v.first = 0; g_v.total = 600; g_v.cur = 2; g_v.sel = 3;
     if (g_v.nnames > 2) snprintf(g_v.now, sizeof g_v.now, "%s", g_v.names[2]);
-    snprintf(g_v.addr, sizeof g_v.addr, "http://192.168.1.10:9180");
+    snprintf(g_v.addr, sizeof g_v.addr, "http://192.0.2.10:9180");
     g_v.web = argc > 5;                                     /* any sixth argument: the address panel */
     if (getenv("OPT")) { g_v.opt = 1; g_v.osel = 1; g_v.o_vol = 70; g_v.o_fvol = 25; g_v.o_foot = 1; g_v.o_shuffle = 1; }   /* OPT=1: the settings panel */
     if (argc > 6) {                                         /* a seventh argument: Browse, its stations; an eighth: its genres */

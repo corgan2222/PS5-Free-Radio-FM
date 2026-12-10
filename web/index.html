@@ -58,7 +58,6 @@
     .settings label, .settings .lab, .settings .seg { grid-column: 1 / -1; }
     .settings label, .settings .lab { margin-bottom: -8px; }
   }
-  .prog[hidden] { display: none; }
   .eq i { flex: 1; background: var(--pink); border-radius: 2px; animation: eq 1s ease-in-out infinite; }
   .eq i:nth-child(2) { animation-delay: .2s; background: var(--orange); }
   .eq i:nth-child(3) { animation-delay: .4s; background: var(--sun); }
@@ -152,7 +151,6 @@
   .chips button.on { box-shadow: 0 0 0 2px var(--night), 0 0 0 5px var(--sun); }
   select option { color: #140a26; }
   audio { width: 100%; margin-top: 10px; }
-  .demo[hidden] { display: none; }
   .demo { text-align: center; font-size: 12px; color: var(--night); background: var(--sun); border-radius: 999px; padding: 4px 12px; display: inline-block; margin-top: 12px; font-weight: 700; }
   .lab small { display: block; font-size: 12px; opacity: .8; }
   /* the Music tab: three areas, each a block of its own */
@@ -184,7 +182,6 @@
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 20; max-width: min(560px, calc(100vw - 32px));
     padding: 14px 18px; border-radius: 14px; background: var(--night); border: 2px solid var(--hot); color: var(--ink);
     font-size: 15px; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); cursor: pointer; }
-  .toast[hidden] { display: none; }
   .toast b { display: block; color: var(--sun); margin-bottom: 2px; }
   .lang { margin-top: 12px; }
   .lang select { padding: 4px 10px; font-size: 13px; }
@@ -395,7 +392,7 @@
     </div>
   </section>
 
-  <section class="card keys" aria-label="Controls on the PS5">
+  <section class="card" aria-label="Controls on the PS5">
     <h2>Controls on the PS5</h2>
     <div class="kgroup"><b>Menu</b>
       <div class="kitems">
@@ -3774,20 +3771,20 @@ function applyLang() {
     o.textContent = names && names.of(o.value) || o.dataset.en;
   });
 }
-var state = { now: "", paused: false, vol: 35, mode: "always", folder: -1, pos: -1, elapsed: 0, dur: 0, foot: "pause", notify: true, fvol: 40, stations: [], profiles: [], tracks: 0 };
+var state = { now: "", paused: false, vol: 35, folder: -1, pos: -1, elapsed: 0, dur: 0, foot: "pause", notify: true, fvol: 40, stations: [], profiles: [], tracks: 0 };
 var tracks = [], dates = [], tracksFor = -1;
 var demo = false;
 var SAMPLE = {
   version: "",
-  now: "Sven Gordon - Grooveable", paused: false, vol: 35, mode: "custom", tracks: 600, folder: 0, pos: 2, elapsed: 1375, dur: 4980,
-  shuffle: true, music: 5, mtracks: 14, mlocal: [9, 3],
+  now: "Neon Ferry - Pier 9", paused: false, vol: 35, audible: true, tracks: 600, folder: 0, pos: 2, elapsed: 1375, dur: 4980,
+  shuffle: true, music: 5, mtracks: 14, mlocal: [3, 2],
   stations: [
-    { name: "Deutschlandfunk", genre: "Info", url: "https://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3" },
-    { name: "Techno Livesets Radio", genre: "Techno", url: "https://hearthis.at/technolivesets/live/stream.mp3?s=Yjy" },
-    { name: "Nightwave Plaza", genre: "Synth", url: "http://radio.plaza.one/mp3" },
-    { name: "Bassdrive DnB", genre: "DnB", url: "http://bassdrive.radioca.st:8702/" }
+    { name: "Harbour FM", genre: "Info", url: "https://stream.example.org/harbour/128.mp3" },
+    { name: "Neon Drive Radio", genre: "Synth", url: "https://radio.example.net/neon.mp3" },
+    { name: "Deep Tunnel DnB", genre: "DnB", url: "http://dnb.example.com:8000/stream" },
+    { name: "Coffeehouse Jazz", genre: "Jazz", url: "https://jazz.example.org/live.mp3" }
   ],
-  profiles: ["https://soundcloud.com/corgan"]
+  profiles: ["https://soundcloud.com/example"]
 };
 function $(id) { return document.getElementById(id); }
 function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -3805,30 +3802,29 @@ function clock(s) {
   var h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60;
   return (h ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (x < 10 ? "0" : "") + x;
 }
-var SAMPLE_TRACKS = ["JAWΞN @ MoodClub [30.11.2025]", "Amelie Lens - all night long (part 2)", "Sven Gordon - Grooveable",
-  "Asem Shama - Sisyphos 26.8.2017", "Instytut Podcast #002 - Kaiserdisco", "Kollektiv Ost @ HIVE Zürich Nov 2016",
-  "corgan - Fred the Cat - A2 Mukke"];
-/* name, folder, artist, album, genre: as /api/music sends them */
+var SAMPLE_TRACKS = ["Low Tide Club - Harbour Lights (Live Set)", "Mira Sol - Night Bus", "Neon Ferry - Afterglow Mix #12",
+  "Kettle & Kite - Paper Planes", "The Quiet Hours - Fog Machine", "Demo Artist - First Light", "Saltwater Static - Late Train Home"];
+/* name, folder, artist, album, genre, source, playlist: as /api/music sends them */
 var SAMPLE_MUSIC = [
-  ["Air - La Femme d'Argent", "Moon Safari", "Air", "Moon Safari", "Electronic"],
-  ["Air - Sexy Boy", "Moon Safari", "Air", "Moon Safari", "Electronic"],
-  ["Air - Kelly Watch the Stars", "Moon Safari", "Air", "Moon Safari", "Electronic"],
-  ["Daft Punk - One More Time", "Discovery", "Daft Punk", "Discovery", "House"],
-  ["Daft Punk - Aerodynamic", "Discovery", "Daft Punk", "Discovery", "House"],
-  ["Daft Punk - Digital Love", "Discovery", "Daft Punk", "Discovery", "House"],
-  ["Daft Punk - Revolution 909", "Homework", "Daft Punk", "Homework", "House"],
-  ["Miles Davis - So What", "Jazz", "Miles Davis", "Kind of Blue", "Jazz"],
-  ["Miles Davis - Freddie Freeloader", "Jazz", "Miles Davis", "Kind of Blue", "Jazz"],
-  ["John Coltrane - Blue Train", "Jazz", "John Coltrane", "Blue Train", "Jazz"],
-  ["Sven Gordon - Grooveable", "Mixes", "Sven Gordon", "", "Techno"],
-  ["Amelie Lens - Feel It", "Mixes", "Amelie Lens", "Feel It", "Techno"],
-  ["Track 01", "USB", "", "", ""],
-  ["Track 02", "USB", "", "", ""]];
+  ["Mira Sol - Glass Garden", "Glass Garden", "Mira Sol", "Glass Garden", "Electronic", "PS5", "Sunday Morning"],
+  ["Mira Sol - Paper Moon", "Glass Garden", "Mira Sol", "Glass Garden", "Electronic", "PS5", ""],
+  ["Mira Sol - Slow Rivers", "Glass Garden", "Mira Sol", "Glass Garden", "Electronic", "PS5", "Sunday Morning"],
+  ["Neon Ferry - Afterglow", "Harbour", "Neon Ferry", "Harbour", "House", "Net", "Workout"],
+  ["Neon Ferry - Night Shift", "Harbour", "Neon Ferry", "Harbour", "House", "Net", "Workout"],
+  ["Neon Ferry - Pier 9", "Harbour", "Neon Ferry", "Harbour", "House", "Net", ""],
+  ["Neon Ferry - Tidal", "Early Works", "Neon Ferry", "Early Works", "House", "Web", ""],
+  ["The Quiet Hours - Blue Lantern", "Jazz", "The Quiet Hours", "Lanterns", "Jazz", "DLNA", "Sunday Morning"],
+  ["The Quiet Hours - Second Cup", "Jazz", "The Quiet Hours", "Lanterns", "Jazz", "DLNA", ""],
+  ["Kettle & Kite - Paper Planes", "Folk", "Kettle & Kite", "Paper Planes", "Folk", "Jellyfin", ""],
+  ["Low Tide Club - Harbour Lights", "Mixes", "Low Tide Club", "", "Techno", "Jellyfin", "Workout"],
+  ["Saltwater Static - Late Train Home", "Workout", "Saltwater Static", "", "Techno", "M3U", "Workout"],
+  ["Track 01", "USB", "", "", "", "USB", ""],
+  ["Track 02", "USB", "", "", "", "USB", ""]];
 var SAMPLE_SOURCES = [
   { kind: "smb", label: "Music/Albums on nas.example", user: "family" },
   { kind: "web", label: "files.example/music", user: "" },
   { kind: "dlna", label: "Living Room Server / Music / Albums", user: "" },
-  { kind: "jellyfin", label: "jellyfin.example:8096", user: "anna" }];
+  { kind: "jellyfin", label: "jellyfin.example:8096", user: "music" }];
 var SAMPLE_PROGRESS = { running: true, source: "Living Room Server / Music / Albums", done: 2, of: 4, files: 1234, errors: [] };
 function load() {
   return api("/api/state").then(function (s) { if (s) state = s; }).catch(function () {
@@ -3997,7 +3993,7 @@ function render() {
   $("now").textContent = state.now || t("Nothing playing");
   $("ver").textContent = state.version ? " · v" + state.version : "";
   var mus = state.music > 0 && state.folder === state.music, live = state.folder > 0 && !mus, st = live ? state.stations[state.folder - 1] : null;
-  var heard = state.audible !== false;                        /* an older player does not say: then as before */
+  var heard = !!state.audible;
   $("nowsub").textContent = state.offline ? t("No internet access. If nanoDNS runs on your PS5, check its settings.") :
     (state.paused ? t("Paused") : heard ? t("Playing") : t("Waiting: get in, or open the menu on foot")) +
     (st ? " · " + st.name + " · " + t("live") : state.folder === 0 ? " · SoundCloud" : mus ? " · " + t("Music") : "");

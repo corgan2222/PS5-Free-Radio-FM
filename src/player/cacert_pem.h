@@ -1,4 +1,5 @@
-/* Generated from third_party/cacert/cacert.pem by tools/embed.py; do not edit. */
+/* curl's extract of Mozilla's CA certificates (MPL-2.0), as of 3 December 2026 (see its first lines). A newer
+   cacert.pem from https://curl.se/docs/caextract.html replaces it as one C string literal; do not edit by hand. */
 #ifndef CACERT_PEM_H
 #define CACERT_PEM_H
 static const char CACERT_PEM[] =

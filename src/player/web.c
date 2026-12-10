@@ -1,28 +1,32 @@
-// A small web page for the radio: stations, SoundCloud profiles, play mode, transport.
-// One thread, one request at a time, HTTP/1.0 style answers. Everything it changes goes through files in the data
-// folder or through the player's own control port (UDP 127.0.0.1:9181), so it shares no state with the player.
+// A small web page for the radio: stations, SoundCloud profiles, music sources, settings, transport.
+// One thread, one request at a time, HTTP/1.0 style answers. It reads the data folder and asks the player over its
+// control port (UDP 127.0.0.1:9181); station checks, station pictures and the network browser run player code on
+// this thread (web_check_station, web_fetch_icon, web_net), never anything that touches the game.
 //   GET  /                the page (<dir>/web/index.html)
-//   GET  /api/state       {"version","audible" (somebody hears it),"now","paused","vol","mode","folder","pos","tracks","shuffle",
-//                         "music" (the music folder's number),"mtracks","mlocal":[on the PS5, on USB],"stations":[{name,genre,url}],"profiles":[...]}
-//   GET  /api/music       [["Name","Folder","Artist","Album","Genre"], ...]: the music folder, in the player's order ("" where
-//                         unknown; music.h)
+//   GET  /api/state       {"version","now","paused","vol","folder","pos","tracks","elapsed","dur","audible" (somebody hears it),
+//                         "offline","foot","notify","fvol","shuffle","music" (the music folder's number),"mtracks",
+//                         "mlocal":[on the PS5, on USB],"stations":[{name,genre,url}],"profiles":[...]}
+//   GET  /api/music       [["Name","Folder","Artist","Album","Genre","Source","Playlist"], ...]: the music folder, in the
+//                         player's order ("" where unknown; music.h)
 //   POST /api/net/<op>    the network browser: hosts | shares | dirs | sources | add | del | scan | progress | jf_find | jf_login |
 //                         jf_qc_start | jf_qc_poll | dlna_find | dlna_dirs, input as lines (netfs.h)
 //   GET  /api/tracks      ["Artist - Title", ...]: the SoundCloud list, in order
 //   GET  /api/dates       ["2025-11-30", ...]: the day each of them was published, "" where unknown
 //   GET  /cover?n=N       the picture of SoundCloud track N (covers/<name>.jpg)
+//   GET  /cover?m=N       the picture of music entry N (mcovers/<name>.jpg or .png)
 //   GET  /icon?n=N        the picture of station N (icons/<name>.png or .jpg), 404 when it has none
-//   POST /api/stations    body = stations.txt, lines "Name|Genre=http..."; an address that is new is tried first,
-//                         and nothing is saved when it does not play: 422 {"error":"Name: reason"}
+//   POST /api/stations    body = stations.txt, lines "Name|Genre=http..."; at most RADIO_MAX_STATIONS; an address that
+//                         is new is tried first, and nothing is saved when it does not play: 422 {"error":"Name: reason"}
 //   POST /api/icon        body = station name, newline, address of a PNG or JPEG: the PS5 fetches it as that
 //                         station's picture; 422 when it could not
 //   POST /api/iconpng     body = station name, newline, a PNG in base64 (at most 48 KB): stored as that station's
 //                         picture (the page draws one where a station has none)
 //   POST /api/soundcloud  body = soundcloud.txt, one profile address per line
 //   POST /api/sync        lists the SoundCloud profiles again (in the background)
-//   POST /api/cmd         body = one control command (next, prev, pause, resume, vol N, mode x, play N, cat N, goto F N [K name],
+//   POST /api/cmd         body = one control command (next, prev, pause, resume, vol N, cat N, goto F N [K name],
 //                         shuffle on|off, ...: cmd_allowed)
-// No login: it listens on the LAN like the control port does.
+// No login. A request must name the PS5 in Host as an address or a home network name, and a POST must carry
+// WEB_MARK (web.h): a page of another site can then neither change anything nor read an answer.
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
@@ -42,7 +46,7 @@
 #define BODY_MAX 65536
 #define HDR_MAX 4096
 #define REQ_SECONDS 10                 /* one request, all of it */
-#define OUT_MAX (1536 * 1024)          /* the music list: up to 4096 lines of five columns */
+#define OUT_MAX (1536 * 1024)          /* the music list: up to 4096 lines of seven columns */
 #define CTL_PORT RADIO_CTL_PORT
 
 static char g_dir[128];
@@ -100,7 +104,7 @@ int web_split_station(char *line, char **name, char **genre, char **url) {
 }
 
 static size_t state_json(char *out, size_t cap) {
-    char r[512] = "", mode[32] = "always", cats[700] = "", path[256], line[768];
+    char r[512] = "", cats[700] = "", path[256], line[768];
     int vol = 0, off = 0, paused = 0, tracks = 0, pos = 0, folder = -1;
     const char *now = "";
     if (ctl("status", r, sizeof r) > 0) {
@@ -112,9 +116,8 @@ static size_t state_json(char *out, size_t cap) {
     char mu[32] = "";
     int music = -1, mtracks = 0, local[2] = { 0, 0 };
     if (ctl("music", mu, sizeof mu) > 0) sscanf(mu, "%d %d %d %d", &music, &mtracks, &local[0], &local[1]);
-    ctl("mode", mode, sizeof mode);
     char tm[48] = "";
-    int elapsed = 0, dur = 0, audible = 1, offline = 0;
+    int elapsed = 0, dur = 0, audible = 0, offline = 0;
     if (ctl("time", tm, sizeof tm) > 0) sscanf(tm, "%d %d %d %d", &elapsed, &dur, &audible, &offline);
     char op[32] = "", foot[8] = "pause";
     int notify = 1, fvol = 40, shuffle = 0;
@@ -125,8 +128,7 @@ static size_t state_json(char *out, size_t cap) {
 
     size_t o = (size_t)snprintf(out, cap, "{\"version\":\"" RADIO_VERSION "\",\"now\":");
     o = web_json_str(out, o, cap, now);
-    o += (size_t)snprintf(out + o, cap - o, ",\"paused\":%s,\"vol\":%d,\"mode\":", paused ? "true" : "false", vol);
-    o = web_json_str(out, o, cap, !strncmp(mode, "custom", 6) ? "custom" : "always");
+    o += (size_t)snprintf(out + o, cap - o, ",\"paused\":%s,\"vol\":%d", paused ? "true" : "false", vol);
     o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"elapsed\":%d,\"dur\":%d,\"audible\":%s,\"offline\":%s,\"foot\":\"%s\",\"notify\":%s,\"fvol\":%d,\"shuffle\":%s,\"music\":%d,\"mtracks\":%d,\"mlocal\":[%d,%d],\"stations\":[",
                           folder, pos - 1, tracks, elapsed, dur, audible ? "true" : "false", offline ? "true" : "false", !strcmp(foot, "play") ? "play" : "pause",
                           notify ? "true" : "false", fvol, shuffle ? "true" : "false", music, mtracks, local[0], local[1]);
@@ -329,7 +331,7 @@ static int unbase64(const char *in, unsigned char *out, size_t cap) {
 }
 
 static int cmd_allowed(const char *c) {
-    static const char *const ok[] = { "next", "prev", "pause", "resume", "vol ", "mode ", "play ", "cat ", "goto ", "rescan", "foot ", "notify ", "fvol ",
+    static const char *const ok[] = { "next", "prev", "pause", "resume", "vol ", "cat ", "goto ", "rescan", "foot ", "notify ", "fvol ",
                                       "shuffle ", NULL };
     for (int i = 0; ok[i]; i++)
         if (!strncmp(c, ok[i], strlen(ok[i]))) return strlen(c) < 300;   /* goto may name a group */

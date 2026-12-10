@@ -17,7 +17,7 @@
 
 static char g_last_cmd[300];
 
-/* The player's side of the control port: answers status and mode, remembers the rest. */
+/* The player's side of the control port: answers what the page asks, remembers the rest. */
 static void *fake_player(void *arg) {
     (void)arg;
     int s = socket(AF_INET, SOCK_DGRAM, 0), on = 1;
@@ -36,7 +36,6 @@ static void *fake_player(void *arg) {
         c[n] = 0;
         const char *r = NULL;
         if (!strcmp(c, "status")) r = "playing 3/607 vol 35 He said \"hi\" \\ there";
-        else if (!strcmp(c, "mode")) r = "custom";
         else if (!strcmp(c, "time")) r = "75 3600 0 1";
         else if (!strcmp(c, "opts")) r = "play 0 55 1";
         else if (!strcmp(c, "music")) r = "4 10 7 2";
@@ -153,7 +152,7 @@ int main(int argc, char **argv) {
     assert(http(port, "GET", "/api/state", "", out, sizeof out) == 200);
     assert(strstr(out, "{\"version\":\"0."));
     assert(strstr(out, "\"now\":\"He said \\\"hi\\\" \\\\ there\""));           /* quotes and backslash escaped */
-    assert(strstr(out, "\"paused\":false,\"vol\":35,\"mode\":\"custom\""));
+    assert(strstr(out, "\"paused\":false,\"vol\":35,\"folder\""));
     assert(strstr(out, "\"elapsed\":75,\"dur\":3600,\"audible\":false,\"offline\":true,\"foot\":\"play\",\"notify\":false,\"fvol\":55,\"shuffle\":true"));
     assert(strstr(out, "\"music\":4,\"mtracks\":10,\"mlocal\":[7,2]"));
     assert(strstr(out, "{\"name\":\"DLF\",\"genre\":\"Info\",\"url\":\"https://example.org/a.mp3\"}"));

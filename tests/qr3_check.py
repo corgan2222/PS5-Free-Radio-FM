@@ -6,7 +6,7 @@
 import subprocess, sys
 import qrcode
 
-TEXTS = ["http://192.168.1.10:9180", "http://10.0.0.1:9180", "http://192.168.100.200:9180", "a", "x" * 53]
+TEXTS = ["http://192.0.2.10:9180", "http://198.51.100.1:9180", "http://203.0.113.200:9180", "a", "x" * 53]
 out = subprocess.run([sys.argv[1]] + TEXTS, capture_output=True, text=True, check=True).stdout.strip().split("\n\n")
 assert len(out) == len(TEXTS), len(out)
 for text, got in zip(TEXTS, out):

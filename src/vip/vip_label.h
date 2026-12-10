@@ -1,6 +1,6 @@
-// The text VI-Patch shows under Custom in the radio wheel: "<folder>~n~<title>", ~n~ being the game's line break.
-// VI-Patch adds its own hint into a 128-byte label, so the whole text stays within 80 bytes: the folder up to 22
-// bytes, the title up to 52, each cut at a character boundary.
+// The text the radio wheel shows under the radio's station: "<folder>~n~<title>", ~n~ being the game's line break.
+// The skip hint below shares the game's 128-byte text buffer with it, so the label stays within 80 bytes: the
+// folder up to 22 bytes, the title up to 52, each cut at a character boundary.
 #pragma once
 #include <stdio.h>
 #include <string.h>

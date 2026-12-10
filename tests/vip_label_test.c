@@ -4,8 +4,8 @@
 
 int main(void) {
     char l[192];
-    vip_label(l, sizeof l, "SoundCloud", "corgan - Fred the Cat - A2 Mukke");
-    assert(!strcmp(l, "SoundCloud~n~corgan - Fred the Cat - A2 Mukke"));
+    vip_label(l, sizeof l, "SoundCloud", "Demo Artist - Night Bus - Extended Mix");
+    assert(!strcmp(l, "SoundCloud~n~Demo Artist - Night Bus - Extended Mix"));
     vip_label(l, sizeof l, "Deutschlandfunk", "");                       /* a station without a song name: one line */
     assert(!strcmp(l, "Deutschlandfunk"));
     vip_label(l, sizeof l, "A very long station name that does not fit", "x");
