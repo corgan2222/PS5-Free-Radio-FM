@@ -1,0 +1,3 @@
+# The cave build scripts and linker scripts run in a Linux container: a CR at a line's end breaks them.
+*.sh text eol=lf
+*.ld text eol=lf

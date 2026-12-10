@@ -1,6 +1,6 @@
 /* The menu's copy thread inside the game: addresses are offsets from the game's base (eboot 01.002.001). */
 RB    = 0xE7C6500;   /* the block (struct rm_block in ../rm_block.h), 0x100 bytes reserved in the tail of the game's data */
-FMB   = 0xE7C5800;   /* the frame-generation mod's fm_bridge block (../../player/fm_bridge.h) */
+BRIDGE = 0xE7C5800;  /* the frame-generation mod's bridge block (struct mvfg_bridge in ../../player/mvfg_bridge.h) */
 SITE8 = 0x1F6B348;   /* the text lookup 0x1F6B340, behind its first 8 bytes */
 ENTRY(rm_hook)
 SECTIONS {

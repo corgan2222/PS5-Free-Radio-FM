@@ -27,7 +27,7 @@ def header_blob(path, name):
 def check_ld():
     ld = open(os.path.join(HERE, "rm.ld")).read()
     sym = {k: int(v, 16) for k, v in re.findall(r"^(\w+)\s*=\s*(0x[0-9A-Fa-f]+);", ld, re.M)}
-    assert sym["RB"] == RB and sym["SITE8"] == SITE + 8 and sym["FMB"] == 0xE7C5800, sym
+    assert sym["RB"] == RB and sym["SITE8"] == SITE + 8 and sym["BRIDGE"] == 0xE7C5800, sym
     assert "\n  . = 0x%X;" % CAVE in ld and "<= 0x%X," % CAVE_END in ld
     blk = open(os.path.join(HERE, "..", "rm_block.h")).read()
     assert "#define RB_RVA 0x%Xu" % RB in blk and "#define RB_SPAN 0x%Xu" % RB_SPAN in blk

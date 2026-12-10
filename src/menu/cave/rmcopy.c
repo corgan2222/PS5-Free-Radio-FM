@@ -1,6 +1,6 @@
 /* The menu's copy thread inside the game (GTA VI 01.002.001), and the one-shot hook that starts it.
  *
- * Why: the payload's own writes into the frame-generation mod's picture buffers (graphics memory, see fm_bridge.h) are
+ * Why: the payload's own writes into the frame-generation mod's picture buffers (graphics memory, see mvfg_bridge.h) are
  * far too slow, while its writes into ordinary game heap are fast. So the payload fills a staging buffer on the game's
  * heap, and this thread, running in the game, copies it into the picture buffer with a plain CPU copy.
  *
@@ -12,17 +12,17 @@
  * The thread: copies its function pointers to its stack, takes a staging buffer from the game's malloc once and
  * publishes it in the block (rm_block.h). Then for ever: sleep 8 ms; when the block was cleared by the game, write it
  * again; when the payload's request number changed, check the request and copy. It writes only into one of the two
- * buffers named by the fm_bridge block, never into the one the mod shows right now. It never exits after the start.
+ * buffers named by the mod's bridge block, never into the one the mod shows right now. It never exits after the start.
  *
  * Code pages are execute-only for the game: no constants in memory, data only through rip-relative access into the
- * block and the fm_bridge block, or on the stack. */
+ * block and the bridge block, or on the stack. */
 #include "../rm_block.h"
-#include "../../player/fm_bridge.h"
+#include "../../player/mvfg_bridge.h"
 
 typedef unsigned int u32; typedef unsigned long long u64; typedef unsigned char u8;
 
 extern struct rm_block RB __attribute__((visibility("hidden")));
-extern struct fm_bridge FMB __attribute__((visibility("hidden")));
+extern struct mvfg_bridge BRIDGE __attribute__((visibility("hidden")));
 /* The block's address in a register: every field is then reached as [reg + offset] (4 bytes) instead of a 7-byte
    rip-relative operand, which keeps the code inside its 800 bytes. */
 #define OPAQUE(p) ({ __typeof__(p) o_ = (p); __asm__("" : "+r"(o_)); o_; })
@@ -56,12 +56,12 @@ __asm__(
 /* 1 when [dst, dst + len) lies inside one of the bridge's two buffers and that buffer is not the one the mod shows
    right now. len is at most the staging size, so dst - base + len cannot wrap. */
 static int target_ok(u64 dst, u64 len) {
-    volatile struct fm_bridge *f = OPAQUE(&FMB);
-    if (f->magic != FM_BRIDGE_MAGIC || f->buf_bytes != FM_BUF_BYTES) return 0;
+    volatile struct mvfg_bridge *f = OPAQUE(&BRIDGE);
+    if (f->magic != MVFG_BRIDGE_MAGIC || f->buf_bytes != MVFG_BUF_BYTES) return 0;
     for (int i = 0; i < 2; i++) {
         u64 base = f->buf_va[i];
-        if (!base || dst < base || dst - base > FM_BUF_BYTES - len) continue;
-        return !(f->fm_magic == FM_LAYER_MAGIC && f->fm_active == 1 && f->fm_col_va == base);
+        if (!base || dst < base || dst - base > MVFG_BUF_BYTES - len) continue;
+        return !(f->layer_magic == MVFG_LAYER_MAGIC && f->active == 1 && f->col_va == base);
     }
     return 0;
 }
@@ -72,7 +72,7 @@ static void *rm_thread(void *arg) {
     int (*nap)(u32) = (int (*)(u32))b->sleepfn;
     (void)arg;
     if (!mal || !nap) { b->status = RB_ST_NO_FUNCTIONS; return 0; }
-    u64 size = FM_BUF_BYTES;
+    u64 size = MVFG_BUF_BYTES;
     u8 *stage;
     while (!(stage = (u8 *)mal(size)) && size > 0x80000) size >>= 1;   /* less heap: the payload sends pieces */
     if (!stage) { b->status = RB_ST_NO_MEMORY; return 0; }
