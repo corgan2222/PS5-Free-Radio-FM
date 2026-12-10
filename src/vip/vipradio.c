@@ -88,7 +88,7 @@
 #define RI_HIGH (48000 * 3 / 10)        /* keep 0.3 s queued in the game, as VI-Patch's player does */
 #define CHUNK 2048
 #define PKT 512
-#define MAX_FOLDERS 16
+#define MAX_FOLDERS (RADIO_MAX_STATIONS + 2)   /* SoundCloud, the stations, Music */
 #define MAX_TRACKS 4096
 #define OUT_HIGH 8192                   /* frames queued for the direct output, about 0.17 s */
 
@@ -483,7 +483,7 @@ static int wr(uint64_t a, const void *i, size_t n) {
 static int g_on_foot, g_heard = -1;     /* from the game, four times a second */
 static int g_pad_event;                 /* VIP_PAD_* waiting for poll_cmd */
 /* Silent while the player is on foot: the game keeps a parked car's radio audible, here it stops. */
-static void put_gain(void) { float g = g_on_foot ? 0.0f : (float)g_volume / 100.0f / 32768.0f; wr(RI_STATE + 0x20, &g, 4); }
+static void put_gain(void) { float g = g_on_foot ? 0.0f : (float)g_volume / 100.0f / 32768.0f; if (g_ring) wr(RI_STATE + 0x20, &g, 4); }
 static void put_label(void) { if (g_ring) wr(RI_TITLE, g_label, strlen(g_label) + 1); }
 
 /* The picture the wheel shows for our station: a track's cover, a station's own file <data>/icons/<name>.jpg or
@@ -608,7 +608,8 @@ static void ri_write(const int16_t *frames, uint32_t n) {
     }
     wr(RI_STATE + 0x10, &g_w, 4);
 }
-static void ri_flush(void) { static uint32_t n; n++; wr(RI_STATE + 0x40, &n, 4); }   /* drop what is still queued */
+/* Drop what is still queued. Only with a ring: without one the state block may belong to another game. */
+static void ri_flush(void) { static uint32_t n; if (!g_ring) return; n++; wr(RI_STATE + 0x40, &n, 4); }
 
 // ---------------- control ----------------
 static int g_ctl = -1;
@@ -626,6 +627,7 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     if (!strncmp(c, "del ", 4)) {                   /* station N (0 = the first) out of stations.txt; its folder is N + 1 */
         int want = atoi(c + 4), n = 0, gone = 0;
         char line[768], keep[768];
+        pthread_mutex_lock(&web_stations_mx);
         FILE *in = fopen(DATA "/stations.txt", "r"), *out = in ? fopen(DATA "/stations.txt.tmp", "w") : NULL;
         while (out && fgets(line, sizeof line, in)) {
             char *name, *genre, *url;
@@ -636,7 +638,10 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         }
         if (in) fclose(in);
         if (out) fclose(out);
-        if (!out || !gone || rename(DATA "/stations.txt.tmp", DATA "/stations.txt")) { remove(DATA "/stations.txt.tmp"); return C_NONE; }
+        int fail = !out || !gone || rename(DATA "/stations.txt.tmp", DATA "/stations.txt");
+        if (fail) remove(DATA "/stations.txt.tmp");
+        pthread_mutex_unlock(&web_stations_mx);
+        if (fail) return C_NONE;
         int folder = want + 1, was = g_fcur;
         if (folder < was) g_fcur--;                 /* the playing station moved up one place */
         load_list();
@@ -1016,8 +1021,7 @@ int main(void) {
     vip_dir_init(DATA, check_station, fetch_icon, L);
     mkdir(DATA "/icons", 0755);
     g_ctl = socket(AF_INET, SOCK_DGRAM, 0);
-    a.sin_port = htons(RADIO_CTL_PORT);
-    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    a.sin_port = htons(RADIO_CTL_PORT);           /* loopback only: the web page and the menu run on the PS5 itself */
     if (g_ctl < 0 || bind(g_ctl, (struct sockaddr *)&a, sizeof a)) { L("control port busy"); if (g_ctl >= 0) close(g_ctl); g_ctl = -1; }
     load_list();
     for (int k = 0; k < g_nf; k++) if (g_f[k].n && !strcmp(g_f[k].name, g_last_folder)) g_fcur = k;   /* what played last */

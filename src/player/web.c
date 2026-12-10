@@ -24,6 +24,7 @@
 //                         shuffle on|off, ...: cmd_allowed)
 // No login: it listens on the LAN like the control port does.
 #include <arpa/inet.h>
+#include <errno.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -32,12 +33,15 @@
 #include <strings.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include "radio_version.h"
 #include "soundcloud.h"
 #include "web.h"
 
 #define BODY_MAX 65536
+#define HDR_MAX 4096
+#define REQ_SECONDS 10                 /* one request, all of it */
 #define OUT_MAX (1536 * 1024)          /* the music list: up to 4096 lines of five columns */
 #define CTL_PORT RADIO_CTL_PORT
 
@@ -45,7 +49,7 @@ static char g_dir[128];
 int (*web_check_station)(const char *url, char *why, size_t cap);
 int (*web_fetch_icon)(const char *name, const char *url);
 int (*web_net)(const char *op, char *body, char *out, size_t cap);
-static volatile int g_syncing;
+pthread_mutex_t web_stations_mx = PTHREAD_MUTEX_INITIALIZER;
 
 static int ctl(const char *cmd, char *reply, size_t cap) {
     int s = socket(AF_INET, SOCK_DGRAM, 0);
@@ -334,9 +338,7 @@ static int cmd_allowed(const char *c) {
 
 static void *sync_thread(void *arg) {
     (void)arg;
-    sc_sync(g_dir);
-    ctl("rescan", NULL, 0);
-    g_syncing = 0;
+    if (sc_sync(g_dir) >= 0) ctl("rescan", NULL, 0);   /* -1: nothing read, or another sync runs */
     return NULL;
 }
 
@@ -352,32 +354,71 @@ static void reply(int c, const char *status, const char *type, const char *body,
     }
 }
 
+/* The value of header `name` (with its colon) in the header block `req`, cut at the line's end into out. */
+static int header(const char *req, const char *name, char *out, size_t cap) {
+    size_t k = strlen(name);
+    for (const char *h = req; (h = strchr(h, '\n')); h++) {
+        if (strncasecmp(h + 1, name, k)) continue;
+        const char *v = h + 1 + k;
+        while (*v == ' ' || *v == '\t') v++;
+        snprintf(out, cap, "%.*s", (int)strcspn(v, "\r\n"), v);
+        return 1;
+    }
+    return 0;
+}
+
+int web_host_ok(const char *host) {
+    char h[256];
+    snprintf(h, sizeof h, "%s", host);
+    if (h[0] == '[') return strchr(h, ']') != NULL;                 /* an IPv6 literal */
+    h[strcspn(h, ":")] = 0;                                          /* the port */
+    size_t n = strlen(h);
+    if (n && h[n - 1] == '.') h[--n] = 0;
+    if (!n) return 0;
+    if (strspn(h, "0123456789.") == n) return 1;                    /* an IPv4 literal */
+    if (!strchr(h, '.') || !strcasecmp(h, "localhost")) return 1;  /* a name on the LAN without a domain */
+    return n > 6 && !strcasecmp(h + n - 6, ".local");
+}
+
 static void serve(int c) {
-    static char req[BODY_MAX + 4096], out[OUT_MAX];
+    /* A body of BODY_MAX after headers of HDR_MAX, and the terminating zero. */
+    static char req[HDR_MAX + BODY_MAX + 1], out[OUT_MAX];
     size_t n = 0;
     char *body = NULL;
     long clen = 0;
-    struct timeval tv = { 5, 0 };
+    struct timeval tv = { 2, 0 };
+    time_t until = time(NULL) + REQ_SECONDS;        /* a client that sends a byte now and then does not hold the page */
     setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-    while (n < sizeof req - 1) {                    /* headers, then as much body as Content-Length says */
+    while (n < sizeof req - 1 && time(NULL) < until) {   /* headers, then as much body as Content-Length says */
         ssize_t k = recv(c, req + n, sizeof req - 1 - n, 0);
+        if (k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) continue;
         if (k <= 0) break;
         n += (size_t)k;
         req[n] = 0;
         if (!body && (body = strstr(req, "\r\n\r\n"))) {
             *body = 0;
             body += 4;
-            for (char *h = req; (h = strchr(h, '\n')); h++)
-                if (!strncasecmp(h + 1, "Content-Length:", 15)) clen = atol(h + 16);
+            if (body - req > HDR_MAX) { reply(c, "431 Request Header Fields Too Large", "text/plain", "headers too large", 17); return; }
+            char v[32];
+            if (header(req, "Content-Length:", v, sizeof v)) clen = atol(v);
             if (clen < 0 || clen > BODY_MAX) { reply(c, "413 Payload Too Large", "text/plain", "too large", 9); return; }
         }
+        if (!body && n > HDR_MAX) { reply(c, "431 Request Header Fields Too Large", "text/plain", "headers too large", 17); return; }
         if (body && (long)(n - (size_t)(body - req)) >= clen) break;
     }
-    if (!body) return;
+    if (!body || (long)(n - (size_t)(body - req)) < clen) return;   /* incomplete: nothing of it is used */
     body[clen] = 0;
-    char method[8] = "", path[64] = "";
+    char method[8] = "", path[64] = "", host[256] = "", mark[8] = "";
     sscanf(req, "%7s %63s", method, path);   /* a longer path is cut: it matches nothing */
     int post = !strcmp(method, "POST");
+    /* A web page on another site can make the browser send a request here, and with a name that resolves to the PS5
+       (DNS rebinding) also read the answer. Such a request names that site in Host; a POST from another site cannot
+       carry WEB_MARK without the browser asking first (CORS), and this server never says yes. */
+    if (header(req, "Host:", host, sizeof host) && !web_host_ok(host)) { reply(c, "403 Forbidden", "text/plain", "unknown host name", 17); return; }
+    if (post && (!header(req, WEB_MARK ":", mark, sizeof mark) || strcmp(mark, "1"))) {
+        reply(c, "403 Forbidden", "text/plain", "request from another page", 24);
+        return;
+    }
 
     if (!post && (!strcmp(path, "/") || !strcmp(path, "/index.html"))) {
         char p[256];
@@ -443,13 +484,22 @@ static void serve(int c) {
         reply(c, "200 OK", "application/json", out, state_json(out, sizeof out));
     } else if (post && !strcmp(path, "/api/stations")) {
         char err[300] = "";
-        if (new_station_fails(body, err, sizeof err)) {
+        int count = 0;
+        for (char *l = body; l && *l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {
+            char line[768];
+            snprintf(line, sizeof line, "%.*s", (int)strcspn(l, "\r\n"), l);
+            count += keep_station(line);
+        }
+        if (count > RADIO_MAX_STATIONS) snprintf(err, sizeof err, "The list is full: at most %d stations", RADIO_MAX_STATIONS);
+        if (err[0] || new_station_fails(body, err, sizeof err)) {
             size_t o = (size_t)snprintf(out, sizeof out, "{\"error\":");
             o = web_json_str(out, o, sizeof out, err);
             out[o++] = '}';
             reply(c, "422 Unprocessable Content", "application/json", out, o);
         } else {
+            pthread_mutex_lock(&web_stations_mx);
             int rc = save_lines("stations.txt", body, keep_station);
+            pthread_mutex_unlock(&web_stations_mx);
             ctl("rescan", NULL, 0);
             reply(c, rc ? "500 Internal Server Error" : "200 OK", "application/json", "{}", 2);
         }
@@ -483,9 +533,7 @@ static void serve(int c) {
         reply(c, rc ? "500 Internal Server Error" : "200 OK", "application/json", "{}", 2);
     } else if (post && !strcmp(path, "/api/sync")) {
         pthread_t t;
-        if (!__atomic_exchange_n(&g_syncing, 1, __ATOMIC_ACQ_REL)) {
-            if (pthread_create(&t, NULL, sync_thread, NULL)) g_syncing = 0; else pthread_detach(t);
-        }
+        if (!pthread_create(&t, NULL, sync_thread, NULL)) pthread_detach(t);   /* sc_sync lets one run at a time */
         reply(c, "200 OK", "application/json", "{}", 2);
     } else if (post && !strcmp(path, "/api/cmd")) {
         body[strcspn(body, "\r\n")] = 0;

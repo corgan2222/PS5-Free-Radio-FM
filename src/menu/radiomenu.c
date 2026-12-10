@@ -837,7 +837,7 @@ static void load_genres(char g[16][48]) {
     int n = 0;
     memset(g, 0, 16 * 48);
     FILE *f = fopen(RADIO_DATA "/stations.txt", "r");
-    while (f && n < 15 && fgets(l, sizeof l, f)) {
+    while (f && n < RADIO_MAX_STATIONS && fgets(l, sizeof l, f)) {
         char *u = strstr(l, "=http"), *bar;
         if (l[0] == '#' || !u || u == l) continue;
         *u = 0;

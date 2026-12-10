@@ -5,6 +5,7 @@
 #include <assert.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,6 +56,27 @@ static int check(const char *url, char *why, size_t cap) {
     return -1;
 }
 
+/* Sends `req` as it is, ends the sending side, and reads the whole answer. Returns the HTTP status, 0 for none. */
+static int raw(int port, const char *req, size_t len, char *out, size_t cap) {
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons((uint16_t)port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    for (int i = 0; connect(s, (struct sockaddr *)&a, sizeof a); i++) { assert(i < 50); usleep(50000); }
+    for (size_t o = 0; o < len;) { ssize_t k = send(s, req + o, len - o, 0); if (k <= 0) break; o += (size_t)k; }
+    shutdown(s, SHUT_WR);
+    size_t o = 0;
+    for (ssize_t k; o < cap - 1 && (k = recv(s, out + o, cap - 1 - o, 0)) > 0;) o += (size_t)k;
+    out[o] = 0;
+    close(s);
+    int status = 0;
+    sscanf(out, "HTTP/1.1 %d", &status);
+    return status;
+}
+
+/* A request as the page sends it: Host a name without a dot, and the page's mark on a POST. */
 static int http(int port, const char *method, const char *path, const char *body, char *out, size_t cap) {
     int s = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in a;
@@ -64,7 +86,8 @@ static int http(int port, const char *method, const char *path, const char *body
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     for (int i = 0; connect(s, (struct sockaddr *)&a, sizeof a); i++) { assert(i < 50); usleep(50000); }
     char req[4096];
-    int n = snprintf(req, sizeof req, "%s %s HTTP/1.1\r\nHost: x\r\nContent-Length: %zu\r\n\r\n%s", method, path, strlen(body), body);
+    int n = snprintf(req, sizeof req, "%s %s HTTP/1.1\r\nHost: x\r\n" WEB_MARK ": 1\r\nContent-Length: %zu\r\n\r\n%s", method, path,
+                     strlen(body), body);
     send(s, req, (size_t)n, 0);
     size_t o = 0;
     for (ssize_t k; o < cap - 1 && (k = recv(s, out + o, cap - 1 - o, 0)) > 0;) o += (size_t)k;
@@ -77,6 +100,7 @@ static int http(int port, const char *method, const char *path, const char *body
 
 int main(int argc, char **argv) {
     assert(argc == 2);
+    signal(SIGPIPE, SIG_IGN);                      /* the server may close while a refused request is still being sent */
     const char *dir = argv[1];
     int port = 19180 + (int)(getpid() % 500);
     char p[512], out[70000];
@@ -191,6 +215,62 @@ int main(int argc, char **argv) {
 
     assert(http(port, "POST", "/api/soundcloud", "https://soundcloud.com/someone\nhttps://evil.example/x\n", out, sizeof out) == 200);
     assert(http(port, "GET", "/api/state", "", out, sizeof out) == 200 && strstr(out, "\"profiles\":[\"https://soundcloud.com/someone\"]"));
+
+    /* Host names a user reaches the PS5 by, and those a foreign site would send */
+    assert(web_host_ok("192.0.2.10:9180") && web_host_ok("192.0.2.10") && web_host_ok("[2001:db8::1]:9180") && web_host_ok("localhost:9180"));
+    assert(web_host_ok("ps5") && web_host_ok("ps5:9180") && web_host_ok("ps5.local") && web_host_ok("PS5.LOCAL.:9180"));
+    assert(!web_host_ok("evil.example") && !web_host_ok("evil.example:9180") && !web_host_ok("192.0.2.10.evil.example") && !web_host_ok(""));
+    assert(web_host_ok("local") && !web_host_ok("x.localhost.example"));
+
+    /* a POST without the page's mark, or with a foreign Host, changes nothing */
+    snprintf(g_last_cmd, sizeof g_last_cmd, "-");
+    const char *cross = "POST /api/cmd HTTP/1.1\r\nHost: 192.0.2.10:9180\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nvol 9";
+    assert(raw(port, cross, strlen(cross), out, sizeof out) == 403);
+    const char *rebind = "GET /api/state HTTP/1.1\r\nHost: radio.evil.example:9180\r\n\r\n";
+    assert(raw(port, rebind, strlen(rebind), out, sizeof out) == 403 && !strstr(out, "stations"));
+    const char *rebind_post = "POST /api/cmd HTTP/1.1\r\nHost: radio.evil.example\r\n" WEB_MARK ": 1\r\nContent-Length: 5\r\n\r\nvol 9";
+    assert(raw(port, rebind_post, strlen(rebind_post), out, sizeof out) == 403);
+    const char *wrong_mark = "POST /api/cmd HTTP/1.1\r\nHost: ps5.local\r\n" WEB_MARK ": 0\r\nContent-Length: 5\r\n\r\nvol 9";
+    assert(raw(port, wrong_mark, strlen(wrong_mark), out, sizeof out) == 403);
+    usleep(100000);
+    assert(!strcmp(g_last_cmd, "-"));
+    const char *page = "POST /api/cmd HTTP/1.1\r\nHost: 192.0.2.10:9180\r\n" WEB_MARK ": 1\r\nContent-Length: 5\r\n\r\nvol 9";
+    assert(raw(port, page, strlen(page), out, sizeof out) == 200);
+    usleep(100000);
+    assert(!strcmp(g_last_cmd, "vol 9"));
+    const char *plain_get = "GET /api/state HTTP/1.0\r\n\r\n";            /* no Host at all: a tool, not a browser */
+    assert(raw(port, plain_get, strlen(plain_get), out, sizeof out) == 200);
+
+    /* a body shorter than its Content-Length is not used, also when an earlier request left bytes in the buffer */
+    const char *full = "POST /api/cmd HTTP/1.1\r\nHost: x\r\n" WEB_MARK ": 1\r\nContent-Length: 12\r\n\r\nxxxxxxxxxxxx";
+    assert(raw(port, full, strlen(full), out, sizeof out) == 400);        /* no command; its bytes stay in the buffer */
+    const char *cut = "POST /api/cmd HTTP/1.1\r\nHost: x\r\n" WEB_MARK ": 1\r\nContent-Length: 12\r\n\r\nvol 7";
+    snprintf(g_last_cmd, sizeof g_last_cmd, "-");
+    assert(raw(port, cut, strlen(cut), out, sizeof out) == 0);
+    usleep(100000);
+    assert(!strcmp(g_last_cmd, "-"));
+
+    /* headers longer than 4096 bytes are refused before any body is read, a body over 64 KB too */
+    static char big[70000];
+    int bl = snprintf(big, sizeof big, "POST /api/cmd HTTP/1.1\r\nHost: x\r\n" WEB_MARK ": 1\r\nX-Pad: ");
+    memset(big + bl, 'a', 60000);
+    bl += 60000;
+    bl += snprintf(big + bl, sizeof big - (size_t)bl, "\r\nContent-Length: 65536\r\n\r\nvol 5");
+    assert(raw(port, big, (size_t)bl, out, sizeof out) == 431);
+    bl = snprintf(big, sizeof big, "GET / HTTP/1.1\r\nHost: x\r\nX-Pad: ");
+    memset(big + bl, 'a', 5000);
+    bl += 5000;
+    assert(raw(port, big, (size_t)bl, out, sizeof out) == 431);          /* and without their end */
+    const char *huge = "POST /api/cmd HTTP/1.1\r\nHost: x\r\n" WEB_MARK ": 1\r\nContent-Length: 65537\r\n\r\nvol 5";
+    assert(raw(port, huge, strlen(huge), out, sizeof out) == 413);
+
+    /* at most RADIO_MAX_STATIONS stations: one more is refused with a reason, the list stays */
+    char list[4096] = "";
+    for (int i = 0; i <= RADIO_MAX_STATIONS; i++)
+        snprintf(list + strlen(list), sizeof list - strlen(list), "S%d=https://example.org/%d\n", i, i);
+    assert(http(port, "POST", "/api/stations", list, out, sizeof out) == 422 && strstr(out, "full"));
+    *strrchr(list, 'S') = 0;                                               /* exactly the limit */
+    assert(http(port, "POST", "/api/stations", list, out, sizeof out) == 200);
     puts("ok");
     return 0;
 }

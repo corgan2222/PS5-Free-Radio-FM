@@ -1,5 +1,9 @@
 #pragma once
+#include <pthread.h>
 #include <stddef.h>
+/* The request header every POST must carry with the value 1. The page sends it; a page of another site cannot send it
+   without the browser's CORS preflight, which this server does not answer. */
+#define WEB_MARK "X-Free-Radio"
 /* Starts the web page's server on `port` (all interfaces); `dir` is the data folder. Returns 0 when the thread runs. */
 int web_start(const char *dir, int port);
 /* Set by the player: tries a station address, returns 0 when it plays, else the reason in `why`. While it is NULL,
@@ -10,6 +14,11 @@ extern int (*web_fetch_icon)(const char *name, const char *url);
 /* Set by the player: the network browser. One operation (hosts, shares, dirs, sources, add, del, scan) with its lines
    of input; writes JSON and returns its length, negative when the JSON is an error. */
 extern int (*web_net)(const char *op, char *body, char *out, size_t cap);
+/* Held by everyone who writes <data>/stations.txt: the web page, the directory's add and the player's del. */
+extern pthread_mutex_t web_stations_mx;
 /* Exposed for the host check. */
 size_t web_json_str(char *out, size_t o, size_t cap, const char *s);
 int web_split_station(char *line, char **name, char **genre, char **url);
+/* 1 when a Host header names the PS5 the way a user reaches it: an IP address, a name without a dot, localhost or a
+   name under .local; with or without a port. */
+int web_host_ok(const char *host);

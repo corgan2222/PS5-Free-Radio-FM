@@ -108,6 +108,8 @@ void vip_dir_parse_counts(const char *json, int counts[17]) {
 #include <pthread.h>
 #include <unistd.h>
 #include "../player/audio_stream.h"
+#include "../player/radio_version.h"
+#include "../player/web.h"
 
 static const char *const SERVERS[] = { "https://de1.api.radio-browser.info", "https://de2.api.radio-browser.info", "https://all.api.radio-browser.info" };
 static char g_dir[128];
@@ -274,30 +276,53 @@ static void result(const char *fmt, const char *a, const char *b) {
     pthread_mutex_unlock(&g_mx);
 }
 
-static void *add_thread(void *arg) {
-    struct dir_row r = *(struct dir_row *)arg;
-    char path[256], line[768], why[160] = "";
-    int count = 0, known = 0, ends = 1;
-    free(arg);
-    result("0 Checking %s%s", r.name, "");
-    snprintf(path, sizeof path, "%s/stations.txt", g_dir);
+/* How stations.txt stands for adding `url`: its stations, whether one has that address, whether it ends in a line
+   break. Called with web_stations_mx held. */
+static int list_state(const char *path, const char *url, int *known, int *ends) {
+    char line[768];
+    int count = 0;
+    *known = 0; *ends = 1;
     FILE *f = fopen(path, "r");
     while (f && fgets(line, sizeof line, f)) {
         const char *u = strstr(line, "=http");
-        ends = line[strlen(line) - 1] == '\n';
+        *ends = line[strlen(line) - 1] == '\n';
         line[strcspn(line, "\r\n")] = 0;
         if (line[0] == '#' || !u || u == line) continue;
         count++;
-        if (!strcmp(u + 1, r.url)) known = 1;
+        if (!strcmp(u + 1, url)) *known = 1;
     }
     if (f) fclose(f);
+    return count;
+}
+
+static void *add_thread(void *arg) {
+    struct dir_row r = *(struct dir_row *)arg;
+    char path[256], why[160] = "";
+    int count, known, ends, added = 0;
+    free(arg);
+    result("0 Checking %s%s", r.name, "");
+    snprintf(path, sizeof path, "%s/stations.txt", g_dir);
+    pthread_mutex_lock(&web_stations_mx);
+    count = list_state(path, r.url, &known, &ends);
+    pthread_mutex_unlock(&web_stations_mx);
     if (known) result("2 %s is in your list already%s", r.name, "");
-    else if (count >= 15) result("2 Your list is full: 15 stations%s%s", "", "");
+    else if (count >= RADIO_MAX_STATIONS) result("2 Your list is full: remove a station first%s%s", "", "");
     else if (g_check(r.url, why, sizeof why)) { result("2 %s: %s", r.name, why); L("directory: %s not added: %s", r.name, why); }
-    else if (!(f = fopen(path, "a"))) result("2 The station list could not be written%s%s", "", "");
     else {
-        fprintf(f, "%s%s%s%s=%s\n", ends ? "" : "\n", r.name, r.genre[0] ? "|" : "", r.genre, r.url);
-        fclose(f);
+        pthread_mutex_lock(&web_stations_mx);           /* the list may have changed during the check */
+        FILE *f = NULL;
+        count = list_state(path, r.url, &known, &ends);
+        if (known) result("2 %s is in your list already%s", r.name, "");
+        else if (count >= RADIO_MAX_STATIONS) result("2 Your list is full: remove a station first%s%s", "", "");
+        else if (!(f = fopen(path, "a"))) result("2 The station list could not be written%s%s", "", "");
+        else {
+            fprintf(f, "%s%s%s%s=%s\n", ends ? "" : "\n", r.name, r.genre[0] ? "|" : "", r.genre, r.url);
+            fclose(f);
+            added = 1;
+        }
+        pthread_mutex_unlock(&web_stations_mx);
+    }
+    if (added) {
         pthread_mutex_lock(&g_mx);
         g_changed = 1;
         pthread_mutex_unlock(&g_mx);
