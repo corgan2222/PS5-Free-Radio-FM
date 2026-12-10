@@ -170,6 +170,7 @@ static int text_ok(uint64_t o, uint64_t *str) {
     char cur[sizeof TXT_NAME] = "";
     if (!rd(o, &cls, 8) || cls != TXT_CLASS || !rd(o + 8, str, 8) || !*str) return 0;
     if (*str == BASE + TXT_A || *str == BASE + TXT_B) return 1;
+    if (*str == BASE + 0xE7C6D80ULL || *str == BASE + 0xE7C6E80ULL) return 1;   /* where a version before 0.60 kept the text, in a game it set up */
     return rd(*str, cur, sizeof TXT_NAME - 1) && !memcmp(cur, TXT_NAME, sizeof TXT_NAME - 1);
 }
 
