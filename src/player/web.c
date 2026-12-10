@@ -100,8 +100,8 @@ static size_t state_json(char *out, size_t cap) {
     if (ctl("cats", cats, sizeof cats) > 0) folder = atoi(cats);
     ctl("mode", mode, sizeof mode);
     char tm[48] = "";
-    int elapsed = 0, dur = 0, audible = 1;
-    if (ctl("time", tm, sizeof tm) > 0) sscanf(tm, "%d %d %d", &elapsed, &dur, &audible);
+    int elapsed = 0, dur = 0, audible = 1, offline = 0;
+    if (ctl("time", tm, sizeof tm) > 0) sscanf(tm, "%d %d %d %d", &elapsed, &dur, &audible, &offline);
     char op[32] = "", foot[8] = "pause";
     int notify = 1, fvol = 40;
     if (ctl("opts", op, sizeof op) > 0) sscanf(op, "%7s %d %d", foot, &notify, &fvol);
@@ -113,8 +113,8 @@ static size_t state_json(char *out, size_t cap) {
     o = web_json_str(out, o, cap, now);
     o += (size_t)snprintf(out + o, cap - o, ",\"paused\":%s,\"vol\":%d,\"mode\":", paused ? "true" : "false", vol);
     o = web_json_str(out, o, cap, !strncmp(mode, "custom", 6) ? "custom" : "always");
-    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"elapsed\":%d,\"dur\":%d,\"audible\":%s,\"foot\":\"%s\",\"notify\":%s,\"fvol\":%d,\"stations\":[",
-                          folder, pos - 1, tracks, elapsed, dur, audible ? "true" : "false", !strcmp(foot, "play") ? "play" : "pause",
+    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"elapsed\":%d,\"dur\":%d,\"audible\":%s,\"offline\":%s,\"foot\":\"%s\",\"notify\":%s,\"fvol\":%d,\"stations\":[",
+                          folder, pos - 1, tracks, elapsed, dur, audible ? "true" : "false", offline ? "true" : "false", !strcmp(foot, "play") ? "play" : "pause",
                           notify ? "true" : "false", fvol);
     snprintf(path, sizeof path, "%s/stations.txt", g_dir);
     int n = 0;

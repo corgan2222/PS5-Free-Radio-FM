@@ -395,7 +395,8 @@ function render() {
   $("ver").textContent = state.version ? " · v" + state.version : "";
   var live = state.folder > 0, st = live ? state.stations[state.folder - 1] : null;
   var heard = state.audible !== false;                        /* an older player does not say: then as before */
-  $("nowsub").textContent = (state.paused ? "Paused" : heard ? "Playing" : "Waiting: get in, or open the menu on foot") + (st ? " · " + st.name + " · live" : state.folder === 0 ? " · SoundCloud" : "");
+  $("nowsub").textContent = state.offline ? "No internet access. If nanoDNS runs on your PS5, check its settings." :
+    (state.paused ? "Paused" : heard ? "Playing" : "Waiting: get in, or open the menu on foot") + (st ? " · " + st.name + " · live" : state.folder === 0 ? " · SoundCloud" : "");
   var cover = $("cover"), want = !demo && state.folder === 0 && state.pos >= 0 ? "/cover?n=" + state.pos : "";
   if (cover.getAttribute("src") !== want && !(want === "" && !cover.hasAttribute("src"))) {
     if (want) { cover.onerror = function () { cover.removeAttribute("src"); }; cover.src = want; } else cover.removeAttribute("src");

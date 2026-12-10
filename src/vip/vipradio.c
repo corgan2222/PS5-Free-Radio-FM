@@ -18,7 +18,7 @@
 //                         and for the menu's station directory (vip_dir.h): find <offset> <country or -> <tag> |
 //                         found | counts | add N | added | try N (plays station N of the page without adding
 //                         it) | del N (takes station N out of stations.txt)
-//   <data>/vipradio.txt   those two settings and the volume
+//   <data>/vipradio.txt   those two settings, the volume, and what played last (it starts with that)
 //   <data>/vipradio.log   one line per step
 //   TCP 9180              the web page (web.c)
 //
@@ -152,8 +152,11 @@ static int g_foot_vol = 40;             /* its volume: the game does not mix it,
 static int g_game_paused;               /* the game's own pause screen is up */
 static int g_notify = 1, g_note_pending;   /* a PS5 message for every new title, sent once the station is heard */
 
+static char g_last_folder[64], g_last_track[256];   /* what played last: the folder's name and, for SoundCloud, the track's */
+static int g_offline;                   /* two opens failed and a plain request to the internet too */
+
 static void opts_load(void) {
-    char l[64];
+    char l[400];
     int v;
     FILE *f = fopen(DATA "/vipradio.txt", "r");
     while (f && fgets(l, sizeof l, f)) {
@@ -161,12 +164,19 @@ static void opts_load(void) {
         if (sscanf(l, "notify=%d", &v) == 1) g_notify = !!v;
         if (sscanf(l, "volume=%d", &v) == 1 && v >= 0 && v <= 100) g_volume = v;
         if (sscanf(l, "foot_volume=%d", &v) == 1 && v >= 0 && v <= 100) g_foot_vol = v;
+        l[strcspn(l, "\r\n")] = 0;
+        if (!strncmp(l, "last_folder=", 12)) snprintf(g_last_folder, sizeof g_last_folder, "%s", l + 12);
+        if (!strncmp(l, "last_track=", 11)) snprintf(g_last_track, sizeof g_last_track, "%s", l + 11);
     }
     if (f) fclose(f);
 }
 static void opts_save(void) {
     FILE *f = fopen(DATA "/vipradio.txt", "w");
-    if (f) { fprintf(f, "foot_pause=%d\nnotify=%d\nvolume=%d\nfoot_volume=%d\n", g_foot_pause, g_notify, g_volume, g_foot_vol); fclose(f); }
+    if (f) {
+        fprintf(f, "foot_pause=%d\nnotify=%d\nvolume=%d\nfoot_volume=%d\nlast_folder=%s\nlast_track=%s\n", g_foot_pause, g_notify, g_volume,
+                g_foot_vol, g_last_folder, g_last_track);
+        fclose(f);
+    }
 }
 
 static int g_mvfg;                      /* a ps5-mvfg process runs (seen by game_pid) */
@@ -393,8 +403,8 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         m = snprintf(a, sizeof a, "%s %d/%d vol %d %s", g_paused ? "paused" : "playing", g_f[g_fcur].pos + 1, g_f[g_fcur].n, g_volume, g_title);
     else if (!strcmp(c, "mode")) m = snprintf(a, sizeof a, "custom");   /* the game decides where it is heard */
     else if (!strncmp(c, "time", 4))                /* seconds played, length, and 1 while somebody hears it */
-        m = snprintf(a, sizeof a, "%d %d %d", (int)(g_played / 48000), g_dur_s,
-                     !g_paused && (g_heard == 1 || (g_direct && g_on_foot && !g_game_paused)));
+        m = snprintf(a, sizeof a, "%d %d %d %d", (int)(g_played / 48000), g_dur_s,
+                     !g_paused && (g_heard == 1 || (g_direct && g_on_foot && !g_game_paused)), g_offline);
     else if (!strncmp(c, "opts", 4)) m = snprintf(a, sizeof a, "%s %d %d", g_foot_pause ? "pause" : "play", g_notify, g_foot_vol);
     else if (!strncmp(c, "find ", 5)) {            /* "find <offset> <country or -> <tag>": the tag may be missing or hold blanks */
         char cc[4] = "";
@@ -512,6 +522,16 @@ static int play(const char *entry, int live) {
     g_open_failed = !s;
     if (!s) {
         L("cannot open: %s", vr_stream_error());
+        static int fails;
+        static double asked;
+        if (++fails >= 2 && now_s() - asked > 60) {   /* is it this address, or the internet? One plain request tells */
+            static char b[600];
+            asked = now_s();
+            long st = vr_http_get("https://1.1.1.1/cdn-cgi/trace", b, sizeof b);
+            g_offline = st != 200;
+            if (g_offline) L("net: no internet access (the probe answered %ld)", st);
+            fails = 0;
+        }
         for (int i = 0; i < 30; i++) { int c = poll_cmd(); if (c) return c; usleep(100000); }   /* not a busy loop on a dead address */
         return C_NONE;
     }
@@ -519,6 +539,7 @@ static int play(const char *entry, int live) {
     if (rs_open(&rs, rate, CHUNK)) { L("cannot resample %u Hz", rate); vr_stream_close(s); return C_NONE; }
     g_dur_s = live ? 0 : (int)(vr_stream_duration_ms(s) / 1000);
     L("playing %s (%u Hz, %u ch, %d s)", name, rate, ch, g_dur_s);
+    g_offline = 0;
     g_note_pending = 1;
     static int16_t in[CHUNK * 8], out[PKT * 2];
     static float outf[PKT * 2];
@@ -584,6 +605,17 @@ static int check_station(const char *url, char *why, size_t cap) {
     return 0;
 }
 
+/* What plays now is what the next start begins with. */
+static void remember(void) {
+    char name[256];
+    name_of(g_tracks[cur_index()], name, sizeof name);
+    if (g_fcur) name[0] = 0;                        /* a station is its folder */
+    if (!strcmp(g_f[g_fcur].name, g_last_folder) && !strcmp(name, g_last_track)) return;
+    snprintf(g_last_folder, sizeof g_last_folder, "%s", g_f[g_fcur].name);
+    snprintf(g_last_track, sizeof g_last_track, "%s", name);
+    opts_save();
+}
+
 static void *sync_thread(void *arg) {
     (void)arg;
     int n = sc_sync(DATA);
@@ -622,6 +654,12 @@ int main(void) {
     a.sin_addr.s_addr = htonl(INADDR_ANY);
     if (g_ctl < 0 || bind(g_ctl, (struct sockaddr *)&a, sizeof a)) { L("control port 9112 busy"); if (g_ctl >= 0) close(g_ctl); g_ctl = -1; }
     load_list();
+    for (int k = 0; k < g_nf; k++) if (g_f[k].n && !strcmp(g_f[k].name, g_last_folder)) g_fcur = k;   /* what played last */
+    for (int k = 0; g_fcur == 0 && g_last_track[0] && k < g_f[0].n; k++) {
+        char nm[256];
+        name_of(g_tracks[k], nm, sizeof nm);
+        if (!strcmp(nm, g_last_track)) { g_f[0].pos = k; break; }
+    }
     { pthread_t t; if (!pthread_create(&t, NULL, sync_thread, NULL)) pthread_detach(t); }
     web_check_station = check_station;
     web_fetch_icon = fetch_icon;
@@ -631,6 +669,7 @@ int main(void) {
     for (int fails = 0;;) {
         if (!g_nt) { int c = poll_cmd(); if (c == C_STOP) break; if (c == C_RELOAD) load_list(); usleep(200000); continue; }
         int pv = g_preview[0] != 0, live = pv || g_fcur > 0;
+        if (!pv) remember();
         int c = play(pv ? g_preview : g_tracks[cur_index()], live);
         struct folder *f = &g_f[g_fcur];
         if (c == C_PREVIEW) continue;               /* (another) station to listen to */

@@ -214,7 +214,7 @@ static void pic_draw(const pic *p, int x0, int y0, int size, int rad, rgb fallba
 
 // ---------------- what the menu shows ----------------
 typedef struct {
-    char now[200]; int paused, audible, vol, volfoot, elapsed, dur;   /* vol: the one that counts now; volfoot: it is the on-foot one */
+    char now[200]; int paused, audible, offline, vol, volfoot, elapsed, dur;   /* vol: the one that counts now; volfoot: it is the on-foot one */
     char cats[16][48]; int ncat, cat;
     int onrow, tab;                                         /* the tab row has the keys; 0 = SoundCloud, 1 = stations */
     int web; char addr[64];                                 /* the address panel is up; the web page's address */
@@ -328,7 +328,8 @@ static void draw(void) {
     if (g_v.cat > 0 && g_v.cat < g_v.ncat) pic_load(&g_now_pic, g_icons, g_v.cats[g_v.cat], 104);   /* a station plays */
     else pic_load(&g_now_pic, g_covers, g_v.now, 104);
     pic_draw(&g_now_pic, 34, 138, 104, 14, HOT);
-    text(g_v.paused ? "PAUSED" : g_v.audible ? "ON AIR" : "WAITING", 154, 140, 17, g_v.paused || !g_v.audible ? DIM : PINK, 255);
+    text(g_v.offline ? "NO INTERNET" : g_v.paused ? "PAUSED" : g_v.audible ? "ON AIR" : "WAITING", 154, 140, 17,
+         g_v.offline ? ORANGE : g_v.paused || !g_v.audible ? DIM : PINK, 255);
     {   /* the title on up to two lines, broken at a space */
         char a[300], b[300] = "";
         snprintf(a, sizeof a, "%s", g_v.now[0] ? g_v.now : "Nothing playing");
@@ -346,7 +347,8 @@ static void draw(void) {
         snprintf(t, sizeof t, "%d:%02d:%02d / %d:%02d:%02d", g_v.elapsed / 3600, g_v.elapsed / 60 % 60, g_v.elapsed % 60,
                  g_v.dur / 3600, g_v.dur / 60 % 60, g_v.dur % 60);
     else snprintf(t, sizeof t, "Live");
-    text(t, 154, 230, 17, DIM, 255);
+    if (g_v.offline) snprintf(t, sizeof t, "Check nanoDNS on your PS5");
+    text(t, 154, 230, 17, g_v.offline ? ORANGE : DIM, 255);
     snprintf(t, sizeof t, g_v.volfoot ? "Vol on foot %d" : "Vol %d", g_v.vol);
     text(t, W - 34 - (int)text_width(t, 17), 230, 17, DIM, 255);
 
@@ -699,7 +701,8 @@ static int refresh(int force_list) {
     } else { g_v.total = 0; g_v.nnames = 0; snprintf(g_v.now, sizeof g_v.now, "The radio player is not running"); }
     g_v.elapsed = g_v.dur = 0;
     g_v.audible = 1;
-    if (player("time", r, sizeof r) > 0) sscanf(r, "%d %d %d", &g_v.elapsed, &g_v.dur, &g_v.audible);
+    g_v.offline = 0;
+    if (player("time", r, sizeof r) > 0) sscanf(r, "%d %d %d %d", &g_v.elapsed, &g_v.dur, &g_v.audible, &g_v.offline);
     if (player("volstep 0", r, sizeof r) > 0) sscanf(r, "%d %d", &g_v.volfoot, &g_v.vol);
     if (player("cats", r, sizeof r) > 0) {
         g_v.ncat = 0;
@@ -1019,7 +1022,7 @@ int main(void) {
                         usleep(250000);                      /* the player writes its list */
                     } else {
                         armed = g_v.sel; armed_at = now;
-                        snprintf(g_v.bmsg, sizeof g_v.bmsg, "Square again removes %s", g_v.names[at]);
+                        snprintf(g_v.bmsg, sizeof g_v.bmsg, "Press again to remove");
                     }
                     dirty = 1;
                 }
