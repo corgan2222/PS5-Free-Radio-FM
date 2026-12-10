@@ -450,7 +450,7 @@ int main(int argc, char **argv) {
     if (!g_v.nnames) { snprintf(g_v.names[0], 256, "Sven Gordon - Grooveable"); g_v.nnames = 1; }
     g_v.first = 0; g_v.total = 600; g_v.cur = 2; g_v.sel = 3;
     if (g_v.nnames > 2) snprintf(g_v.now, sizeof g_v.now, "%s", g_v.names[2]);
-    snprintf(g_v.addr, sizeof g_v.addr, "http://192.168.1.50:9180");
+    snprintf(g_v.addr, sizeof g_v.addr, "http://192.168.1.10:9180");
     g_v.web = argc > 5;                                     /* any sixth argument: the address panel */
     if (argc > 6) {                                         /* a seventh argument: Browse, its stations; an eighth: its genres */
         const char *nm[] = { "Bassdrive", "DnB Radio", "Jungletrain.net" }, *sub[] = { "drum and bass - US - 192 kbit/s", "drum and bass - GB - 128 kbit/s", "jungle - DE - 256 kbit/s" };

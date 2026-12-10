@@ -1,5 +1,5 @@
 // Host check of the QR code: prints the 29 x 29 modules of each argument as rows of 0 and 1, a blank line between.
-//   cc -Isrc/menu -o qr3_test tests/qr3_test.c && ./qr3_test "http://192.168.1.50:9180"
+//   cc -Isrc/menu -o qr3_test tests/qr3_test.c && ./qr3_test "http://192.168.1.10:9180"
 // tests/qr3_check.py compares the output with a reference encoder.
 #include <stdio.h>
 #include "qr3.h"
