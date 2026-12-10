@@ -27,6 +27,13 @@ int main(void) {
     for (int i = 0; i < n; i++) free(out[i]);
     assert(music_scan(data, out, 2) == 2);                                    /* never more than asked for */
     free(out[0]); free(out[1]);
+
+    music_entry_name("/data/music/Album/01 first.mp3", nm, sizeof nm); assert(!strcmp(nm, "01 first"));
+    music_entry_name("smb://nas/share/b song.mp3", nm, sizeof nm); assert(!strcmp(nm, "b song"));
+    music_entry_name("http://nas/music/My%20Song.mp3", nm, sizeof nm); assert(!strcmp(nm, "My Song"));
+    music_entry_name("Station One=http://radio.test/x.mp3", nm, sizeof nm); assert(!strcmp(nm, "Station One"));
+    music_entry_name("Artist - Title\x1f" "Album\x1f" "215=http://jelly.test:8096/Audio/1/stream.mp3?api_key=k", nm, sizeof nm);
+    assert(!strcmp(nm, "Artist - Title"));                                     /* a media server's entry: its first part */
     puts("ok");
     return 0;
 }

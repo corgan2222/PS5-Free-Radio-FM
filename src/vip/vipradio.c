@@ -63,6 +63,8 @@
 #include "vip_pic.h"
 #include "music.h"
 #include "netfs.h"
+#include "dlna.h"
+#include "jellyfin.h"
 #include "id3art.h"
 
 #define DATA RADIO_DATA
@@ -143,7 +145,7 @@ static void load_list(void) {
     g_f[g_music].n = music_scan(DATA, g_tracks + g_nt, MAX_TRACKS - g_nt);
     g_f[g_music].pos = music_pos;
     g_nt += g_f[g_music].n;
-    char e[1500];
+    char e[2100];                                 /* a media server's entry is up to 2047 signs (netfs_entry) */
     f = fopen(DATA "/network.list", "r");         /* what the last scan of the network folders found */
     while (f && g_nt < MAX_TRACKS && fgets(e, sizeof e, f)) { e[strcspn(e, "\r\n")] = 0; if (e[0]) { add_entry(e); g_f[g_music].n++; } }
     if (f) fclose(f);
@@ -156,19 +158,11 @@ static void load_list(void) {
     music_art_link();
 }
 static const char *url_of(const char *e) { const char *u = strstr(e, "=http"); return u ? u + 1 : e; }
-static void name_of(const char *e, char *out, size_t cap) {
-    int web = !strncmp(e, "http", 4) && !strstr(e, "=http");   /* a bare address: a file of a web folder */
-    if (e[0] == '/' || !strncmp(e, "smb://", 6) || web) {
-        music_name(e, out, cap);
-        for (char *r = out, *w = out; web;) {             /* its name is written the way addresses are: %20 for a blank */
-            unsigned v;
-            if (r[0] == '%' && sscanf(r + 1, "%2x", &v) == 1 && r[1] && r[2]) { *w++ = (char)v; r += 3; }
-            else if (!(*w++ = *r++)) break;
-        }
-        return;
-    }
-    const char *u = strstr(e, "=http");
-    snprintf(out, cap, "%.*s", u ? (int)(u - e) : (int)strlen(e), e);
+static void name_of(const char *e, char *out, size_t cap) { music_entry_name(e, out, cap); }
+/* A media server's entry ("Name<SEP>Folder<SEP>Seconds=http..."): its length in seconds, 0 for any other entry. */
+static int secs_of(const char *e) {
+    const char *a = strchr(e, MUSIC_SEP), *b = a ? strchr(a + 1, MUSIC_SEP) : NULL;
+    return b ? atoi(b + 1) : 0;
 }
 static int cur_index(void) { return g_f[g_fcur].first + g_f[g_fcur].pos; }
 /* The picture of a music folder: cover, folder, front or album as .jpg, .jpeg or .png, else its first picture.
@@ -234,8 +228,13 @@ static void music_art_link(void) {
 }
 /* The folder an entry lies in, as the lists show it: the last part of its path. */
 static void folder_of(const char *e, char *out, size_t cap) {
-    const char *end = strrchr(e, '/'), *b = end;
+    const char *sep = strchr(e, MUSIC_SEP), *end = strrchr(e, '/'), *b = end;
     out[0] = 0;
+    if (sep) {                                       /* a media server's entry: its second part */
+        const char *stop = strchr(sep + 1, MUSIC_SEP);
+        snprintf(out, cap, "%.*s", stop ? (int)(stop - sep - 1) : 0, sep + 1);
+        return;
+    }
     if (!end) return;
     while (b > e && b[-1] != '/') b--;
     snprintf(out, cap, "%.*s", (int)(end - b), b);
@@ -643,7 +642,8 @@ static int play(const char *entry, int live) {
     set_pic(name);
     vip_label(g_label, sizeof g_label, g_f[g_fcur].name, live ? "" : name);
     put_label();
-    L("open %s", url_of(entry));
+    const char *key = strstr(url_of(entry), "api_key=");   /* a sign-in token stays out of the log */
+    L("open %.*s", key ? (int)(key - url_of(entry)) : (int)strlen(url_of(entry)), url_of(entry));
     g_played = 0;
     g_dur_s = 0;
     vr_stream *s = vr_stream_open(url_of(entry), &rate, &ch, stitle, sizeof stitle);
@@ -666,6 +666,7 @@ static int play(const char *entry, int live) {
     rs_t rs;
     if (rs_open(&rs, rate, CHUNK)) { L("cannot resample %u Hz", rate); vr_stream_close(s); return C_NONE; }
     g_dur_s = live ? 0 : (int)(vr_stream_duration_ms(s) / 1000);
+    if (!live && !g_dur_s) g_dur_s = secs_of(entry);   /* a server's stream that sends no length: the length it listed */
     L("playing %s (%u Hz, %u ch, %d s)", name, rate, ch, g_dur_s);
     g_offline = 0;
     g_note_pending = 1;
@@ -761,6 +762,12 @@ static int net_op(const char *op, char *body, char *out, size_t cap) {
     if (!strcmp(op, "add")) return netfs_add(f[0], f[1], f[2], out, cap);
     if (!strcmp(op, "del")) return netfs_del(atoi(f[0]), out, cap);
     if (!strcmp(op, "scan")) return netfs_scan(out, cap);
+    if (!strcmp(op, "jf_find")) return jf_find(out, cap);
+    if (!strcmp(op, "jf_login")) return jf_login(f[0], f[1], f[2], out, cap);   /* server, user, password */
+    if (!strcmp(op, "jf_qc_start")) return jf_qc_start(f[0], out, cap);         /* server */
+    if (!strcmp(op, "jf_qc_poll")) return jf_qc_poll(f[0], f[1], out, cap);     /* server, secret */
+    if (!strcmp(op, "dlna_find")) return dlna_find(out, cap);
+    if (!strcmp(op, "dlna_dirs")) return dlna_dirs(f[0], f[1], out, cap);       /* control address, object id */
     return -snprintf(out, cap, "{\"error\":\"unknown operation\"}");
 }
 
@@ -776,6 +783,7 @@ int main(void) {
     mkdir(DATA "/music", 0755);
     netfs_http_get = vr_http_get;
     netfs_http_bytes = vr_http_bytes;
+    netfs_http_req = vr_http_req;
     netfs_art_store = vip_pic_store;
     netfs_init(DATA);
     mkdir("/data/gta6-fm", 0777);                 /* ps5-mvfg builds its fm_bridge only when this folder exists */
