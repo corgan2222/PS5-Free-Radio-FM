@@ -103,6 +103,8 @@ static char *g_tracks[MAX_TRACKS];
 static int g_nt;
 
 static void name_of(const char *e, char *out, size_t cap);
+static void file_name(char *out, size_t cap, const char *name);
+static void music_art_link(void);
 /* For the web page: the music folder's names, one per line, in this player's order. */
 static void music_list_write(void);
 static void add_entry(const char *line) { if (g_nt < MAX_TRACKS) g_tracks[g_nt++] = strdup(line); }
@@ -148,6 +150,8 @@ static void load_list(void) {
     if (g_fcur >= g_nf || !g_f[g_fcur].n) { g_fcur = 0; while (g_fcur < g_nf - 1 && !g_f[g_fcur].n) g_fcur++; }
     L("list: %d folders, %d entries (%d SoundCloud tracks, %d music files)", g_nf, g_nt, g_f[0].n, g_f[g_music].n);
     music_list_write();
+    mkdir(DATA "/mcovers", 0755);
+    music_art_link();
 }
 static const char *url_of(const char *e) { const char *u = strstr(e, "=http"); return u ? u + 1 : e; }
 static void name_of(const char *e, char *out, size_t cap) {
@@ -165,6 +169,53 @@ static void name_of(const char *e, char *out, size_t cap) {
     snprintf(out, cap, "%.*s", u ? (int)(u - e) : (int)strlen(e), e);
 }
 static int cur_index(void) { return g_f[g_fcur].first + g_f[g_fcur].pos; }
+/* The picture of a music folder: cover, folder, front or album as .jpg, .jpeg or .png, else its first picture.
+   Returns 1 with its path in `out`. Pictures over 4 MB are left alone: the menu would have to unpack them whole. */
+static int folder_art(const char *dir, char *out, size_t cap) {
+    static const char *const want[] = { "cover", "folder", "front", "album", NULL };
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    int best = 99;
+    while (d && (e = readdir(d))) {
+        const char *dot = strrchr(e->d_name, '.');
+        char p[700];
+        struct stat st;
+        if (!dot || e->d_name[0] == '.' || (strcasecmp(dot, ".jpg") && strcasecmp(dot, ".jpeg") && strcasecmp(dot, ".png"))) continue;
+        int rank = 50;
+        for (int k = 0; want[k]; k++) if (strlen(want[k]) == (size_t)(dot - e->d_name) && !strncasecmp(e->d_name, want[k], strlen(want[k]))) rank = k;
+        if (rank >= best || snprintf(p, sizeof p, "%s/%s", dir, e->d_name) >= (int)sizeof p || stat(p, &st) || st.st_size > 4 * 1024 * 1024) continue;
+        best = rank;
+        snprintf(out, cap, "%s", p);
+    }
+    if (d) closedir(d);
+    return best < 99;
+}
+/* Every local music file gets <data>/mcovers/<its name>.jpg, a copy of its folder's picture (the drive knows no
+   links): the wheel, the menu and the web page look for a music entry's picture there, by name. */
+static void music_art_link(void) {
+    char dir[700] = "", art[700] = "", nm[256], safe[256], link[700];
+    int has = 0;
+    for (int k = 0; k < g_f[g_music].n; k++) {
+        const char *e = g_tracks[g_f[g_music].first + k], *slash = strrchr(e, '/');
+        struct stat st;
+        if (e[0] != '/' || !slash) continue;
+        if ((size_t)(slash - e) != strlen(dir) || strncmp(dir, e, (size_t)(slash - e))) {   /* sorted by path: one look per folder */
+            snprintf(dir, sizeof dir, "%.*s", (int)(slash - e), e);
+            has = folder_art(dir, art, sizeof art);
+        }
+        name_of(e, nm, sizeof nm);
+        file_name(safe, sizeof safe, nm);
+        snprintf(link, sizeof link, DATA "/mcovers/%s.jpg", safe);
+        struct stat src;
+        if (!has || stat(art, &src)) { unlink(link); continue; }
+        if (!stat(link, &st) && st.st_size == src.st_size) continue;      /* copied before */
+        FILE *in = fopen(art, "rb"), *o = fopen(link, "wb");
+        static char buf[65536];
+        for (size_t got; in && o && (got = fread(buf, 1, sizeof buf, in)) > 0;) fwrite(buf, 1, got, o);
+        if (in) fclose(in);
+        if (o) fclose(o);
+    }
+}
 static void music_list_write(void) {
     char nm[256];
     FILE *f = fopen(DATA "/music.list", "w");
@@ -263,9 +314,9 @@ static void file_name(char *out, size_t cap, const char *name) {
 static void set_pic(const char *entry) {
     char path[400], name[256];
     file_name(name, sizeof name, entry);
-    snprintf(path, sizeof path, g_fcur == 0 ? DATA "/covers/%s.jpg" : DATA "/icons/%s.jpg", name);
+    snprintf(path, sizeof path, g_fcur == g_music ? DATA "/mcovers/%s.jpg" : !is_live(g_fcur) ? DATA "/covers/%s.jpg" : DATA "/icons/%s.jpg", name);
     int ok = vip_pic_load(path, g_pic);
-    if (!ok && g_fcur > 0) { snprintf(path, sizeof path, DATA "/icons/%s.png", name); ok = vip_pic_load(path, g_pic); }
+    if (!ok && is_live(g_fcur)) { snprintf(path, sizeof path, DATA "/icons/%s.png", name); ok = vip_pic_load(path, g_pic); }
     if (!ok) vip_pic_default(g_pic);
     g_pic_ver++;
 }
@@ -279,8 +330,9 @@ static void send_note(void) {
     name_of(g_tracks[cur_index()], path, sizeof path);
     file_name(name, sizeof name, path);
     /* a track's cover, a station's own picture; the system UI knows /data as /user/data and must be able to read it */
-    static const char *const where[3] = { "covers/%s.jpg", "icons/%s.png", "icons/%s.jpg" };
-    for (int i = g_fcur == 0 ? 0 : 1; i < (g_fcur == 0 ? 1 : 3) && !icon[0]; i++) {
+    static const char *const where[4] = { "covers/%s.jpg", "icons/%s.png", "icons/%s.jpg", "mcovers/%s.jpg" };
+    int from = g_fcur == g_music ? 3 : is_live(g_fcur) ? 1 : 0, to = g_fcur == g_music ? 4 : is_live(g_fcur) ? 3 : 1;
+    for (int i = from; i < to && !icon[0]; i++) {
         char rel[300];
         snprintf(rel, sizeof rel, where[i], name);
         snprintf(path, sizeof path, DATA "/%s", rel);

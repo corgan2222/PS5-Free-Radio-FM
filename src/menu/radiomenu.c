@@ -143,6 +143,7 @@ static void fit(const char *s, float size, float maxw, char *out, size_t cap) {
 // ---------------- pictures ----------------
 typedef struct { char name[256]; const char *dir; int size, ok; uint32_t *px; } pic;
 static char g_covers[256] = RADIO_DATA "/covers", g_icons[256] = RADIO_DATA "/icons";
+static char g_mcovers[256] = RADIO_DATA "/mcovers";       /* a music folder's picture, copied for each of its files */
 static char g_cache[256] = RADIO_DATA "/dircache";        /* the logos of the directory page the player holds */
 
 static void file_name(char *s) {                            /* the same replacements the player makes for file names */
@@ -326,7 +327,7 @@ static void draw(void) {
     /* on air */
     rrect(20, 124, W - 40, 132, 18, DEEP, 235);
     if (g_v.cat > 0 && g_v.cat < g_v.ncat) pic_load(&g_now_pic, g_icons, g_v.cats[g_v.cat], 104);   /* a station plays */
-    else pic_load(&g_now_pic, g_covers, g_v.now, 104);
+    else pic_load(&g_now_pic, g_v.mus > 0 && g_v.cat == g_v.mus ? g_mcovers : g_covers, g_v.now, 104);
     pic_draw(&g_now_pic, 34, 138, 104, 14, HOT);
     text(g_v.offline ? "NO INTERNET" : g_v.paused ? "PAUSED" : g_v.audible ? "ON AIR" : "WAITING", 154, 140, 17,
          g_v.offline ? ORANGE : g_v.paused || !g_v.audible ? DIM : PINK, 255);
@@ -367,7 +368,7 @@ static void draw(void) {
         int idx = g_v.first + i, y = LIST_Y + i * ROW_H, sel = idx == g_v.sel && !g_v.onrow, playing = idx == g_v.cur;
         if (sel) { rrect(14, y, W - 28, ROW_H - 6, 14, HOT, 70); rrect(14, y + 10, 5, ROW_H - 26, 2, PINK, 255); }
         if (g_v.tab == 2 && g_v.bview && g_v.rkey[i][0]) pic_load(&g_row_pic[i], g_cache, g_v.rkey[i], 58);   /* its logo, once the player has it */
-        else pic_load(&g_row_pic[i], g_v.tab ? g_icons : g_covers, g_v.names[i], 58);
+        else pic_load(&g_row_pic[i], g_v.tab == 3 ? g_mcovers : g_v.tab ? g_icons : g_covers, g_v.names[i], 58);
         rgb tile = playing ? HOT : DEEP;                    /* in Browse: the genre's colour (the first row there is no genre) */
         if (g_v.tab == 2) tile = g_v.bview ? genre_rgb(g_v.rgenre[i]) : idx > 1 ? genre_rgb(g_v.names[i]) : idx ? SUN : TEAL;
         pic_draw(&g_row_pic[i], 30, y + 6, 58, 9, tile);

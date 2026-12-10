@@ -155,6 +155,22 @@ static size_t state_json(char *out, size_t cap) {
 }
 
 /* Line n of soundcloud.list, its name (the part before "=http") in `name`. Returns 1 when there is one. */
+/* Line n of music.list in `name`. Returns 1 when there is one. */
+static int music_entry(int n, char *name, size_t cap) {
+    char path[256], line[300];
+    int found = 0;
+    snprintf(path, sizeof path, "%s/music.list", g_dir);
+    FILE *f = fopen(path, "r");
+    for (int i = 0; f && fgets(line, sizeof line, f); i++) {
+        if (i != n) continue;
+        line[strcspn(line, "\r\n")] = 0;
+        snprintf(name, cap, "%s", line);
+        found = 1;
+        break;
+    }
+    if (f) fclose(f);
+    return found;
+}
 static int track_name(int n, char *name, size_t cap) {
     char path[256], line[768];
     snprintf(path, sizeof path, "%s/soundcloud.list", g_dir);
@@ -370,22 +386,28 @@ static void serve(int c) {
         reply(c, "200 OK", "application/json", out, music_json(out, sizeof out));
     } else if (!post && !strcmp(path, "/api/dates")) {
         reply(c, "200 OK", "application/json", out, dates_json(out, sizeof out));
-    } else if (!post && !strncmp(path, "/cover?n=", 9)) {
+    } else if (!post && (!strncmp(path, "/cover?n=", 9) || !strncmp(path, "/cover?m=", 9))) {   /* n: a SoundCloud track, m: a music entry */
         char name[256], p[700];
         size_t len = 0;
-        if (track_name(atoi(path + 9), name, sizeof name)) {
+        FILE *pic = NULL;
+        if (path[7] == 'm' ? music_entry(atoi(path + 9), name, sizeof name) : track_name(atoi(path + 9), name, sizeof name)) {
             for (char *s = name; *s; s++)                /* the same replacements as when the picture was stored */
                 if (*s == '/' || *s == '\\' || *s == ':' || *s == '*' || *s == '?' || *s == '"' || *s == '<' || *s == '>' || *s == '|') *s = '_';
-            snprintf(p, sizeof p, "%s/covers/%s.jpg", g_dir, name);
-            FILE *f = fopen(p, "rb");
-            if (f) { len = fread(out, 1, sizeof out, f); fclose(f); }
+            snprintf(p, sizeof p, "%s/%s/%s.jpg", g_dir, path[7] == 'm' ? "mcovers" : "covers", name);
+            struct stat st;
+            if (!stat(p, &st) && st.st_size > 0 && (pic = fopen(p, "rb"))) len = (size_t)st.st_size;
         }
         if (len) {
             char h[200];
             int n = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: %zu\r\nCache-Control: max-age=86400\r\nConnection: close\r\n\r\n", len);
             send(c, h, (size_t)n, 0);
-            for (size_t o = 0; o < len;) { ssize_t k = send(c, out + o, len - o, 0); if (k <= 0) break; o += (size_t)k; }
+            for (size_t got; (got = fread(out, 1, sizeof out, pic)) > 0;) {   /* a folder's picture may be larger than the buffer */
+                size_t o = 0;
+                for (ssize_t k; o < got && (k = send(c, out + o, got - o, 0)) > 0;) o += (size_t)k;
+                if (o < got) break;
+            }
         } else reply(c, "404 Not Found", "text/plain", "no picture", 10);
+        if (pic) fclose(pic);
     } else if (!post && !strncmp(path, "/icon?n=", 8)) {
         char p[700], line[768], *name = NULL, *genre, *url;
         size_t len = 0;

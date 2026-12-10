@@ -366,7 +366,9 @@ function drawMusic() {
   ul.textContent = "";
   music.forEach(function (name, i) {
     var li = el("li"); li.tabIndex = 0; li.setAttribute("role", "button"); li.dataset.i = i;
-    var box = el("div", "artbox"); box.appendChild(el("span", "no", String(i + 1)));
+    var box = el("div", "artbox"), img = el("img", "art"); img.alt = ""; img.loading = "lazy";
+    if (!demo) { img.src = "/cover?m=" + i; img.onerror = function () { img.removeAttribute("src"); }; }
+    box.appendChild(img); box.appendChild(el("span", "no", String(i + 1)));
     var nm = el("div", "name"); nm.appendChild(el("b", null, name));
     li.appendChild(box); li.appendChild(nm);
     li.onclick = function () { state.folder = state.music; state.pos = i; markMusic(); cmd("goto " + state.music + " " + i); };
@@ -445,7 +447,7 @@ function render() {
   var heard = state.audible !== false;                        /* an older player does not say: then as before */
   $("nowsub").textContent = state.offline ? "No internet access. If nanoDNS runs on your PS5, check its settings." :
     (state.paused ? "Paused" : heard ? "Playing" : "Waiting: get in, or open the menu on foot") + (st ? " · " + st.name + " · live" : state.folder === 0 ? " · SoundCloud" : mus ? " · Music" : "");
-  var cover = $("cover"), want = !demo && state.folder === 0 && state.pos >= 0 ? "/cover?n=" + state.pos : "";
+  var cover = $("cover"), want = demo || state.pos < 0 ? "" : state.folder === 0 ? "/cover?n=" + state.pos : mus ? "/cover?m=" + state.pos : "";
   if (cover.getAttribute("src") !== want && !(want === "" && !cover.hasAttribute("src"))) {
     if (want) { cover.onerror = function () { cover.removeAttribute("src"); }; cover.src = want; } else cover.removeAttribute("src");
   }
