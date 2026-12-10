@@ -45,6 +45,7 @@ static int g_said;                  /* the current state's waiting line is logge
 static uint64_t g_key, g_img, g_tex, g_grc, g_hash;
 static unsigned g_ver;              /* version of the pixels in our picture */
 static int g_px_said, g_cleared;    /* lines logged once per game */
+static int g_lent;                  /* our jump stands where the text capture's stood: that one goes back, not the original */
 static unsigned char g_px_buf[PX_BYTES];   /* the picture being written into the texture, row by row */
 static int g_px_row = -1;           /* its next row, -1 = none under way */
 static uint64_t g_px_mem;
@@ -117,14 +118,18 @@ static int ich_arm(void) {
     unsigned char s[8];
     if (!rd(BASE + ICH_SITE_RVA, s, 8)) return -1;
     if (!memcmp(s, ICH_SITE_JMP, 5)) return 1;
-    if (!memcmp(s, TXT_SITE_JMP, 5)) return -1;
+    if (!memcmp(s, TXT_SITE_JMP, 5)) {  /* the text capture waits there for the wheel: its jump out for our pass, back afterwards */
+        g_lent = 1;
+        return wr_prot(BASE + ICH_SITE_RVA, ICH_SITE_JMP, 5) ? 1 : -3;
+    }
     if (s[0] == 0xE9) return -1;        /* a jump: another piece (the menu's thread start) holds the site for a moment */
     if (memcmp(s, ICH_SITE_ORIG, 8)) return -2;
+    g_lent = 0;
     return wr_prot(BASE + ICH_SITE_RVA, ICH_SITE_JMP, 5) ? 1 : -3;
 }
 static void ich_back(void) {        /* only when it is ours */
     unsigned char s[8];
-    if (rd(BASE + ICH_SITE_RVA, s, 8) && !memcmp(s, ICH_SITE_JMP, 5) && !wr_prot(BASE + ICH_SITE_RVA, ICH_SITE_ORIG, 5))
+    if (rd(BASE + ICH_SITE_RVA, s, 8) && !memcmp(s, ICH_SITE_JMP, 5) && !wr_prot(BASE + ICH_SITE_RVA, g_lent ? TXT_SITE_JMP : ICH_SITE_ORIG, 5))
         L("icon: text lookup could not be put back");
 }
 

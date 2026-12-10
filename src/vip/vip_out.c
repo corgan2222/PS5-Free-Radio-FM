@@ -45,9 +45,12 @@ static uint64_t sym(const char *const *libs, int n, const char *name) {
     }
     return 0;
 }
+/* The text capture may sit at the lookup until the radio wheel is opened. Its jump is taken out for our moment and
+   put back afterwards (OUT_OTHER_JMP[0] is that jump). */
+static int g_lent;
 static void site_back(void) {       /* only when the jump is ours */
     unsigned char s[8];
-    if (rd(BASE + OUT_SITE_RVA, s, 8) && !memcmp(s, OUT_SITE_JMP, 5) && !wr_prot(BASE + OUT_SITE_RVA, OUT_SITE_ORIG, 5))
+    if (rd(BASE + OUT_SITE_RVA, s, 8) && !memcmp(s, OUT_SITE_JMP, 5) && !wr_prot(BASE + OUT_SITE_RVA, g_lent ? OUT_OTHER_JMP[0] : OUT_SITE_ORIG, 5))
         L("out: text lookup could not be put back");
 }
 #define OFF(...) do { L(__VA_ARGS__); g_s = -1; return -1; } while (0)
@@ -86,7 +89,8 @@ int vip_out_ready(pid_t pid) {
         }
         return 0;
     }
-    if (memcmp(site, OUT_SITE_ORIG, 8)) {          /* another piece holds the lookup for a moment */
+    int lent = !memcmp(site, OUT_OTHER_JMP[0], 5);
+    if (!lent && memcmp(site, OUT_SITE_ORIG, 8)) { /* another piece holds the lookup for a moment */
         if (!g_said++) L("out: the text lookup is in use, waiting");
         g_retry = now + 1000;
         return 0;
@@ -118,6 +122,7 @@ int vip_out_ready(pid_t pid) {
         OFF("out: its data block is in use by something else: no sound on foot");
     nb.start_req = 1;
     if (!wr(OB, &nb, sizeof nb)) OFF("out: block write failed: no sound on foot");
+    g_lent = lent;
     if (!wr_prot(BASE + OUT_SITE_RVA, OUT_SITE_JMP, 5)) OFF("out: jump write at the text lookup failed: no sound on foot");
     g_s = 1;
     g_at = now;

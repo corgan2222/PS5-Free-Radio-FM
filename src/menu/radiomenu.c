@@ -618,9 +618,12 @@ static uint64_t sym(const char *const *libs, int n, const char *name) {
     }
     return 0;
 }
+/* The radio's text capture may sit at the lookup until the radio wheel is opened. Its jump is taken out for our
+   moment and put back afterwards (RM_OTHER_JMP[0] is that jump). */
+static int g_lent;
 static void site_back(void) {       /* only when the jump is ours */
     unsigned char s[8];
-    if (rd(BASE + RM_SITE_RVA, s, 8) && !memcmp(s, RM_SITE_JMP, 5) && !wr_prot(BASE + RM_SITE_RVA, RM_SITE_ORIG, 5))
+    if (rd(BASE + RM_SITE_RVA, s, 8) && !memcmp(s, RM_SITE_JMP, 5) && !wr_prot(BASE + RM_SITE_RVA, g_lent ? RM_OTHER_JMP[0] : RM_SITE_ORIG, 5))
         say("thread: text lookup could not be put back");
 }
 #define THR_OFF(...) do { say(__VA_ARGS__); g_thr = -1; return 0; } while (0)
@@ -655,7 +658,8 @@ static int thread_step(void) {
         }
         return 0;
     }
-    if (memcmp(site, RM_SITE_ORIG, 8)) {                           /* another piece holds the lookup for a moment */
+    int lent = !memcmp(site, RM_OTHER_JMP[0], 5);
+    if (!lent && memcmp(site, RM_SITE_ORIG, 8)) {                  /* another piece holds the lookup for a moment */
         static int said;
         if (!said++) say("thread: the text lookup is in use, waiting");
         g_thr_retry = now + 1000;
@@ -684,6 +688,7 @@ static int thread_step(void) {
         THR_OFF("thread: its data block is in use by something else: menu off");
     nb.start_req = 1;
     if (!wr(RB, &nb, sizeof nb)) THR_OFF("thread: block write failed: menu off");
+    g_lent = lent;
     if (!wr_prot(BASE + RM_SITE_RVA, RM_SITE_JMP, 5)) THR_OFF("thread: jump write at the text lookup failed: menu off");
     g_thr = 1;
     g_thr_at = now;
