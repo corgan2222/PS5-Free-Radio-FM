@@ -20,6 +20,8 @@
 #include <smb2/libsmb2-dcerpc-srvsvc.h>
 
 #include "netfs.h"
+#include "id3art.h"
+#include "music.h"
 
 #define NF_SRC 8                         /* sources */
 #define NF_FILES 2000                    /* addresses a scan keeps */
@@ -33,6 +35,7 @@ static char g_dir[200];
 static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;   /* the sources and a running scan */
 
 long (*netfs_http_get)(const char *url, char *out, size_t cap);
+long (*netfs_http_bytes)(const char *url, char *out, size_t cap, size_t *len, int tag_only);
 
 // ---------------- small things ----------------
 static size_t jstr(char *out, size_t o, size_t cap, const char *s) {
@@ -67,6 +70,44 @@ static int smb_split(const char *url, char *host, size_t hc, char *share, size_t
     size_t l = strlen(path);
     while (l && path[l - 1] == '/') path[--l] = 0;
     return share[0] ? 0 : -1;
+}
+
+// ---------------- pictures: <data>/mcovers/<the entry's name>.jpg ----------------
+#define ART_MAX (4u * 1024 * 1024)       /* a folder's picture larger than this is left alone */
+static int is_img(const char *name) {
+    const char *dot = strrchr(name, '.');
+    return dot && (!strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg") || !strcasecmp(dot, ".png"));
+}
+/* How good a picture's name is for a folder: 0 best, 50 any picture; only a lower rank replaces what was found. */
+static int art_rank(const char *name) {
+    static const char *const want[] = { "cover", "folder", "front", "album", NULL };
+    const char *dot = strrchr(name, '.');
+    for (int k = 0; dot && want[k]; k++) if (strlen(want[k]) == (size_t)(dot - name) && !strncasecmp(name, want[k], strlen(want[k]))) return k;
+    return 50;
+}
+/* Where the picture of the entry `url` is kept: named as the lists name the entry, without the signs a path cannot hold. */
+static void art_path(const char *url, char *out, size_t cap) {
+    char nm[256];
+    music_name(url, nm, sizeof nm);
+    for (char *r = nm, *w = nm; !strncmp(url, "http", 4);) {
+        unsigned v;
+        if (r[0] == '%' && r[1] && r[2] && sscanf(r + 1, "%2x", &v) == 1) { *w++ = (char)v; r += 3; }
+        else if (!(*w++ = *r++)) break;
+    }
+    for (char *c = nm; *c; c++) if (strchr("/\\:*?\"<>|", *c)) *c = '_';
+    snprintf(out, cap, "%s/mcovers/%s.jpg", g_dir, nm);
+}
+static int art_missing(const char *url) {
+    char p[700];
+    struct stat st;
+    art_path(url, p, sizeof p);
+    return stat(p, &st) || !st.st_size;
+}
+static void art_write(const char *url, const uint8_t *img, size_t len) {
+    char p[700];
+    art_path(url, p, sizeof p);
+    FILE *f = fopen(p, "wb");
+    if (f) { fwrite(img, 1, len, f); fclose(f); }
 }
 
 // ---------------- the sources ----------------
@@ -188,17 +229,63 @@ int netfs_dirs(const char *host, const char *share, const char *path, const char
     o += (size_t)snprintf(out + o, cap - o, "],\"files\":%d}", files);
     return (int)o;
 }
+/* A file of a share into memory: all of it up to ART_MAX, or with `tag_only` just its ID3v2 tag. The caller frees. */
+static uint8_t *smb_slurp(struct smb2_context *c, const char *path, int tag_only, size_t *n) {
+    struct smb2fh *fh = smb2_open(c, path, O_RDONLY);
+    struct smb2_stat_64 st;
+    uint8_t head[10], *buf = NULL;
+    size_t want = 0, got = 0;
+    uint32_t max = fh ? smb2_get_max_read_size(c) : 0;
+    *n = 0;
+    if (!fh) return NULL;
+    if (!tag_only) { if (smb2_fstat(c, fh, &st) >= 0 && st.smb2_size <= ART_MAX) want = (size_t)st.smb2_size; }
+    else if (smb2_pread(c, fh, head, 10, 0) == 10 && (want = id3_tag_size(head)) > ID3_TAG_MAX) want = 0;
+    if (want && (buf = malloc(want))) {
+        while (got < want) {
+            size_t k = want - got;
+            if (max && k > max) k = max;
+            int r = smb2_pread(c, fh, buf + got, (uint32_t)k, got);
+            if (r <= 0) break;
+            got += (size_t)r;
+        }
+        if (got < want) { free(buf); buf = NULL; }
+    }
+    smb2_close(c, fh);
+    if (buf) *n = want;
+    return buf;
+}
 static void smb_walk(struct smb2_context *c, const char *base, const char *path, int depth, char **out, int *n) {
     struct smb2dir *d = smb2_opendir(c, path);
+    char art[900] = "";
+    int rank = 99, first = *n, mine[256], nmine = 0;
     if (!d) return;
     for (struct smb2dirent *e; *n < NF_FILES && (e = smb2_readdir(c, d));) {
         char child[900], full[1400];
         if (e->name[0] == '.') continue;
         snprintf(child, sizeof child, "%s%s%s", path, path[0] ? "/" : "", e->name);
         if (e->st.smb2_type == SMB2_TYPE_DIRECTORY) { if (depth < NF_DEPTH) smb_walk(c, base, child, depth + 1, out, n); }
-        else if (is_mp3(e->name)) { snprintf(full, sizeof full, "%s/%s", base, child); out[(*n)++] = strdup(full); }
+        else if (is_mp3(e->name)) { snprintf(full, sizeof full, "%s/%s", base, child); if (nmine < 256) mine[nmine++] = *n; out[(*n)++] = strdup(full); }
+        else if (is_img(e->name) && art_rank(e->name) < rank && e->st.smb2_size <= ART_MAX) { rank = art_rank(e->name); snprintf(art, sizeof art, "%s", child); }
     }
     smb2_closedir(c, d);
+    (void)first;
+    uint8_t *folder = NULL;                                   /* the folder's picture, read once when a file needs it */
+    size_t flen = 0;
+    int asked = 0;
+    for (int i = 0; i < nmine; i++) {
+        const char *url = out[mine[i]], *file = url + strlen(base) + 1;
+        const uint8_t *img;
+        size_t tn = 0, len = 0;
+        if (!art_missing(url)) continue;
+        uint8_t *tag = smb_slurp(c, file, 1, &tn);
+        if (tag && id3_picture(tag, tn, &img, &len)) art_write(url, img, len);
+        else {
+            if (art[0] && !asked++) folder = smb_slurp(c, art, 0, &flen);
+            if (folder) art_write(url, folder, flen);
+        }
+        free(tag);
+    }
+    free(folder);
 }
 
 // ---------------- web folders ----------------
@@ -225,7 +312,8 @@ int netfs_link_kind(const char *h) {
     return is_mp3(h) ? 1 : 0;
 }
 static void http_walk(const char *base, int depth, char **out, int *n, char *err, size_t ecap) {
-    char *page = malloc(NF_PAGE), href[600], full[1400];
+    char *page = malloc(NF_PAGE), href[600], full[1400], art[1400] = "";
+    int rank = 99, mine[256], nmine = 0;
     if (!page || !netfs_http_get) { free(page); return; }
     page[0] = 0;
     long st = netfs_http_get(base, page, NF_PAGE);
@@ -235,16 +323,37 @@ static void http_walk(const char *base, int depth, char **out, int *n, char *err
     for (const char *p = page; st == 200 && *n < NF_FILES && netfs_next_link(&p, href, sizeof href);) {
         int kind = netfs_link_kind(href);
         snprintf(full, sizeof full, "%s%s", base, href);
-        if (kind == 1) out[(*n)++] = strdup(full);
+        if (kind == 1) { if (nmine < 256) mine[nmine++] = *n; out[(*n)++] = strdup(full); }
         else if (kind == 2 && depth < 3) http_walk(full, depth + 1, out, n, err, ecap);
+        else if (is_img(href) && href[0] != '/' && href[0] != '.' && !strstr(href, "://") && !strchr(href, '?') && art_rank(href) < rank) {
+            rank = art_rank(href);
+            snprintf(art, sizeof art, "%s", full);
+        }
     }
     free(page);
+    char *buf = netfs_http_bytes && nmine ? malloc(ART_MAX) : NULL, *folder = NULL;   /* a file's tag; the folder's picture, fetched once */
+    size_t flen = 0;
+    int asked = 0;
+    for (int i = 0; buf && i < nmine; i++) {
+        const uint8_t *img;
+        size_t tn = 0, len = 0;
+        if (!art_missing(out[mine[i]])) continue;
+        netfs_http_bytes(out[mine[i]], buf, ART_MAX, &tn, 1);
+        if (id3_picture((const uint8_t *)buf, tn, &img, &len)) { art_write(out[mine[i]], img, len); continue; }
+        if (art[0] && !asked++ && (folder = malloc(ART_MAX)) && (netfs_http_bytes(art, folder, ART_MAX, &flen, 0) != 200 || !flen || flen == ART_MAX)) { free(folder); folder = NULL; }
+        if (folder) art_write(out[mine[i]], (const uint8_t *)folder, flen);
+    }
+    free(buf);
+    free(folder);
 }
 
 // ---------------- a scan: every source into network.list ----------------
 static int scan_locked(char *out, size_t cap) {
     static char *files[NF_FILES];
     int n = 0, nerr = 0;
+    char pics[300];
+    snprintf(pics, sizeof pics, "%s/mcovers", g_dir);
+    mkdir(pics, 0755);
     size_t o = (size_t)snprintf(out, cap, "{\"errors\":[");
     for (int i = 0; i < g_nsrc; i++) {
         char err[400] = "", host[128], share[128], path[512], base[300];

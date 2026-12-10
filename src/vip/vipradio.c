@@ -63,6 +63,7 @@
 #include "vip_pic.h"
 #include "music.h"
 #include "netfs.h"
+#include "id3art.h"
 
 #define DATA RADIO_DATA
 #define BASE 0x400000ULL
@@ -190,8 +191,9 @@ static int folder_art(const char *dir, char *out, size_t cap) {
     if (d) closedir(d);
     return best < 99;
 }
-/* Every local music file gets <data>/mcovers/<its name>.jpg, a copy of its folder's picture (the drive knows no
-   links): the wheel, the menu and the web page look for a music entry's picture there, by name. */
+/* Every local music file gets <data>/mcovers/<its name>.jpg: the picture inside the file, else a copy of its
+   folder's (the drive knows no links). The wheel, the menu and the web page look for a music entry's picture there,
+   by name. A picture that is there stays; deleting it makes the next start fetch it again. */
 static void music_art_link(void) {
     char dir[700] = "", art[700] = "", nm[256], safe[256], link[700];
     int has = 0;
@@ -206,14 +208,23 @@ static void music_art_link(void) {
         name_of(e, nm, sizeof nm);
         file_name(safe, sizeof safe, nm);
         snprintf(link, sizeof link, DATA "/mcovers/%s.jpg", safe);
-        struct stat src;
-        if (!has || stat(art, &src)) { unlink(link); continue; }
-        if (!stat(link, &st) && st.st_size == src.st_size) continue;      /* copied before */
-        FILE *in = fopen(art, "rb"), *o = fopen(link, "wb");
-        static char buf[65536];
-        for (size_t got; in && o && (got = fread(buf, 1, sizeof buf, in)) > 0;) fwrite(buf, 1, got, o);
+        if (!stat(link, &st) && st.st_size > 0) continue;
+        uint8_t head[10], *tag = NULL;
+        const uint8_t *img;
+        size_t need = 0, len = 0;
+        FILE *in = fopen(e, "rb"), *o = NULL;
+        if (in && fread(head, 1, 10, in) == 10 && (need = id3_tag_size(head)) && need <= ID3_TAG_MAX && (tag = malloc(need))) {
+            memcpy(tag, head, 10);
+            if (fread(tag + 10, 1, need - 10, in) == need - 10 && id3_picture(tag, need, &img, &len) && (o = fopen(link, "wb"))) fwrite(img, 1, len, o);
+        }
         if (in) fclose(in);
+        free(tag);
+        if (!o && has && (in = fopen(art, "rb")) && (o = fopen(link, "wb"))) {
+            static char buf[65536];
+            for (size_t got; (got = fread(buf, 1, sizeof buf, in)) > 0;) fwrite(buf, 1, got, o);
+        }
         if (o) fclose(o);
+        if (!o && in && has) fclose(in);
     }
 }
 static void music_list_write(void) {
@@ -737,6 +748,7 @@ int main(void) {
     mkdir(DATA, 0777);
     mkdir(DATA "/music", 0755);
     netfs_http_get = vr_http_get;
+    netfs_http_bytes = vr_http_bytes;
     netfs_init(DATA);
     mkdir("/data/gta6-fm", 0777);                 /* ps5-mvfg builds its fm_bridge only when this folder exists */
     struct sockaddr_in a;

@@ -1,7 +1,8 @@
 // netfs: music from network folders. SMB shares through libsmb2, and plain web folders (a page of links to MP3 files).
 // The sources stand in <data>/network.txt, one per line: address, user, password, separated by tabs. A scan writes
 // every MP3 address it finds into <data>/network.list; the player reads that list, so it never waits for the network
-// when it starts.
+// when it starts. A scan also stores each new file's picture as <data>/mcovers/<name>.jpg: the one inside the MP3,
+// else its folder's (cover, folder, front, album, or the first picture there).
 #ifndef NETFS_H
 #define NETFS_H
 #include <stddef.h>
@@ -9,6 +10,9 @@
 
 /* For web folders: fetches a page, returns the HTTP status. Set before the first scan. */
 extern long (*netfs_http_get)(const char *url, char *out, size_t cap);
+
+/* For the pictures of a web folder: a file's first bytes, see vr_http_bytes. */
+extern long (*netfs_http_bytes)(const char *url, char *out, size_t cap, size_t *len, int tag_only);
 
 void netfs_init(const char *data_dir);
 
