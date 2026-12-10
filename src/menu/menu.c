@@ -369,7 +369,7 @@ static void draw(void) {
 
     /* header */
     text("FREE", 28, 26, 22, TEAL, 255);
-    text("v" RADIO_VERSION, W - 28 - (int)text_width("v" RADIO_VERSION, 17), 30, 17, DIM, 255);
+    text("v" RADIO_VERSION " by Corgan", W - 28 - (int)text_width("v" RADIO_VERSION " by Corgan", 17), 30, 17, DIM, 255);
     int x = text("RADIO", 26, 44, 60, INK, 255);
     text("FM", x + 10, 44, 60, SUN, 255);
 
@@ -1158,9 +1158,10 @@ static int stage_copy(const uint8_t *src, size_t len, uint64_t dst) {
     static uint64_t req;
     static int logged;
     uint64_t t0 = now_ms(), cur = 0, d[2] = { 0, 0 };
-    for (size_t o = 0; o < len; o += 262144) {                      /* ordinary heap: a few large pieces */
-        size_t k = len - o > 262144 ? 262144 : len - o;
+    for (size_t o = 0; o < len; o += 65536) {                       /* small pieces with a breath between: the game goes on */
+        size_t k = len - o > 65536 ? 65536 : len - o;
         if (kernel_proc_copyin(g_pid, src + o, (intptr_t)(g_rb.stage + o), k) != 0) { say("picture: staging write refused at %zu", o); return 0; }
+        if (o + k < len) usleep(1000);
     }
     uint64_t t1 = now_ms();
     rd(RB + __builtin_offsetof(struct rm_block, req), &cur, 8);
@@ -1184,11 +1185,40 @@ static int stage_copy(const uint8_t *src, size_t len, uint64_t dst) {
 /* A tw x th tile picture into the buffer that is not shown, then the bridge points at it. `pic`: colours from 0,
    alpha from MVFG_COL_BYTES, as in the bridge's buffers. A full-size picture goes in one copy, a smaller one in two:
    its colours, then its alpha. menu_open: 1 keeps the game's buttons from it. */
+/* What each of the mod's two buffers holds, as far as this menu wrote it: a full-size picture then sends only the
+   tiles that differ. Megabytes written into the game in one go make its sound stutter; a clock that ticks changes
+   two tiles. g_held_for: the buffer address the copy belongs to, 0 when unknown. */
+static uint8_t g_held[2][MVFG_BUF_BYTES];
+static uint64_t g_held_for[2];
+
+/* The parts of a full-size picture that differ from what `back` holds, colours and alpha, tile by tile; runs of
+   neighbouring tiles go in one copy. Returns 0 when a copy failed. */
+static int stage_changed(const uint8_t *pic, int back, uint64_t buf) {
+    enum { TILES = MVFG_COL_BYTES / (TILE_TEXELS * 4) };
+    int known = g_held_for[back] == buf, sent = 0;
+    for (int plane = 0; plane < 2; plane++) {
+        size_t base = plane ? MVFG_COL_BYTES : 0, tile = plane ? TILE_TEXELS : TILE_TEXELS * 4;
+        for (int k = 0; k < TILES;) {
+            if (known && !memcmp(pic + base + k * tile, g_held[back] + base + k * tile, tile)) { k++; continue; }
+            int j = k + 1;
+            while (j < TILES && j - k < 4 && (!known || memcmp(pic + base + j * tile, g_held[back] + base + j * tile, tile))) j++;
+            if (!stage_copy(pic + base + k * tile, (size_t)(j - k) * tile, buf + base + k * tile)) { g_held_for[back] = 0; return 0; }
+            sent += j - k;
+            k = j;
+        }
+    }
+    memcpy(g_held[back], pic, MVFG_BUF_BYTES);
+    g_held_for[back] = buf;
+    (void)sent;
+    return 1;
+}
+
 static int show(const uint8_t *pic, uint32_t tx0, uint32_t ty0, uint32_t tw, uint32_t th, uint32_t menu_open,
                 struct mvfg_bridge *b, uint64_t bridge, uint64_t *seq) {
     size_t texels = (size_t)tw * th * TILE_TEXELS, cb = texels * 4;
     int back = b->col_va == b->buf_va[0] ? 1 : 0;
-    if (cb == MVFG_COL_BYTES ? !stage_copy(pic, MVFG_BUF_BYTES, b->buf_va[back])
+    if (cb != MVFG_COL_BYTES) g_held_for[back] = 0;        /* a smaller picture lies in other places of the buffer */
+    if (cb == MVFG_COL_BYTES ? !stage_changed(pic, back, b->buf_va[back])
                            : !stage_copy(pic, cb, b->buf_va[back]) || !stage_copy(pic + MVFG_COL_BYTES, texels, b->buf_va[back] + MVFG_COL_BYTES))
         return 0;
     b->tile_x = tx0; b->tile_y = ty0; b->tiles_w = tw; b->tiles_h = th;
