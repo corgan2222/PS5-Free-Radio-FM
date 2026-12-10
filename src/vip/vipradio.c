@@ -59,7 +59,7 @@
 #include <ps5/mdbg.h>
 #define DR_MP3_IMPLEMENTATION
 #include "../third_party/dr_mp3.h"
-#include "../player/resample.h"
+#include "../player/resampler.h"
 #include "../player/soundcloud.h"
 #include "../player/stream.h"
 #include "../player/radio_version.h"
@@ -859,8 +859,8 @@ static int play(const char *entry, int live) {
         for (int i = 0; i < 30; i++) { int c = poll_cmd(); if (c) return c; usleep(100000); }   /* not a busy loop on a dead address */
         return C_NONE;
     }
-    rs_t rs;
-    if (rs_open(&rs, rate, CHUNK)) { L("cannot resample %u Hz", rate); vr_stream_close(s); return C_NONE; }
+    struct resampler rs;
+    if (resampler_open(&rs, rate)) { L("cannot resample %u Hz", rate); vr_stream_close(s); return C_NONE; }
     g_dur_s = live ? 0 : (int)(vr_stream_duration_ms(s) / 1000);
     if (!live && !g_dur_s) g_dur_s = secs_of(entry);   /* a server's stream that sends no length: the length it listed */
     L("playing %s (%u Hz, %u ch, %d s)", name, rate, ch, g_dur_s);
@@ -873,8 +873,8 @@ static int play(const char *entry, int live) {
     ri_flush();
     while (!end && !cmd) {
         long got = vr_stream_read(s, in, CHUNK);
-        if (got > 0) rs_push(&rs, in, got, ch); else { rs_flush(&rs); end = 1; }
-        for (int n; !cmd && (n = rs_pull(&rs, outf + 2 * k, PKT - k)) > 0;) {
+        if (got > 0) resampler_write(&rs, in, (size_t)got, ch); else { resampler_finish(&rs); end = 1; }
+        for (int n; !cmd && (n = (int)resampler_read(&rs, outf + 2 * k, PKT - k)) > 0;) {
             if ((k += n) < PKT) continue;
             for (int j = 0; j < PKT * 2; j++) { float v = outf[j]; out[j] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
             cmd = deliver(out, PKT, live);
@@ -891,7 +891,7 @@ static int play(const char *entry, int live) {
             }
         }
     }
-    rs_close(&rs);
+    resampler_close(&rs);
     vr_stream_close(s);
     return cmd;                                   /* C_NONE: it ended by itself */
 }
