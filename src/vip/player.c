@@ -415,7 +415,20 @@ static int step_pos(int back) {
     if (g_shuffle && !back) return shuffle_pick(g_scope, n, g_hist, g_nhist, pos, &g_seed);
     return at < 0 ? g_scope[0] : g_scope[(at + (back ? n - 1 : 1)) % n];
 }
-static int is_live(int f) { return f > 0 && f != g_music; }   /* a station; the other folders hold tracks */
+static int is_live(int f) { return f > 0 && f != g_music; }
+/* The three sources of the wheel: SoundCloud (0), the stations (1), the music folder (2). */
+static int g_station_last = 1;          /* the station to come back to */
+static int source_of_folder(int f) { return f == 0 ? 0 : f == g_music ? 2 : 1; }
+static int source_folder(int s) { return s == 0 ? 0 : s == 2 ? g_music : g_station_last >= 1 && g_station_last < g_music ? g_station_last : 1; }
+static int source_has(int s) { return s == 1 ? g_music > 1 : g_f[source_folder(s)].n > 0; }
+static int sources_count(void) { return source_has(0) + source_has(1) + source_has(2); }
+/* The folder of the next source that has entries; the present folder when there is no other. */
+static int next_source(void) {
+    int s = source_of_folder(g_fcur);
+    if (s == 1) g_station_last = g_fcur;
+    for (int i = 1; i <= 2; i++) if (source_has((s + i) % 3)) return source_folder((s + i) % 3);
+    return g_fcur;
+}   /* a station; the other folders hold tracks */
 
 // ---------------- the game: the ring the hook reads ----------------
 static pid_t g_pid = -1;
@@ -576,7 +589,7 @@ static long ri_fill(void) {
         }
         if (hold) return -1;
         game_tick(g_pid, t);
-        game_label(g_label);
+        game_label(g_label, sources_count());
         wheel_icon_tick(g_pid, game_station(), g_pic_ver ? g_pic : NULL, g_pic_ver);
         g_game_paused = ((game_flags() >> 8) & 0xFF) != 0;   /* the game's own pause screen */
         int foot = 0, heard = game_heard(&foot);
@@ -787,9 +800,8 @@ static int poll_cmd(void) {
         if (ev == PAD_PAUSE) { g_paused = !g_paused; L("pad: %s", g_paused ? "pause" : "resume"); return C_NONE; }
         if (ev == PAD_NEXT) { L("pad: next"); return C_NEXT; }
         if (ev == PAD_PREV) { L("pad: previous"); return C_PREV; }
-        int k = g_fcur;
-        for (int i = 0; i < g_nf; i++) { k = (k + 1) % g_nf; if (g_f[k].n) break; }
-        if (k != g_fcur) { g_want_folder = k; L("pad: folder %d (%s)", k, g_f[k].name); return C_FOLDER; }
+        int k = next_source();                        /* L3: the next source that has entries */
+        if (k != g_fcur) { g_want_folder = k; L("pad: source %d (%s)", k, g_f[k].name); return C_FOLDER; }
     }
     while (r == C_NONE && g_ctl >= 0 && (n = recvfrom(g_ctl, c, sizeof c - 1, MSG_DONTWAIT, (struct sockaddr *)&from, &fl)) > 0) {
         c[n] = 0;
@@ -1137,7 +1149,7 @@ int main(void) {
         if (f->n > 1) f->pos = step_pos(c == C_PREV);
         else if (c == C_NEXT || c == C_PREV) {      /* a station has one entry: next / previous change the station */
             int k = g_fcur;
-            do k = (k + (c == C_PREV ? g_nf - 1 : 1)) % g_nf; while (k != g_fcur && !g_f[k].n);
+            do k = k + (c == C_PREV ? -1 : 1), k = k < 1 ? g_music - 1 : k >= g_music ? 1 : k; while (k != g_fcur && !g_f[k].n);   /* among the stations */
             g_fcur = k;
         }
     }

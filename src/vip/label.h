@@ -22,8 +22,15 @@ static void wheel_label(char *out, size_t cap, const char *folder, const char *t
 }
 
 /* What the wheel shows under the station: the label and, in the game's own button pictures, how to skip. The game's
-   text buffer for it holds 128 bytes; label (at most 77) and hint (43) stay below. */
+   text buffer for it holds 128 bytes; label (at most 77, or 56 beside the second hint) and hint (43 or 69) stay below. */
 #define WHEEL_CAP 0x80
-static void wheel_text(char out[WHEEL_CAP], const char *label) {
-    snprintf(out, WHEEL_CAP, "%.77s~n~~INPUT_SCRIPT_LT~ ~INPUT_SCRIPT_RT~ Skip", label[0] ? label : "Custom");
+static void wheel_text(char out[WHEEL_CAP], const char *label, int sources) {
+    /* with more than one source to choose from, the stick's key is named too and the label gets less room */
+    char l[78];
+    int tildes = 0;
+    snprintf(l, sources > 1 ? 57 : 78, "%s", label[0] ? label : "Custom");
+    for (char *p = l; *p; p++) tildes += *p == '~';
+    if (tildes & 1) *strrchr(l, '~') = 0;                 /* cut inside "~n~": the line break goes, not half of it */
+    snprintf(out, WHEEL_CAP, sources > 1 ? "%s~n~~INPUT_SCRIPT_LT~ ~INPUT_SCRIPT_RT~ Skip  ~INPUT_SCRIPT_LS~ Source"
+                                         : "%s~n~~INPUT_SCRIPT_LT~ ~INPUT_SCRIPT_RT~ Skip", l);
 }

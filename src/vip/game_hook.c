@@ -239,7 +239,7 @@ static void blank_step(void) {
     L("game: the hidden station's own track line is off");
 }
 
-void game_label(const char *label) {
+void game_label(const char *label, int sources) {
     static char last[WHEEL_CAP];
     static pid_t for_pid;
     char t[WHEEL_CAP], now[WHEEL_CAP];
@@ -249,7 +249,7 @@ void game_label(const char *label) {
     blank_step();
     if (!text_ok(g_txt, &str)) { capture_step(); return; }
     int mine = str == a || str == b;
-    wheel_text(t, label);
+    wheel_text(t, label, sources);
     size_t l = strlen(last) + 1;                  /* something wrote over our text: again */
     if (mine && last[0] && (!rd(str, now, l) || memcmp(now, last, l))) last[0] = 0;
     if (!strcmp(t, last)) return;
