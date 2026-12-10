@@ -500,9 +500,10 @@ as_stream *as_open_at(const as_origin *o, long start_ms, unsigned *rate, unsigne
     } else fail("this stream cannot be started elsewhere");
     if (rc) { as_close(s); return NULL; }
     s->length_ms = o->length_ms;                 /* what open_* measured from here on is a remainder */
-    if (s->decoding) {
-        *rate = s->mp3.sampleRate;
-        *channels = s->mp3.channels;
+    if (s->decoding) {                           /* an HLS stream set both in hls_open */
+        const drmp3 *m = &s->mp3;
+        *rate = m->sampleRate;
+        *channels = m->channels;
     }
     return s;
 }
