@@ -9,7 +9,7 @@
 // picture into a staging buffer on the game's heap (fast), and a small thread inside the game (cave/rmcopy.c, block
 // in rm_block.h) copies it from there. The thread is started once, when the menu is opened for the first time.
 //
-// The menu talks to the radio player over its control port (UDP 127.0.0.1:9112): status, time, cats, list F <first>,
+// The menu talks to the radio player over its control port (UDP 127.0.0.1:9181): status, time, cats, list F <first>,
 // goto F N, cat N, pause, resume, and for the third tab find, found, add, added, try. Three tabs: the SoundCloud tracks (pictures from <data>/covers/<name>.jpg, as the
 // player's sync stores them) and the stations (pictures from <data>/icons/<name>.jpg or .png, genres from
 // <data>/stations.txt), and Browse: a genre, then the most listened stations of the free directory radio-browser.info,
@@ -20,7 +20,7 @@
 //   square: the web page's address and a QR code for it (square or circle: back to the list)
 //   up on the first entry: the tab row (left / right switch, down back to the list)
 //   Stations: square twice removes the marked station. Browse: the first row picks the country.
-//   /data/gta6-fm/radiomenu.log     one line per step
+//   /data/free-radio-fm/radiomenu.log     one line per step
 //
 // Host preview:  cc -DHOST -Isrc/third_party -o menu src/menu/radiomenu.c -lm && ./menu <covers dir> out.ppm
 #include <math.h>
@@ -142,8 +142,8 @@ static void fit(const char *s, float size, float maxw, char *out, size_t cap) {
 
 // ---------------- pictures ----------------
 typedef struct { char name[256]; const char *dir; int size, ok; uint32_t *px; } pic;
-static char g_covers[256] = "/data/gta6-fm/covers", g_icons[256] = "/data/gta6-fm/icons";
-static char g_cache[256] = "/data/gta6-fm/dircache";        /* the logos of the directory page the player holds */
+static char g_covers[256] = RADIO_DATA "/covers", g_icons[256] = RADIO_DATA "/icons";
+static char g_cache[256] = RADIO_DATA "/dircache";        /* the logos of the directory page the player holds */
 
 static void file_name(char *s) {                            /* the same replacements the player makes for file names */
     for (; *s; s++)
@@ -215,7 +215,7 @@ static void pic_draw(const pic *p, int x0, int y0, int size, int rad, rgb fallba
 // ---------------- what the menu shows ----------------
 typedef struct {
     char now[200]; int paused, audible, offline, vol, volfoot, elapsed, dur;   /* vol: the one that counts now; volfoot: it is the on-foot one */
-    char cats[16][48]; int ncat, cat;
+    char cats[16][48]; int ncat, cat, mus;   /* mus: the player's folder of MP3 files, -1 without one */
     int onrow, tab;                                         /* the tab row has the keys; 0 = SoundCloud, 1 = stations */
     int web; char addr[64];                                 /* the address panel is up; the web page's address */
     int bview, bsel, boff, bstate;                          /* Browse: 1 = stations (else genres), the genre's row, page offset, 0 asking / 1 there / 2 no answer */
@@ -354,9 +354,9 @@ static void draw(void) {
 
     if (g_v.web) web_panel(); else {
     /* categories */
-    static const char *const tabs[3] = { "SoundCloud", "Stations", "Browse" };
+    static const char *const tabs[4] = { "SoundCloud", "Stations", "Browse", "Music" };
     x = 24;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         int on = i == g_v.tab;
         if (g_v.onrow && on) rrect(x - 3, 273, (int)text_width(tabs[i], 20) + 30, 38, 19, SUN, 255);
         chip(tabs[i], x, 276, 20, on ? PINK : DEEP, 255, on ? NIGHT : DIM, &x);
@@ -374,13 +374,14 @@ static void draw(void) {
         fit(g_v.names[i], 23, (float)(W - 104 - (playing ? 64 : 30)), t, sizeof t);
         text(t, 104, y + 9, 23, sel ? INK : DIM, 255);
         if (g_v.tab == 2) snprintf(t, sizeof t, "%s", g_v.sub[i]);
-        else if (g_v.tab) snprintf(t, sizeof t, "%s", g_v.sub[i][0] ? g_v.sub[i] : "Station");
+        else if (g_v.tab == 1) snprintf(t, sizeof t, "%s", g_v.sub[i][0] ? g_v.sub[i] : "Station");
         else snprintf(t, sizeof t, "%d", idx + 1);
         text(t, 104, y + 40, 16, playing ? SUN : DIM, playing ? 255 : 150);
         if (playing) for (int k = 0; k < 3; k++) rrect(W - 62 + k * 10, y + 22 + (k == 1 ? 0 : 10), 6, k == 1 ? 26 : 16, 2, k == 1 ? SUN : ORANGE, 255);
     }
     if (!g_v.nnames) {
-        const char *none = g_v.total ? "Loading..." : g_v.tab && g_v.ncat ? "No stations yet: add them under Browse" : "The radio player is not running";
+        const char *none = g_v.total ? "Loading..." : g_v.tab == 3 && g_v.ncat ? "No MP3 files yet: the web page says where" :
+                           g_v.tab && g_v.ncat ? "No stations yet: add them under Browse" : "The radio player is not running";
         if (g_v.tab == 2) none = g_v.bstate == 0 ? "Asking the directory..." : g_v.bstate == 2 ? "The directory does not answer" : "No more stations here";
         text(none, 34, LIST_Y + 20, 22, DIM, 255);
     }
@@ -584,7 +585,7 @@ static int player(const char *cmd, char *reply, size_t cap) {
     struct sockaddr_in to;
     memset(&to, 0, sizeof to);
     to.sin_family = AF_INET;
-    to.sin_port = htons(9112);
+    to.sin_port = htons(RADIO_CTL_PORT);
     to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     sendto(s, cmd, strlen(cmd), 0, (struct sockaddr *)&to, sizeof to);
     int n = 0;
@@ -604,7 +605,7 @@ static void load_genres(char g[16][48]) {
     char l[768];
     int n = 0;
     memset(g, 0, 16 * 48);
-    FILE *f = fopen("/data/gta6-fm/stations.txt", "r");
+    FILE *f = fopen(RADIO_DATA "/stations.txt", "r");
     while (f && n < 15 && fgets(l, sizeof l, f)) {
         char *u = strstr(l, "=http"), *bar;
         if (l[0] == '#' || !u || u == l) continue;
@@ -714,6 +715,8 @@ static int refresh(int force_list) {
             snprintf(g_v.cats[g_v.ncat++], 48, "%.*s", nl ? (int)(nl - line) : 47, line);
         }
     }
+    g_v.mus = -1;
+    if (player("music", r, sizeof r) > 0) g_v.mus = atoi(r);
     (void)force_list;
     int first = g_v.sel - g_v.sel % ROWS;
     if (g_v.tab == 2 && !g_v.bview) {                       /* Browse: "Most popular" and the genres */
@@ -770,7 +773,7 @@ static int refresh(int force_list) {
             snprintf(g_v.bmsg, sizeof g_v.bmsg, "%s", r + 2);
             g_addwatch = r[0] == '1' ? 2 : 0;               /* 2: added, its picture may have to be made */
         }
-    } else if (g_v.tab) {                                   /* the stations: every folder behind the first */
+    } else if (g_v.tab == 1) {                              /* the stations: the folders between the first and the music */
         char genre[16][48];
         load_genres(genre);
         g_v.total = g_v.ncat > 1 ? g_v.ncat - 1 : 0;
@@ -782,10 +785,11 @@ static int refresh(int force_list) {
             snprintf(g_v.names[g_v.nnames], 256, "%s", g_v.cats[k + 1]);
             snprintf(g_v.sub[g_v.nnames], 48, "%s", genre[k]);
         }
-    } else {                                                /* the SoundCloud tracks, whatever plays */
+    } else {                                                /* the SoundCloud tracks or the music files, whatever plays */
         char c[40];
-        snprintf(c, sizeof c, "list 0 %d", first);
-        if (player(c, r, sizeof r) > 0) {
+        snprintf(c, sizeof c, "list %d %d", g_v.tab == 3 ? g_v.mus : 0, first);
+        if (g_v.tab == 3 && g_v.mus < 0) g_v.total = g_v.nnames = 0;
+        else if (player(c, r, sizeof r) > 0) {
             int total = 0, cur = -1;
             char *nl = strchr(r, '\n');
             sscanf(r, "%d %d", &total, &cur);
@@ -931,7 +935,7 @@ static int show(const uint8_t *pic, struct fm_bridge *b, uint64_t bridge, uint64
 }
 
 int main(void) {
-    g_log = fopen("/data/gta6-fm/radiomenu.log", "w");
+    g_log = fopen(RADIO_DATA "/radiomenu.log", "w");
     if (!stbtt_InitFont(&g_font, g_font_roboto, 0)) { say("font failed"); return 1; }
     tile_init();
     static uint8_t pic[FM_BUF_BYTES];
@@ -939,7 +943,7 @@ int main(void) {
     uint64_t bridge = BASE + FM_BRIDGE_OFF, seq = 0, pid_at = 0, drawn_at = 0, poll_at = 0;
     uint32_t prev = 0;
     int open = 0, want = 0, have = 0, dirty = 0, fails = 0, repeat_at = 0, told = 0;
-    { FILE *o = fopen("/data/gta6-fm/menu.pid", "w"); if (o) { fprintf(o, "%ld\n", (long)getpid()); fclose(o); } }
+    { FILE *o = fopen(RADIO_DATA "/menu.pid", "w"); if (o) { fprintf(o, "%ld\n", (long)getpid()); fclose(o); } }
     say("radiomenu " RADIO_VERSION);
     for (;;) {
         uint64_t now = now_ms();
@@ -947,7 +951,7 @@ int main(void) {
             pid_at = now;
             pid_t p = game_pid();
             if (p != g_pid) { g_pid = p; have = 0; open = want = 0; g_thr = 0; g_thr_tries = 0; g_thr_retry = 0; fails = 0; told = 0; say(p > 0 ? "game found (pid %d)" : "no game", (int)p); }
-            FILE *o = fopen("/data/gta6-fm/menu.pid", "r");   /* a newer copy took over: end */
+            FILE *o = fopen(RADIO_DATA "/menu.pid", "r");   /* a newer copy took over: end */
             long owner = 0;
             if (o) { if (fscanf(o, "%ld", &owner) != 1) owner = 0; fclose(o); }
             if (owner && owner != (long)getpid()) { say("another copy runs: end"); return 0; }
@@ -999,7 +1003,7 @@ int main(void) {
                     if (s >= 0) close(s);
                 }
                 player("direct", NULL, 0);                  /* on foot: the player goes on through the PS5's own audio output */
-                refresh(1); g_v.tab = g_v.cat > 0; g_v.sel = 0;   /* the tab of what plays, its entry marked */
+                refresh(1); g_v.tab = g_v.cat == g_v.mus ? 3 : g_v.cat > 0; g_v.sel = 0;   /* the tab of what plays, its entry marked */
                 refresh(1); g_v.sel = g_v.cur > 0 ? g_v.cur : 0; refresh(1);
                 say("open");
             }
@@ -1077,7 +1081,7 @@ int main(void) {
             int step = ((edge & B_R1) && !(btn & B_L1)) || (g_v.onrow && (edge & B_RIGHT)) ? 1 :
                        ((edge & B_L1) && !(btn & B_R1)) || (g_v.onrow && (edge & B_LEFT)) ? 2 : 0;   /* R1 the next tab, L1 the one before */
             if (step) {
-                g_v.tab = (g_v.tab + step) % 3; g_v.bview = 0; g_v.bmsg[0] = 0; g_v.sel = 0; g_v.nnames = 0;
+                g_v.tab = (g_v.tab + (step == 1 ? 1 : 3)) % 4; g_v.bview = 0; g_v.bmsg[0] = 0; g_v.sel = 0; g_v.nnames = 0;
                 refresh(1); g_v.sel = g_v.cur > 0 ? g_v.cur : 0;
                 dirty = 1; poll_at = 0;
             }
@@ -1095,7 +1099,8 @@ int main(void) {
             if (edge & B_LEFT) { g_v.sel = g_v.sel >= ROWS ? g_v.sel - ROWS : 0; dirty = 1; }
             if (g_v.sel < 0) g_v.sel = 0;
             if ((edge & B_CROSS) && g_v.total > 0) {         /* a station is a folder of its own, a track an entry of the first */
-                if (g_v.tab) snprintf(c, sizeof c, "cat %d", g_v.sel + 1); else snprintf(c, sizeof c, "goto 0 %d", g_v.sel);
+                if (g_v.tab == 1) snprintf(c, sizeof c, "cat %d", g_v.sel + 1);
+                else snprintf(c, sizeof c, "goto %d %d", g_v.tab == 3 ? g_v.mus : 0, g_v.sel);
                 player(c, NULL, 0);
                 poll_at = 0;
             }

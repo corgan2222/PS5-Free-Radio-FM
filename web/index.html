@@ -210,6 +210,7 @@
     <div class="tabs" role="tablist" aria-label="What to play">
       <button role="tab" id="tab-sc" aria-controls="c-tracks" aria-selected="true">SoundCloud</button>
       <button role="tab" id="tab-st" aria-controls="c-stations" aria-selected="false">Internet radio</button>
+      <button role="tab" id="tab-mu" aria-controls="c-music" aria-selected="false">Music</button>
     </div>
     <div id="c-tracks" role="tabpanel" aria-labelledby="tab-sc">
     <input type="text" class="find" id="find" placeholder="Search your tracks" aria-label="Search tracks">
@@ -224,6 +225,13 @@
     <p class="note">Tracks, reposts and playlists of a profile show up in the SoundCloud category after the next sync.</p>
     <div class="row"><button id="sync">Sync now</button><span class="sub" id="sc-count"></span></div>
     <div class="msg" id="p-msg" role="status"></div>
+    </div>
+    <div id="c-music" role="tabpanel" aria-labelledby="tab-mu" hidden>
+    <ul class="tracks" id="music"></ul>
+    <div class="sub" id="m-count"></div>
+    <p class="note">MP3 files from <code>/data/free-radio-fm/music</code> on your PS5 and from a folder named
+      <code>music</code> on a USB drive, subfolders included.</p>
+    <div class="row"><button id="m-scan">Look for new files</button></div>
     </div>
     <div id="c-stations" role="tabpanel" aria-labelledby="tab-st" hidden>
     <ul id="stations"></ul>
@@ -325,14 +333,37 @@ function load() {
       if (!t) return;
       return api("/api/dates").catch(function () { return []; }).then(function (d) { tracks = t; dates = d || []; tracksFor = state.tracks; drawTracks(); });
     }).catch(function () {});
+  }).then(function () {
+    if (demo || musicFor === state.mtracks) return;          /* the music list again only when its length changed */
+    return api("/api/music").then(function (m) { if (m) { music = m; musicFor = state.mtracks; drawMusic(); } }).catch(function () {});
   }).then(render);
 }
-/* The two tabs of the library card. */
-var shownLive = null;
+/* The three tabs of the library card. */
+var shownTab = null, music = [], musicFor = -1;
 function setTab(t) {
-  var st = t === "st";
-  $("c-stations").hidden = !st; $("c-tracks").hidden = st;
-  $("tab-st").setAttribute("aria-selected", st ? "true" : "false"); $("tab-sc").setAttribute("aria-selected", st ? "false" : "true");
+  $("c-tracks").hidden = t !== "sc"; $("c-stations").hidden = t !== "st"; $("c-music").hidden = t !== "mu";
+  ["sc", "st", "mu"].forEach(function (k) { $("tab-" + k).setAttribute("aria-selected", k === t ? "true" : "false"); });
+}
+function drawMusic() {
+  var ul = $("music");
+  ul.textContent = "";
+  music.forEach(function (name, i) {
+    var li = el("li"); li.tabIndex = 0; li.setAttribute("role", "button"); li.dataset.i = i;
+    var box = el("div", "artbox"); box.appendChild(el("span", "no", String(i + 1)));
+    var nm = el("div", "name"); nm.appendChild(el("b", null, name));
+    li.appendChild(box); li.appendChild(nm);
+    li.onclick = function () { state.folder = state.music; state.pos = i; markMusic(); cmd("goto " + state.music + " " + i); };
+    li.onkeydown = function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); li.onclick(); } };
+    ul.appendChild(li);
+  });
+  if (!music.length) ul.appendChild(el("li", "sub", "No MP3 files yet."));
+  $("m-count").textContent = music.length ? music.length + " files" : "";
+  markMusic();
+}
+function markMusic() {
+  Array.prototype.forEach.call($("music").children, function (li) {
+    li.classList.toggle("on", state.music > 0 && state.folder === state.music && String(state.pos) === li.dataset.i);
+  });
 }
 /* A station without a picture gets one: its initials on the colour of its genre. The same colour marks the genre. */
 function genreColor(g) {
@@ -393,10 +424,10 @@ function fill(id) { var e = $(id); e.style.setProperty("--p", e.value + "%"); $(
 function render() {
   $("now").textContent = state.now || "Nothing playing";
   $("ver").textContent = state.version ? " · v" + state.version : "";
-  var live = state.folder > 0, st = live ? state.stations[state.folder - 1] : null;
+  var mus = state.music > 0 && state.folder === state.music, live = state.folder > 0 && !mus, st = live ? state.stations[state.folder - 1] : null;
   var heard = state.audible !== false;                        /* an older player does not say: then as before */
   $("nowsub").textContent = state.offline ? "No internet access. If nanoDNS runs on your PS5, check its settings." :
-    (state.paused ? "Paused" : heard ? "Playing" : "Waiting: get in, or open the menu on foot") + (st ? " · " + st.name + " · live" : state.folder === 0 ? " · SoundCloud" : "");
+    (state.paused ? "Paused" : heard ? "Playing" : "Waiting: get in, or open the menu on foot") + (st ? " · " + st.name + " · live" : state.folder === 0 ? " · SoundCloud" : mus ? " · Music" : "");
   var cover = $("cover"), want = !demo && state.folder === 0 && state.pos >= 0 ? "/cover?n=" + state.pos : "";
   if (cover.getAttribute("src") !== want && !(want === "" && !cover.hasAttribute("src"))) {
     if (want) { cover.onerror = function () { cover.removeAttribute("src"); }; cover.src = want; } else cover.removeAttribute("src");
@@ -407,7 +438,9 @@ function render() {
     $("p-bar").firstChild.style.width = pct + "%"; $("p-bar").setAttribute("aria-valuenow", pct);
     $("p-at").textContent = clock(state.elapsed); $("p-len").textContent = clock(state.dur);
   }
-  if (live !== shownLive) { shownLive = live; setTab(live ? "st" : "sc"); }   /* the tab of what plays, when that changes */
+  var tab = live ? "st" : mus ? "mu" : "sc";
+  if (tab !== shownTab) { shownTab = tab; setTab(tab); }      /* the tab of what plays, when that changes */
+  markMusic();
   $("nowcard").classList.toggle("paused", !!state.paused || !heard);
   if (document.activeElement !== $("vol")) $("vol").value = state.vol;
   if (document.activeElement !== $("fvol")) $("fvol").value = state.fvol;
@@ -564,6 +597,8 @@ $("findstation").onsubmit = function (ev) {
 $("f-more").onclick = function () { browse(true); };
 $("tab-sc").onclick = function () { setTab("sc"); };
 $("tab-st").onclick = function () { setTab("st"); };
+$("tab-mu").onclick = function () { setTab("mu"); };
+$("m-scan").onclick = function () { musicFor = -1; cmd("rescan"); };
 $("f-country").onchange = function () { find.q = $("f-q").value.trim(); find.country = $("f-country").value; browse(false); };
 $("addprofile").onsubmit = function (ev) {
   ev.preventDefault();

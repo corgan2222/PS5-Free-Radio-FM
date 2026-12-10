@@ -17,10 +17,10 @@ int main(int argc, char **argv) {
                              "https://soundcloud.com/corgan/fred-the-cat-a2-mukke",
                              "https://soundcloud.com/jaweniam/jawxn-moodclub-30-11-2025" };
     argc = 5; argv = fixed;
-    mkdir("/data/gta6-fm", 0777);
-    if (!freopen("/data/gta6-fm/stream_test.log", "w", stdout)) return 9;
+    mkdir("/data/free-radio-fm", 0777);
+    if (!freopen("/data/free-radio-fm/stream_test.log", "w", stdout)) return 9;
 #ifdef PS5_SYNC   /* instead: list the SoundCloud pages named in soundcloud.txt */
-    printf("sync: %d tracks\n", sc_sync("/data/gta6-fm"));
+    printf("sync: %d tracks\n", sc_sync("/data/free-radio-fm"));
     return 0;
 #endif
 #endif

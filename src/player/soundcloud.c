@@ -13,7 +13,8 @@
 #include "stream.h"
 
 #ifndef SC_CACHE
-#define SC_CACHE "/data/gta6-fm/sc_client_id.txt"
+#include "radio_version.h"
+#define SC_CACHE RADIO_DATA "/sc_client_id.txt"
 #endif
 #define SC_API "https://api-v2.soundcloud.com"
 #define PAGE_MAX (2u << 20)

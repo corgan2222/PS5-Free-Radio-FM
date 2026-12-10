@@ -8,8 +8,8 @@
 //   Folders in the radio wheel (L3 = next folder, R2 / L2 = next / previous entry):
 //     folder 0            "SoundCloud": the tracks in <data>/soundcloud.list
 //     folders 1..15       one per line of <data>/stations.txt
-//   UDP 127.0.0.1:9118    lock: one copy at a time; a new copy asks the old one to stop
-//   UDP 9112              control: next | prev | folder N | pause | resume | stop | vol N | status,
+//   UDP 127.0.0.1:9182    lock: one copy at a time; a new copy asks the old one to stop
+//   UDP 9181              control: next | prev | folder N | pause | resume | stop | vol N | status,
 //                         and for the web page: mode | cats | names N | play N | cat N | goto F N | rescan | time |
 //                         opts | foot pause|play (what a track does while the player is on foot) | notify on|off |
 //                         list F N ("<entries> <playing or -1>", then 8 entry names of folder F from N)
@@ -61,8 +61,9 @@
 #include "vip_notify.h"
 #include "vip_out.h"
 #include "vip_pic.h"
+#include "music.h"
 
-#define DATA "/data/gta6-fm"
+#define DATA RADIO_DATA
 #define BASE 0x400000ULL
 #define RI_STATE (BASE + 0xE7C6E00ULL)
 #define RI_TITLE (BASE + 0xE7C6CC0ULL)
@@ -96,12 +97,14 @@ static double now_s(void) { struct timeval tv; gettimeofday(&tv, NULL); return (
 struct folder { char name[64]; int first, n, pos; };
 static struct folder g_f[MAX_FOLDERS];
 static int g_nf, g_fcur;
+static int g_music;                     /* the folder of MP3 files: always the last one, its entries are bare paths */
 static char *g_tracks[MAX_TRACKS];
 static int g_nt;
 
 static void add_entry(const char *line) { if (g_nt < MAX_TRACKS) g_tracks[g_nt++] = strdup(line); }
 static void load_list(void) {
     char l[768], path[256];
+    int was_music = g_nf && g_fcur == g_music, music_pos = g_nf ? g_f[g_music].pos : 0;
     for (int i = 0; i < g_nt; i++) free(g_tracks[i]);
     g_nt = g_nf = 0;
     snprintf(g_f[0].name, sizeof g_f[0].name, "SoundCloud");
@@ -114,7 +117,7 @@ static void load_list(void) {
     g_nf = 1;
     snprintf(path, sizeof path, DATA "/stations.txt");
     f = fopen(path, "r");
-    while (f && fgets(l, sizeof l, f) && g_nf < MAX_FOLDERS) {
+    while (f && fgets(l, sizeof l, f) && g_nf < MAX_FOLDERS - 1) {
         char *name, *genre, *url;
         if (!web_split_station(l, &name, &genre, &url)) continue;
         char entry[768];
@@ -126,16 +129,25 @@ static void load_list(void) {
         g_nf++;
     }
     if (f) fclose(f);
+    g_music = g_nf++;
+    snprintf(g_f[g_music].name, sizeof g_f[g_music].name, "Music");
+    g_f[g_music].first = g_nt;
+    g_f[g_music].n = music_scan(DATA, g_tracks + g_nt, MAX_TRACKS - g_nt);
+    g_f[g_music].pos = music_pos;
+    g_nt += g_f[g_music].n;
+    if (was_music) g_fcur = g_music;
     for (int k = 0; k < g_nf; k++) if (g_f[k].pos >= g_f[k].n) g_f[k].pos = 0;
     if (g_fcur >= g_nf || !g_f[g_fcur].n) { g_fcur = 0; while (g_fcur < g_nf - 1 && !g_f[g_fcur].n) g_fcur++; }
-    L("list: %d folders, %d entries (%d SoundCloud tracks)", g_nf, g_nt, g_f[0].n);
+    L("list: %d folders, %d entries (%d SoundCloud tracks, %d music files)", g_nf, g_nt, g_f[0].n, g_f[g_music].n);
 }
 static const char *url_of(const char *e) { const char *u = strstr(e, "=http"); return u ? u + 1 : e; }
 static void name_of(const char *e, char *out, size_t cap) {
+    if (e[0] == '/') { music_name(e, out, cap); return; }
     const char *u = strstr(e, "=http");
     snprintf(out, cap, "%.*s", u ? (int)(u - e) : (int)strlen(e), e);
 }
 static int cur_index(void) { return g_f[g_fcur].first + g_f[g_fcur].pos; }
+static int is_live(int f) { return f > 0 && f != g_music; }   /* a station; the other folders hold tracks */
 
 // ---------------- the game: VI-Patch's ring ----------------
 static pid_t g_pid = -1;
@@ -435,7 +447,9 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     }
     else if (!strncmp(c, "cats", 4)) {
         m = snprintf(a, sizeof a, "%d", g_fcur);
-        for (int k = 0; k < g_nf && m < (int)sizeof a - 80; k++) m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", g_f[k].name);
+        for (int k = 0; k < g_music && m < (int)sizeof a - 80; k++) m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", g_f[k].name);
+    } else if (!strncmp(c, "music", 5)) {             /* where the MP3 files are: the folder's number and how many */
+        m = snprintf(a, sizeof a, "%d %d", g_music, g_f[g_music].n);
     } else if (!strncmp(c, "names", 5)) {
         int first = atoi(c + 5);
         if (first < 0) first = 0;
@@ -609,7 +623,7 @@ static int check_station(const char *url, char *why, size_t cap) {
 static void remember(void) {
     char name[256];
     name_of(g_tracks[cur_index()], name, sizeof name);
-    if (g_fcur) name[0] = 0;                        /* a station is its folder */
+    if (is_live(g_fcur)) name[0] = 0;               /* a station is its folder */
     if (!strcmp(g_f[g_fcur].name, g_last_folder) && !strcmp(name, g_last_track)) return;
     snprintf(g_last_folder, sizeof g_last_folder, "%s", g_f[g_fcur].name);
     snprintf(g_last_track, sizeof g_last_track, "%s", name);
@@ -625,17 +639,19 @@ static void *sync_thread(void *arg) {
 
 int main(void) {
     mkdir(DATA, 0777);
+    mkdir(DATA "/music", 0755);
+    mkdir("/data/gta6-fm", 0777);                 /* ps5-mvfg builds its fm_bridge only when this folder exists */
     struct sockaddr_in a;
     memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     int lock = socket(AF_INET, SOCK_DGRAM, 0);
     for (int i = 0;; i++) {                       /* VI-Patch's own player may hold the lock: ask it to stop */
-        a.sin_port = htons(9118);
+        a.sin_port = htons(RADIO_LOCK_PORT);
         if (lock >= 0 && !bind(lock, (struct sockaddr *)&a, sizeof a)) break;
         if (i >= 30) return 1;
         int c = socket(AF_INET, SOCK_DGRAM, 0);
-        a.sin_port = htons(9112);
+        a.sin_port = htons(RADIO_CTL_PORT);
         if (c >= 0) { sendto(c, "stop", 4, 0, (struct sockaddr *)&a, sizeof a); close(c); }
         usleep(100000);
     }
@@ -650,15 +666,15 @@ int main(void) {
     vip_dir_init(DATA, check_station, fetch_icon, L);
     mkdir(DATA "/icons", 0755);
     g_ctl = socket(AF_INET, SOCK_DGRAM, 0);
-    a.sin_port = htons(9112);
+    a.sin_port = htons(RADIO_CTL_PORT);
     a.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (g_ctl < 0 || bind(g_ctl, (struct sockaddr *)&a, sizeof a)) { L("control port 9112 busy"); if (g_ctl >= 0) close(g_ctl); g_ctl = -1; }
+    if (g_ctl < 0 || bind(g_ctl, (struct sockaddr *)&a, sizeof a)) { L("control port busy"); if (g_ctl >= 0) close(g_ctl); g_ctl = -1; }
     load_list();
     for (int k = 0; k < g_nf; k++) if (g_f[k].n && !strcmp(g_f[k].name, g_last_folder)) g_fcur = k;   /* what played last */
-    for (int k = 0; g_fcur == 0 && g_last_track[0] && k < g_f[0].n; k++) {
+    for (int k = 0; !is_live(g_fcur) && g_last_track[0] && k < g_f[g_fcur].n; k++) {
         char nm[256];
-        name_of(g_tracks[k], nm, sizeof nm);
-        if (!strcmp(nm, g_last_track)) { g_f[0].pos = k; break; }
+        name_of(g_tracks[g_f[g_fcur].first + k], nm, sizeof nm);
+        if (!strcmp(nm, g_last_track)) { g_f[g_fcur].pos = k; break; }
     }
     { pthread_t t; if (!pthread_create(&t, NULL, sync_thread, NULL)) pthread_detach(t); }
     web_check_station = check_station;
@@ -668,7 +684,7 @@ int main(void) {
 
     for (int fails = 0;;) {
         if (!g_nt) { int c = poll_cmd(); if (c == C_STOP) break; if (c == C_RELOAD) load_list(); usleep(200000); continue; }
-        int pv = g_preview[0] != 0, live = pv || g_fcur > 0;
+        int pv = g_preview[0] != 0, live = pv || is_live(g_fcur);
         if (!pv) remember();
         int c = play(pv ? g_preview : g_tracks[cur_index()], live);
         struct folder *f = &g_f[g_fcur];

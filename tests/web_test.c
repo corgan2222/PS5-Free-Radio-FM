@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "web.h"
+#include "radio_version.h"
 
 static char g_last_cmd[64];
 
@@ -22,7 +23,7 @@ static void *fake_player(void *arg) {
     struct sockaddr_in a, from;
     memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;
-    a.sin_port = htons(9112);
+    a.sin_port = htons(RADIO_CTL_PORT);
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
     assert(bind(s, (struct sockaddr *)&a, sizeof a) == 0);

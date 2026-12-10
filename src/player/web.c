@@ -1,8 +1,9 @@
 // A small web page for the radio: stations, SoundCloud profiles, play mode, transport.
 // One thread, one request at a time, HTTP/1.0 style answers. Everything it changes goes through files in the data
-// folder or through the player's own control port (UDP 127.0.0.1:9112), so it shares no state with the player.
+// folder or through the player's own control port (UDP 127.0.0.1:9181), so it shares no state with the player.
 //   GET  /                the page (<dir>/web/index.html)
 //   GET  /api/state       {"version","audible" (somebody hears it),"now","paused","vol","mode","folder","pos","tracks","stations":[{name,genre,url}],"profiles":[...]}
+//   GET  /api/music       ["Name", ...]: the MP3 files of the music folders, in the player's order
 //   GET  /api/tracks      ["Artist - Title", ...]: the SoundCloud list, in order
 //   GET  /api/dates       ["2025-11-30", ...]: the day each of them was published, "" where unknown
 //   GET  /cover?n=N       the picture of SoundCloud track N (covers/<name>.jpg)
@@ -28,12 +29,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "radio_version.h"
+#include "music.h"
 #include "soundcloud.h"
 #include "web.h"
 
 #define BODY_MAX 65536
 #define OUT_MAX (512 * 1024)
-#define CTL_PORT 9112
+#define CTL_PORT RADIO_CTL_PORT
 
 static char g_dir[128];
 int (*web_check_station)(const char *url, char *why, size_t cap);
@@ -98,6 +100,9 @@ static size_t state_json(char *out, size_t cap) {
         paused = !strcmp(st, "paused");
     }
     if (ctl("cats", cats, sizeof cats) > 0) folder = atoi(cats);
+    char mu[32] = "";
+    int music = -1, mtracks = 0;
+    if (ctl("music", mu, sizeof mu) > 0) sscanf(mu, "%d %d", &music, &mtracks);
     ctl("mode", mode, sizeof mode);
     char tm[48] = "";
     int elapsed = 0, dur = 0, audible = 1, offline = 0;
@@ -113,9 +118,9 @@ static size_t state_json(char *out, size_t cap) {
     o = web_json_str(out, o, cap, now);
     o += (size_t)snprintf(out + o, cap - o, ",\"paused\":%s,\"vol\":%d,\"mode\":", paused ? "true" : "false", vol);
     o = web_json_str(out, o, cap, !strncmp(mode, "custom", 6) ? "custom" : "always");
-    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"elapsed\":%d,\"dur\":%d,\"audible\":%s,\"offline\":%s,\"foot\":\"%s\",\"notify\":%s,\"fvol\":%d,\"stations\":[",
+    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"elapsed\":%d,\"dur\":%d,\"audible\":%s,\"offline\":%s,\"foot\":\"%s\",\"notify\":%s,\"fvol\":%d,\"music\":%d,\"mtracks\":%d,\"stations\":[",
                           folder, pos - 1, tracks, elapsed, dur, audible ? "true" : "false", offline ? "true" : "false", !strcmp(foot, "play") ? "play" : "pause",
-                          notify ? "true" : "false", fvol);
+                          notify ? "true" : "false", fvol, music, mtracks);
     snprintf(path, sizeof path, "%s/stations.txt", g_dir);
     int n = 0;
     if ((f = fopen(path, "r"))) {
@@ -162,6 +167,22 @@ static int track_name(int n, char *name, size_t cap) {
     }
     if (f) fclose(f);
     return found;
+}
+
+/* The music files' names, in the player's order. */
+static size_t music_json(char *out, size_t cap) {
+    static char *files[MUSIC_MAX];
+    int n = music_scan(g_dir, files, MUSIC_MAX);
+    size_t o = 0;
+    out[o++] = '[';
+    for (int i = 0; i < n; i++) {
+        char nm[256];
+        music_name(files[i], nm, sizeof nm);
+        if (o + 800 < cap) { if (i) out[o++] = ','; o = web_json_str(out, o, cap, nm); }
+        free(files[i]);
+    }
+    out[o++] = ']';
+    return o;
 }
 
 static size_t tracks_json(char *out, size_t cap) {
@@ -338,6 +359,8 @@ static void serve(int c) {
         else reply(c, "404 Not Found", "text/plain", "page file missing", 17);
     } else if (!post && !strcmp(path, "/api/tracks")) {
         reply(c, "200 OK", "application/json", out, tracks_json(out, sizeof out));
+    } else if (!post && !strcmp(path, "/api/music")) {
+        reply(c, "200 OK", "application/json", out, music_json(out, sizeof out));
     } else if (!post && !strcmp(path, "/api/dates")) {
         reply(c, "200 OK", "application/json", out, dates_json(out, sizeof out));
     } else if (!post && !strncmp(path, "/cover?n=", 9)) {
