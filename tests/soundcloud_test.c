@@ -120,6 +120,17 @@ int main(void) {
                                 "Other Band - Harbour_ Dawn=https://soundcloud.com/other-band/harbour\n"));
     snprintf(path, sizeof path, "%s/soundcloud.dates", dir);
     assert(!strcmp(slurp(path), "2026-03-01\n\n\n"));
+    snprintf(path, sizeof path, "%s/soundcloud.parts", dir);    /* artist and title apart, the title as the API has it */
+    assert(!strcmp(slurp(path), "Demo Artist\tFirst Light\nDemo Artist\tNight Bus\nOther Band\tHarbour: Dawn\n"));
+    char ar[96], ti[160];
+    sc_parts("Other Band - Harbour_ Dawn", "Other Band\tHarbour: Dawn\n", ar, sizeof ar, ti, sizeof ti);
+    assert(!strcmp(ar, "Other Band") && !strcmp(ti, "Harbour: Dawn"));
+    sc_parts("Old Name - Old Song - Live", NULL, ar, sizeof ar, ti, sizeof ti);   /* synced before: split at the first " - " */
+    assert(!strcmp(ar, "Old Name") && !strcmp(ti, "Old Song - Live"));
+    sc_parts("Untitled Mix", NULL, ar, sizeof ar, ti, sizeof ti);
+    assert(!ar[0] && !strcmp(ti, "Untitled Mix"));
+    sc_parts("A - B", "\tOnly Title", ar, sizeof ar, ti, sizeof ti);
+    assert(!ar[0] && !strcmp(ti, "Only Title"));
     snprintf(path, sizeof path, "%s/covers/Demo Artist - Night Bus.jpg", dir);
     assert(!access(path, F_OK));
     snprintf(path, sizeof path, "%s/covers/Other Band - Harbour_ Dawn.jpg", dir);

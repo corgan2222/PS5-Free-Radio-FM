@@ -62,3 +62,19 @@ int url_host_is_local(const char *url);
    (`pcm_frames`, UINT64_MAX when not), else from `bytes` - `audio_start` at the bit rate of the first frame header
    `frame` (exact for a constant bit rate). 0 when neither is known. */
 long mp3_length_ms(uint64_t pcm_frames, unsigned rate, const uint8_t frame[4], uint64_t bytes, uint64_t audio_start);
+
+/* Seeking. The byte where `pos_ms` of an MP3 starts: its audio from `audio_start` to `bytes` spread evenly over
+   `length_ms` (exact for a constant bit rate, close for a variable one; the decoder finds the next frame from there). */
+uint64_t mp3_byte_at(uint64_t audio_start, uint64_t bytes, long length_ms, long pos_ms);
+/* 1 when `url` is a Jellyfin server's audio stream (".../Audio/<id>/stream...?...api_key=..."). The server transcodes
+   it, so it has no byte ranges; it takes a start position as startTimeTicks instead. */
+int jf_is_stream(const char *url);
+/* `url` with startTimeTicks (100 ns units) for `ms`, an earlier startTimeTicks left out. 0, or -1 when `out` is too
+   small. */
+int jf_url_at(const char *url, long ms, char *out, size_t cap);
+/* The HLS segment that holds `ms` among `n` segments of dur[i] seconds: its index, its start in *seg_ms; -1 (and the
+   end in *seg_ms) past the last one. */
+int hls_segment_at(const float *dur, int n, long ms, long *seg_ms);
+/* The position a seek command asks for: "+N" or "-N" seconds from `cur_ms`, "=N" seconds from the start, clamped to
+   0..`dur_ms`. Returns 1, or 0 when `arg` is malformed or there is no length. */
+int seek_target_ms(const char *arg, long cur_ms, long dur_ms, long *out);

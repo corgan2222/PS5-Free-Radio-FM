@@ -227,6 +227,8 @@ struct receiver {
     unsigned titles_seen;
     char title[256];                            /* under ring.lock */
     uint64_t content_length;                    /* set by the headers, before the first audio */
+    int ranges;                                 /* the server announced Accept-Ranges: bytes */
+    int code;                                   /* the status of the last response's first line */
     CURLcode result;                            /* set before the ring is marked done */
     long status;
 };
@@ -257,8 +259,13 @@ static size_t on_header(char *line, size_t size, size_t count, void *ud) {
     size_t n = size * count;
     char v[256];
     if (header_is_status(line, n)) {             /* a new response: what came before was a redirect's */
+        const char *sp = memchr(line, ' ', n);
         icy_start(&r->icy, 0);
         r->content_length = 0;
+        r->ranges = 0;
+        r->code = sp ? atoi(sp + 1) : 0;
+    } else if (header_value(line, n, "accept-ranges", v, sizeof v)) {
+        r->ranges = !strcasecmp(v, "bytes");
     } else if (header_value(line, n, "icy-metaint", v, sizeof v)) {
         long every = strtol(v, NULL, 10);
         if (every > 0 && every < (1L << 24)) icy_start(&r->icy, (unsigned)every);
@@ -295,8 +302,9 @@ static void receiver_free(struct receiver *r) {
     free(r);
 }
 
-/* Starts the transfer of `url`. A station asks for ICY titles; `title` is what as_title shows until one comes. */
-static struct receiver *receiver_start(const char *url, int station, const char *title) {
+/* Starts the transfer of `url`, from byte `from` on. A station asks for ICY titles; `title` is what as_title shows
+   until one comes. */
+static struct receiver *receiver_start(const char *url, int station, const char *title, uint64_t from) {
     struct receiver *r = calloc(1, sizeof *r);
     if (!r) return NULL;
     if (ring_init(&r->ring, RING_BYTES) || !(r->curl = curl_easy_init())) { receiver_free(r); return NULL; }
@@ -315,6 +323,11 @@ static struct receiver *receiver_start(const char *url, int station, const char 
     curl_easy_setopt(r->curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(r->curl, CURLOPT_XFERINFOFUNCTION, on_progress);
     curl_easy_setopt(r->curl, CURLOPT_XFERINFODATA, r);
+    if (from) {
+        char range[32];
+        snprintf(range, sizeof range, "%llu-", (unsigned long long)from);
+        curl_easy_setopt(r->curl, CURLOPT_RANGE, range);   /* curl copies the text */
+    }
     if (pthread_create(&r->thread, NULL, receive, r)) { receiver_free(r); return NULL; }
     r->running = 1;
     return r;
@@ -324,46 +337,63 @@ static size_t ring_source(void *ud, void *out, size_t n) {
     return ring_read(&((struct receiver *)ud)->ring, out, n, STALL_MS);
 }
 
-// ---- files on a share ----
-
-static size_t share_read(void *ud, void *out, size_t n) { return netfs_fread(ud, out, n); }
-static drmp3_bool32 share_seek(void *ud, int offset, drmp3_seek_origin from) {
-    int whence = from == DRMP3_SEEK_SET ? 0 : from == DRMP3_SEEK_CUR ? 1 : 2;
-    return netfs_fseek(ud, offset, whence) == 0;
-}
-static drmp3_bool32 share_tell(void *ud, drmp3_int64 *at) {
-    *at = netfs_ftell(ud);
-    return *at >= 0;
-}
-
 // ---- streams ----
 
 struct as_stream {
     drmp3 mp3;
     int decoding;                               /* mp3 is initialised */
     nf_file *share;
+    FILE *file;                                 /* a file on the PS5 opened from a byte on (as_open_at) */
+    int64_t base;                               /* share or file: the byte dr_mp3 sees as the start */
     hls_t *hls;
     struct receiver *net;
     long length_ms;
     char title[256];                            /* the caller's copy */
+    as_origin from;                             /* how to open it again elsewhere; from.how 0: not at all */
 };
+
+// ---- files on a share, or on the PS5 from a byte on ----
+
+static size_t part_read(void *ud, void *out, size_t n) {
+    as_stream *s = ud;
+    return s->share ? netfs_fread(s->share, out, n) : fread(out, 1, n, s->file);
+}
+static drmp3_bool32 part_seek(void *ud, int offset, drmp3_seek_origin from) {
+    as_stream *s = ud;
+    int whence = from == DRMP3_SEEK_SET ? 0 : from == DRMP3_SEEK_CUR ? 1 : 2;
+    int64_t to = offset + (whence ? 0 : s->base);
+    if (s->share) return netfs_fseek(s->share, to, whence) == 0;
+    return fseek(s->file, (long)to, whence == 0 ? SEEK_SET : whence == 1 ? SEEK_CUR : SEEK_END) == 0;
+}
+static drmp3_bool32 part_tell(void *ud, drmp3_int64 *at) {
+    as_stream *s = ud;
+    *at = (s->share ? netfs_ftell(s->share) : (int64_t)ftell(s->file)) - s->base;
+    return *at >= 0;
+}
 
 static long length_of(const drmp3 *m, uint64_t bytes) {
     return mp3_length_ms(m->totalPCMFrameCount, m->sampleRate, m->decoder.header, bytes, m->streamStartOffset);
 }
 
-static int open_file(as_stream *s, const char *path) {
+/* A file from byte `from` on; at 0 its length is measured. */
+static int open_file(as_stream *s, const char *path, uint64_t from) {
+    s->base = (int64_t)from;
     if (!strncmp(path, "smb://", 6)) {
         char why[ERROR_MAX] = "";
         if (!(s->share = netfs_fopen(path, why, sizeof why))) {
             fail("%s", why[0] ? why : "the file on the share cannot be opened");
             return -1;
         }
-        if (!drmp3_init(&s->mp3, share_read, share_seek, share_tell, NULL, s->share, NULL)) {
+    } else if (from && !(s->file = fopen(path, "rb"))) {
+        fail("the file is missing");
+        return -1;
+    }
+    if (s->share || s->file) {
+        if ((from && !part_seek(s, 0, DRMP3_SEEK_SET)) || !drmp3_init(&s->mp3, part_read, part_seek, part_tell, NULL, s, NULL)) {
             fail("the file is not MP3 audio");
             return -1;
         }
-        s->length_ms = length_of(&s->mp3, s->mp3.streamLength);   /* counting the frames would read the whole file */
+        if (!from) s->length_ms = length_of(&s->mp3, s->mp3.streamLength);   /* counting the frames would read the whole file */
     } else {
         if (!drmp3_init_file(&s->mp3, path, NULL)) {
             fail("the file is missing or not MP3 audio");
@@ -376,7 +406,8 @@ static int open_file(as_stream *s, const char *path) {
     return 0;
 }
 
-static int open_http(as_stream *s, const char *url, int station, const char *title) {
+/* An MP3 over http(s), from byte `from` on: then the server must answer with that part (206). */
+static int open_http(as_stream *s, const char *url, int station, const char *title, uint64_t from) {
     char host[256];
     if (!title[0]) {                             /* until the server names the station: its host */
         const char *h = strstr(url, "://");
@@ -384,12 +415,17 @@ static int open_http(as_stream *s, const char *url, int station, const char *tit
         snprintf(host, sizeof host, "%.*s", (int)strcspn(h, "/:?"), h);
         title = host;
     }
-    if (!(s->net = receiver_start(url, station, title))) {
+    if (!(s->net = receiver_start(url, station, title, from))) {
         fail("out of memory for the connection");
         return -1;
     }
     struct receiver *r = s->net;
-    if (!ring_wait_for(&r->ring, START_BYTES, START_WAIT_MS)) {
+    size_t have = ring_wait_for(&r->ring, START_BYTES, START_WAIT_MS);
+    if (have && from && r->code != 206) {       /* the whole file again: the server ignored the range */
+        fail("the server did not send the part asked for (HTTP %d)", r->code);
+        return -1;
+    }
+    if (!have) {
         pthread_mutex_lock(&r->ring.lock);
         int done = r->ring.writer_done;
         pthread_mutex_unlock(&r->ring.lock);
@@ -408,6 +444,69 @@ static int open_http(as_stream *s, const char *url, int station, const char *tit
     return 0;
 }
 
+/* How a stream that just opened from its start can be opened again at another position (as_open_at). `address`: the
+   entry's address, after a station playlist; for SoundCloud the track's page, since its media address is signed. */
+static void origin_note(as_stream *s, const char *address, int sc) {
+    as_origin *o = &s->from;
+    snprintf(o->address, sizeof o->address, "%s", address);
+    o->sc = sc;
+    o->length_ms = s->length_ms;
+    if (s->hls) { o->how = sc ? AS_SEEK_HLS : AS_SEEK_NONE; return; }
+    if (!s->decoding) return;
+    o->audio_start = s->mp3.streamStartOffset;
+    if (s->net) {
+        if (jf_is_stream(address)) o->how = AS_SEEK_JELLYFIN;
+        else if (s->net->ranges && s->net->content_length && s->length_ms > 0) { o->how = AS_SEEK_RANGE; o->bytes = s->net->content_length; }
+    } else if (s->mp3.streamLength != DRMP3_UINT64_MAX && s->length_ms > 0) {
+        o->how = AS_SEEK_FILE;
+        o->bytes = s->mp3.streamLength;
+    }
+    if (o->bytes && o->bytes <= o->audio_start) o->how = AS_SEEK_NONE;
+}
+
+int as_origin_of(const as_stream *s, as_origin *o) {
+    if (!s->from.how) return 0;
+    *o = s->from;
+    return 1;
+}
+
+as_stream *as_open_at(const as_origin *o, long start_ms, unsigned *rate, unsigned *channels, long *at_ms) {
+    char resolved[1024], url[2200], sc_name[256] = "";
+    const char *address = o->address;
+    int hls = 0, rc = -1;
+    long known_ms = 0;
+    *at_ms = start_ms;
+    if (o->sc) {                                 /* a new signed address for the same track */
+        if (sc_resolve(address, resolved, sizeof resolved, sc_name, sizeof sc_name, &hls, &known_ms) || hls != (o->how == AS_SEEK_HLS)) {
+            fail("SoundCloud gave no playable address for this page");
+            return NULL;
+        }
+        address = resolved;
+    }
+    as_stream *s = calloc(1, sizeof *s);
+    if (!s) { fail("out of memory"); return NULL; }
+    s->from = *o;
+    s->length_ms = o->length_ms;
+    snprintf(s->title, sizeof s->title, "%s", sc_name);
+    uint64_t byte = mp3_byte_at(o->audio_start, o->bytes, o->length_ms, start_ms);
+    if (o->how == AS_SEEK_FILE) rc = open_file(s, address, byte);
+    else if (o->how == AS_SEEK_RANGE) rc = open_http(s, address, !o->sc, sc_name, byte);
+    else if (o->how == AS_SEEK_JELLYFIN) {
+        if (jf_url_at(address, start_ms, url, sizeof url)) fail("the address is too long");
+        else rc = open_http(s, url, 1, "", 0);
+    } else if (o->how == AS_SEEK_HLS) {
+        rc = (s->hls = hls_open(address, start_ms, rate, channels, at_ms)) ? 0 : -1;
+        if (rc) fail("the AAC playlist could not be read from there");
+    } else fail("this stream cannot be started elsewhere");
+    if (rc) { as_close(s); return NULL; }
+    s->length_ms = o->length_ms;                 /* what open_* measured from here on is a remainder */
+    if (s->decoding) {
+        *rate = s->mp3.sampleRate;
+        *channels = s->mp3.channels;
+    }
+    return s;
+}
+
 as_stream *as_open(const char *address, unsigned *rate, unsigned *channels) {
     char resolved[1024], playlist_entry[1024], sc_name[256] = "";
     int hls = 0, is_file = address[0] == '/' || !strncmp(address, "smb://", 6);
@@ -420,6 +519,7 @@ as_stream *as_open(const char *address, unsigned *rate, unsigned *channels) {
         if (!found) { fail("the playlist at this address names no stream"); return NULL; }
         address = playlist_entry;
     }
+    const char *page = address;                  /* what as_open_at opens again */
     if (!is_file && sc_is_soundcloud(address)) {
         if (sc_resolve(address, resolved, sizeof resolved, sc_name, sizeof sc_name, &hls, &known_ms)) {
             fail("SoundCloud gave no playable address for this page");
@@ -435,13 +535,15 @@ as_stream *as_open(const char *address, unsigned *rate, unsigned *channels) {
     if (!s) { fail("out of memory"); return NULL; }
     s->length_ms = known_ms;
     int rc;
-    if (is_file) rc = open_file(s, address);
+    long at_ms = 0;
+    if (is_file) rc = open_file(s, address, 0);
     else if (hls) {
-        rc = (s->hls = hls_open(address, rate, channels)) ? 0 : -1;
+        rc = (s->hls = hls_open(address, 0, rate, channels, &at_ms)) ? 0 : -1;
         if (rc) fail("the AAC playlist could not be read");
         snprintf(s->title, sizeof s->title, "%s", sc_name);
-    } else rc = open_http(s, address, !sc_name[0], sc_name);
+    } else rc = open_http(s, address, !sc_name[0], sc_name, 0);
     if (rc) { as_close(s); return NULL; }
+    origin_note(s, page, !is_file && sc_is_soundcloud(page));
     if (s->decoding) {                           /* an HLS stream set both in hls_open */
         const drmp3 *m = &s->mp3;
         *rate = m->sampleRate;
@@ -472,6 +574,7 @@ void as_close(as_stream *s) {
     if (s->decoding) drmp3_uninit(&s->mp3);
     if (s->net) receiver_free(s->net);
     if (s->share) netfs_fclose(s->share);
+    if (s->file) fclose(s->file);
     hls_close(s->hls);
     free(s);
 }

@@ -1,5 +1,6 @@
 // The stream reader's parts without network or decoder, see as_core.h.
 #include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -234,4 +235,63 @@ long mp3_length_ms(uint64_t pcm_frames, unsigned rate, const uint8_t frame[4], u
     unsigned kbps = (version == 3 ? KBPS_MPEG1 : KBPS_MPEG2)[frame[2] >> 4];
     if (!kbps || bytes == UINT64_MAX || bytes <= audio_start) return 0;
     return (long)((bytes - audio_start) * 8 / kbps);  /* bits / (kbit/s) = ms */
+}
+
+// ---- seeking ----
+
+uint64_t mp3_byte_at(uint64_t audio_start, uint64_t bytes, long length_ms, long pos_ms) {
+    if (bytes <= audio_start || length_ms <= 0 || pos_ms <= 0) return audio_start;
+    if (pos_ms >= length_ms) return bytes;
+    return audio_start + (uint64_t)((double)(bytes - audio_start) * (double)pos_ms / (double)length_ms);
+}
+
+int jf_is_stream(const char *url) {
+    const char *a = strstr(url, "/Audio/"), *q = strchr(url, '?');
+    return a && q && a < q && strstr(a, "/stream") && strstr(q, "api_key=");
+}
+
+int jf_url_at(const char *url, long ms, char *out, size_t cap) {
+    static const char key[] = "startTimeTicks=";
+    size_t o = 0, n = strlen(url);
+    if (!cap) return -1;
+    for (size_t i = 0; i < n;) {                      /* copy, leaving out any startTimeTicks parameter */
+        int param = i > 0 && (url[i - 1] == '?' || url[i - 1] == '&');
+        if (param && !strncasecmp(url + i, key, sizeof key - 1)) {
+            size_t e = i + strcspn(url + i, "&#");
+            if (url[e] == '&') e++;
+            else if (o && (out[o - 1] == '&')) o--;   /* it was the last one: its '&' goes too */
+            i = e;
+            continue;
+        }
+        if (o + 1 >= cap) return -1;
+        out[o++] = url[i++];
+    }
+    out[o] = 0;
+    int k = snprintf(out + o, cap - o, "%s%s%lld", strchr(out, '?') ? (o && (out[o - 1] == '?' || out[o - 1] == '&') ? "" : "&") : "?",
+                     key, (long long)(ms < 0 ? 0 : ms) * 10000LL);
+    return k < 0 || (size_t)k >= cap - o ? -1 : 0;
+}
+
+int hls_segment_at(const float *dur, int n, long ms, long *seg_ms) {
+    double at = 0;
+    for (int i = 0; i < n; i++) {
+        double next = at + (double)dur[i] * 1000.0;
+        if ((double)ms < next) { *seg_ms = (long)(at + 0.5); return i; }
+        at = next;
+    }
+    *seg_ms = (long)(at + 0.5);
+    return -1;
+}
+
+int seek_target_ms(const char *arg, long cur_ms, long dur_ms, long *out) {
+    char *end;
+    while (*arg == ' ') arg++;
+    int absolute = *arg == '=';
+    if (absolute) arg++;
+    if (!absolute && *arg != '+' && *arg != '-') return 0;
+    long s = strtol(arg, &end, 10);
+    if (end == arg || (*end && *end != ' ') || dur_ms <= 0 || s > 86400 || s < -86400) return 0;
+    long t = absolute ? s * 1000 : cur_ms + s * 1000;
+    *out = t < 0 ? 0 : t > dur_ms ? dur_ms : t;
+    return 1;
 }

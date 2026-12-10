@@ -231,7 +231,7 @@ static int jstring(const char *val, char *out, size_t cap) {
 
 #define SC_MAX_TRACKS 600
 struct sync {
-    FILE *list, *dates;
+    FILE *list, *dates, *parts;
     char (*seen)[160];          /* track pages already written */
     char (*art)[2][256];        /* per track: name, picture address */
     int n;
@@ -270,6 +270,13 @@ static void sync_track(struct sync *y, const char *t) {
     if (!jstring(jmember(t, "display_date"), when, sizeof when)) jstring(jmember(t, "created_at"), when, sizeof when);
     when[10] = 0;
     if (y->dates) fprintf(y->dates, "%s\n", when);
+    if (y->parts) {                                  /* artist and title apart, as the API names them */
+        size_t ul = strlen(user);
+        const char *t2 = ul && !strncasecmp(title, user, ul) && !strncmp(title + ul, " - ", 3) ? title + ul + 3 : title;
+        for (char *c = user; *c; c++) if (*c == '\t' || (unsigned char)*c < 0x20) *c = ' ';
+        for (char *c = title; *c; c++) if (*c == '\t' || (unsigned char)*c < 0x20) *c = ' ';
+        fprintf(y->parts, "%s\t%s\n", user, t2);
+    }
     snprintf(y->seen[y->n], sizeof y->seen[0], "%s", page);
     snprintf(y->art[y->n][0], 256, "%s", name);
     snprintf(y->art[y->n][1], 256, "%s", art);
@@ -293,6 +300,10 @@ static int sync_run(const char *dir) {
     snprintf(dtmp, sizeof dtmp, "%s/soundcloud.dates.tmp", dir);
     snprintf(dpath, sizeof dpath, "%s/soundcloud.dates", dir);
     y->dates = fopen(dtmp, "w");
+    char ptmp[512], ppath[512];
+    snprintf(ptmp, sizeof ptmp, "%s/soundcloud.parts.tmp", dir);
+    snprintf(ppath, sizeof ppath, "%s/soundcloud.parts", dir);
+    y->parts = fopen(ptmp, "w");
 
     while (fgets(line, sizeof line, in)) {
         line[strcspn(line, "\r\n")] = 0;
@@ -330,11 +341,15 @@ static int sync_run(const char *dir) {
     y->list = NULL;
     total = y->n;
     if (y->dates) fclose(y->dates);
+    int parts_ok = y->parts && !fclose(y->parts);
+    y->parts = NULL;
     if (total > 0) {
         snprintf(path, sizeof path, "%s/soundcloud.list", dir);
+        if (!parts_ok) remove(ppath);                 /* no parts rather than another list's: the reader splits names */
         rename(tmp, path);
         rename(dtmp, dpath);
-    } else { remove(tmp); remove(dtmp); }
+        if (parts_ok) rename(ptmp, ppath);
+    } else { remove(tmp); remove(dtmp); remove(ptmp); }
 
     snprintf(path, sizeof path, "%s/covers", dir);
     mkdir(path, 0777);
@@ -350,11 +365,26 @@ static int sync_run(const char *dir) {
 done:
     if (in) fclose(in);
     if (y && y->list) fclose(y->list);
+    if (y && y->parts) fclose(y->parts);
     http_keep_close(&keep);
     if (y) { free(y->seen); free(y->art); }
     free(y);
     free(json);
     return total;
+}
+
+void sc_parts(const char *name, const char *parts, char *artist, size_t acap, char *title, size_t tcap) {
+    const char *tab = parts ? strchr(parts, '\t') : NULL, *dash = strstr(name, " - ");
+    if (tab && tab[1]) {
+        snprintf(artist, acap, "%.*s", (int)(tab - parts), parts);
+        snprintf(title, tcap, "%.*s", (int)strcspn(tab + 1, "\r\n"), tab + 1);
+    } else if (dash) {
+        snprintf(artist, acap, "%.*s", (int)(dash - name), name);
+        snprintf(title, tcap, "%s", dash + 3);
+    } else {
+        snprintf(artist, acap, "%s", "");
+        snprintf(title, tcap, "%s", name);
+    }
 }
 
 /* Two syncs at once would write the same temporary files: the second one returns at once. */

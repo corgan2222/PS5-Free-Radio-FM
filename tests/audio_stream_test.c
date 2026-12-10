@@ -1,6 +1,6 @@
 // The stream reader's parts without network: ICY metadata taken out of the audio across any chunk boundary, the
-// StreamTitle with quotes and semicolons, header lines, the byte ring's wrap-around and back-pressure, and the MP3
-// length estimate.
+// StreamTitle with quotes and semicolons, header lines, the byte ring's wrap-around and back-pressure, the MP3
+// length estimate, and what seeking computes without a stream.
 //   cc -fsanitize=address,undefined -Isrc/player -o audio_stream_test tests/audio_stream_test.c src/player/as_core.c -lpthread
 //   ./audio_stream_test
 #include <assert.h>
@@ -217,7 +217,56 @@ static void test_local_names(void) {
     assert(!url_host_is_local("http:///x"));
 }
 
+/* Seeking: the byte offset of a position, the Jellyfin start address, the HLS segment, the command's parsing. */
+static void test_seek(void) {
+    /* 128 kbit/s: 16000 bytes a second behind a 417-byte tag */
+    assert(mp3_byte_at(417, 417 + 16000 * 600, 600000, 0) == 417);
+    assert(mp3_byte_at(417, 417 + 16000 * 600, 600000, 10000) == 417 + 160000);
+    assert(mp3_byte_at(417, 417 + 16000 * 600, 600000, 599000) == 417 + 16000 * 599);
+    assert(mp3_byte_at(417, 417 + 16000 * 600, 600000, 700000) == 417 + 16000 * 600);   /* past the end: the end */
+    assert(mp3_byte_at(0, 9600000, 0, 5000) == 0 && mp3_byte_at(100, 50, 1000, 500) == 100);   /* no length, no audio */
+    assert(mp3_byte_at(0, 4000000000ULL * 2, 36000000, 18000000) == 4000000000ULL);   /* 8 GB, ten hours: no overflow */
+
+    char u[300];
+    const char *jf = "http://jf:8096/Audio/0a1b/stream.mp3?api_key=k&audioCodec=mp3&audioBitRate=320000";
+    assert(jf_is_stream(jf) && !jf_is_stream("http://nas/Audio/x.mp3") && !jf_is_stream("http://web/stream.mp3?x=1"));
+    assert(jf_url_at(jf, 95500, u, sizeof u) == 0);
+    assert(!strcmp(u, "http://jf:8096/Audio/0a1b/stream.mp3?api_key=k&audioCodec=mp3&audioBitRate=320000&startTimeTicks=955000000"));
+    char again[300];                                        /* a second seek replaces the first one's start */
+    assert(jf_url_at(u, 10000, again, sizeof again) == 0);
+    assert(!strcmp(again, "http://jf:8096/Audio/0a1b/stream.mp3?api_key=k&audioCodec=mp3&audioBitRate=320000&startTimeTicks=100000000"));
+    assert(jf_url_at("http://jf/Audio/1/stream?startTimeTicks=5&api_key=k", 0, u, sizeof u) == 0 &&
+           !strcmp(u, "http://jf/Audio/1/stream?api_key=k&startTimeTicks=0"));
+    assert(jf_url_at("http://jf/Audio/1/stream?api_key=k&StartTimeTicks=5", 1, u, sizeof u) == 0 &&
+           !strcmp(u, "http://jf/Audio/1/stream?api_key=k&startTimeTicks=10000"));
+    assert(jf_url_at("http://jf/Audio/1/stream", 1000, u, sizeof u) == 0 && !strcmp(u, "http://jf/Audio/1/stream?startTimeTicks=10000000"));
+    assert(jf_url_at(jf, 1000, u, 40) == -1);
+
+    const float seg[4] = { 10.0f, 10.0f, 9.5f, 4.0f };
+    long at = -1;
+    assert(hls_segment_at(seg, 4, 0, &at) == 0 && at == 0);
+    assert(hls_segment_at(seg, 4, 9999, &at) == 0 && at == 0);
+    assert(hls_segment_at(seg, 4, 10000, &at) == 1 && at == 10000);
+    assert(hls_segment_at(seg, 4, 29400, &at) == 2 && at == 20000);
+    assert(hls_segment_at(seg, 4, 29500, &at) == 3 && at == 29500);
+    assert(hls_segment_at(seg, 4, 33500, &at) == -1 && at == 33500);
+    assert(hls_segment_at(seg, 0, 0, &at) == -1);
+
+    long t = -1;
+    assert(seek_target_ms("+10", 5000, 200000, &t) && t == 15000);
+    assert(seek_target_ms("-10", 5000, 200000, &t) && t == 0);      /* not before the start */
+    assert(seek_target_ms("+10", 195000, 200000, &t) && t == 200000);   /* not past the end */
+    assert(seek_target_ms("=95", 5000, 200000, &t) && t == 95000);
+    assert(seek_target_ms(" =0", 5000, 200000, &t) && t == 0);
+    assert(seek_target_ms("=999", 5000, 200000, &t) && t == 200000);
+    assert(!seek_target_ms("10", 5000, 200000, &t) && !seek_target_ms("+", 5000, 200000, &t));
+    assert(!seek_target_ms("+1x", 5000, 200000, &t) && !seek_target_ms("", 5000, 200000, &t));
+    assert(!seek_target_ms("+10", 5000, 0, &t));                     /* no length: nothing to seek in */
+    assert(!seek_target_ms("+99999999999", 5000, 200000, &t));
+}
+
 int main(void) {
+    test_seek();
     test_icy();
     test_titles();
     test_headers();

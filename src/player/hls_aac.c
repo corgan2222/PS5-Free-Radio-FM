@@ -13,6 +13,7 @@
 #include "fmp4.h"
 #include "hls_aac.h"
 #include "audio_stream.h"
+#include "as_core.h"
 
 #define LIST_MAX (8u << 20)
 #define SEG_MAX (8u << 20)
@@ -21,6 +22,10 @@
 struct hls {
     char *list;                 /* the playlist text; segment addresses point into it */
     char **seg; int nseg;
+    float *dur;                 /* each segment's length in seconds (#EXTINF) */
+    int first;                  /* the segment the thread starts with */
+    long skip_ms;               /* audio at the start of that segment before the position asked for */
+    uint64_t skip;              /* the same in frames, still to be dropped */
     char *map;                  /* init segment address */
     void *http;                 /* kept connection */
     NeAACDecHandle dec;
@@ -41,6 +46,10 @@ static int on_sample(void *ud, const uint8_t *data, uint32_t size) {
     int16_t *pcm = NeAACDecDecode(h->dec, &info, (unsigned char *)data, size);
     if (info.error || !pcm || !info.samples || !info.channels) return 0;   /* a broken frame: skip it */
     uint32_t frames = (uint32_t)(info.samples / info.channels), done = 0;
+    if (h->skip) {                                  /* before the position asked for: dropped */
+        done = h->skip < frames ? (uint32_t)h->skip : frames;
+        h->skip -= done;
+    }
     while (done < frames) {
         pthread_mutex_lock(&h->mx);
         uint32_t room = RING_FRAMES - 1 - ring_have(h), k = frames - done < room ? frames - done : room;
@@ -68,9 +77,10 @@ static void *hls_thread(void *arg) {
     if (!alen || NeAACDecInit2(h->dec, (unsigned char *)asc, (unsigned long)alen, &rate, &ch) < 0 || !rate || !ch) goto out;
     h->rate = (unsigned)rate;
     h->ch = ch > 2 ? 2 : ch;
+    h->skip = (uint64_t)h->skip_ms * h->rate / 1000;
     if (!(h->ring = malloc((size_t)RING_FRAMES * h->ch * sizeof(int16_t)))) goto out;
     h->ready = 1;
-    for (int i = 0; i < h->nseg && h->alive; i++) {
+    for (int i = h->first; i < h->nseg && h->alive; i++) {
         long st = http_fetch_while(&h->http, &h->alive, h->seg[i], (char *)h->buf, SEG_MAX, &n);
         if (st != 200) st = http_fetch_while(&h->http, &h->alive, h->seg[i], (char *)h->buf, SEG_MAX, &n);   /* once more */
         if (st != 200) break;
@@ -95,11 +105,11 @@ void hls_close(hls_t *h) {
     http_keep_close(&h->http);
     pthread_mutex_destroy(&h->mx);
     pthread_cond_destroy(&h->cv);
-    free(h->ring); free(h->buf); free(h->seg); free(h->list);
+    free(h->ring); free(h->buf); free(h->seg); free(h->dur); free(h->list);
     free(h);
 }
 
-hls_t *hls_open(const char *m3u8, unsigned *rate, unsigned *ch) {
+hls_t *hls_open(const char *m3u8, long start_ms, unsigned *rate, unsigned *ch, long *at_ms) {
     hls_t *h = calloc(1, sizeof *h);
     if (!h) return NULL;
     pthread_mutex_init(&h->mx, NULL);
@@ -112,6 +122,7 @@ hls_t *hls_open(const char *m3u8, unsigned *rate, unsigned *ch) {
         return NULL;
     }
     int cap = 0;
+    float next_dur = 0;
     for (char *l = h->list, *e; l && *l; l = e) {
         e = strchr(l, '\n');
         if (e) *e++ = 0;
@@ -121,17 +132,26 @@ hls_t *hls_open(const char *m3u8, unsigned *rate, unsigned *ch) {
             h->map = l + 16;
             char *q = strchr(h->map, '"');
             if (q) *q = 0;
+        } else if (!strncmp(l, "#EXTINF:", 8)) {
+            next_dur = strtof(l + 8, NULL);
         } else if (!strncmp(l, "http", 4)) {
             if (h->nseg == cap) {
                 cap = cap ? cap * 2 : 256;
                 char **s = realloc(h->seg, (size_t)cap * sizeof *s);
-                if (!s) break;
-                h->seg = s;
+                if (s) h->seg = s;
+                float *d = s ? realloc(h->dur, (size_t)cap * sizeof *d) : NULL;
+                if (!d) break;
+                h->dur = d;
             }
+            h->dur[h->nseg] = next_dur;
             h->seg[h->nseg++] = l;
+            next_dur = 0;
         }
     }
     h->dec = NeAACDecOpen();
+    long seg_ms = 0;
+    if (start_ms > 0 && (h->first = hls_segment_at(h->dur, h->nseg, start_ms, &seg_ms)) < 0) h->nseg = 0;   /* past the end */
+    h->skip_ms = start_ms > 0 ? start_ms - seg_ms : 0;
     if (!h->nseg || !h->dec) { hls_close(h); return NULL; }
     NeAACDecConfigurationPtr cfg = NeAACDecGetCurrentConfiguration(h->dec);
     cfg->outputFormat = FAAD_FMT_16BIT;
@@ -151,6 +171,7 @@ hls_t *hls_open(const char *m3u8, unsigned *rate, unsigned *ch) {
     if (!h->ready) { hls_close(h); return NULL; }
     *rate = h->rate;
     *ch = h->ch;
+    *at_ms = start_ms > 0 ? start_ms : 0;
     return h;
 }
 
