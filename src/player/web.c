@@ -11,6 +11,8 @@
 //                         and nothing is saved when it does not play: 422 {"error":"Name: reason"}
 //   POST /api/icon        body = station name, newline, address of a PNG or JPEG: the PS5 fetches it as that
 //                         station's picture; 422 when it could not
+//   POST /api/iconpng     body = station name, newline, a PNG in base64 (at most 48 KB): stored as that station's
+//                         picture (the page draws one where a station has none)
 //   POST /api/soundcloud  body = soundcloud.txt, one profile address per line
 //   POST /api/sync        lists the SoundCloud profiles again (in the background)
 //   POST /api/cmd         body = one control command (next, prev, pause, resume, vol N, mode x, play N, cat N)
@@ -253,6 +255,24 @@ static int new_station_fails(const char *body, char *err, size_t cap) {
     return bad;
 }
 
+/* Base64 into `out`. Returns the number of bytes, -1 when they do not fit. Signs outside the alphabet are skipped. */
+static int unbase64(const char *in, unsigned char *out, size_t cap) {
+    static const char abc[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    unsigned acc = 0;
+    int bits = 0;
+    size_t n = 0;
+    for (; *in && *in != '='; in++) {
+        const char *at = strchr(abc, *in);
+        if (!at) continue;
+        acc = acc << 6 | (unsigned)(at - abc);
+        if ((bits += 6) < 8) continue;
+        bits -= 8;
+        if (n >= cap) return -1;
+        out[n++] = (unsigned char)(acc >> bits);
+    }
+    return (int)n;
+}
+
 static int cmd_allowed(const char *c) {
     static const char *const ok[] = { "next", "prev", "pause", "resume", "vol ", "mode ", "play ", "cat ", "goto ", "rescan", "foot ", "notify ", "fvol ", NULL };
     for (int i = 0; ok[i]; i++)
@@ -373,6 +393,25 @@ static void serve(int c) {
         if (!url || !web_fetch_icon) reply(c, "400 Bad Request", "text/plain", "name and address expected", 25);
         else if (web_fetch_icon(body, url)) reply(c, "422 Unprocessable Content", "application/json", "{}", 2);
         else reply(c, "200 OK", "application/json", "{}", 2);
+    } else if (post && !strcmp(path, "/api/iconpng")) {
+        static unsigned char png[49152];
+        char *data = strchr(body, '\n'), p[700];
+        int len = -1;
+        if (data) { *data++ = 0; body[strcspn(body, "\r")] = 0; len = unbase64(data, png, sizeof png); }
+        if (len < 8 || memcmp(png, "\x89PNG", 4) || !body[0] || body[0] == '.' || strlen(body) > 120) {
+            reply(c, "400 Bad Request", "text/plain", "name and PNG expected", 21);
+        } else {
+            for (char *s = body; *s; s++)                /* the name as a file name, as everywhere */
+                if (*s == '/' || *s == '\\' || *s == ':' || *s == '*' || *s == '?' || *s == '"' || *s == '<' || *s == '>' || *s == '|') *s = '_';
+            snprintf(p, sizeof p, "%s/icons", g_dir);
+            mkdir(p, 0755);
+            snprintf(p, sizeof p, "%s/icons/%s.png", g_dir, body);
+            FILE *f = fopen(p, "wb");
+            int ok = f && fwrite(png, 1, (size_t)len, f) == (size_t)len;
+            if (f) fclose(f);
+            chmod(p, 0644);                              /* the system UI reads it for its messages */
+            reply(c, ok ? "200 OK" : "500 Internal Server Error", "application/json", "{}", 2);
+        }
     } else if (post && !strcmp(path, "/api/soundcloud")) {
         int rc = save_lines("soundcloud.txt", body, keep_profile);
         reply(c, rc ? "500 Internal Server Error" : "200 OK", "application/json", "{}", 2);

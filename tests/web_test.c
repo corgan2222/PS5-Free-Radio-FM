@@ -119,6 +119,11 @@ int main(int argc, char **argv) {
     assert(http(port, "GET", "/icon?n=1", "", out, sizeof out) == 200 && strstr(out, "image/jpeg") && strstr(out, "ICONDATA"));
     assert(http(port, "GET", "/icon?n=0", "", out, sizeof out) == 404);       /* a station without a picture */
     assert(http(port, "GET", "/icon?n=9", "", out, sizeof out) == 404);       /* no such station */
+    /* a picture drawn by the page: base64 in, the PNG out; anything else is refused */
+    assert(http(port, "POST", "/api/iconpng", "DLF\niVBORw0KGgp4eA==", out, sizeof out) == 200);
+    assert(http(port, "GET", "/icon?n=0", "", out, sizeof out) == 200 && strstr(out, "image/png") && strstr(out, "PNG\r\n\x1a\nxx"));
+    assert(http(port, "POST", "/api/iconpng", "DLF\naGVsbG8gd29ybGQ=", out, sizeof out) == 400);   /* not a PNG */
+    assert(http(port, "POST", "/api/iconpng", "only a name", out, sizeof out) == 400);
     assert(http(port, "GET", "/api/state", "", out, sizeof out) == 200);
     assert(strstr(out, "{\"version\":\"0."));
     assert(strstr(out, "\"now\":\"He said \\\"hi\\\" \\\\ there\""));           /* quotes and backslash escaped */

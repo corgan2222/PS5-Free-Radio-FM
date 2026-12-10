@@ -77,7 +77,7 @@
   li .name { flex: 1; min-width: 0; }
   li .name b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   li .name small { display: block; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .genre { font-size: 12px; color: var(--night); background: var(--teal); border-radius: 999px; padding: 2px 10px; font-weight: 700; flex: none; }
+  .genre { font-size: 12px; color: var(--night); background: var(--teal); /* its genre's colour is set per station */ border-radius: 999px; padding: 2px 10px; font-weight: 700; flex: none; }
   .add { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
   .add .url { grid-column: 1 / -1; }
   .add button { grid-column: 1 / -1; }
@@ -100,6 +100,10 @@
   .bars i { width: 5px; border-radius: 2px; background: var(--orange); height: 60%; }
   .bars i:nth-child(2) { background: var(--sun); height: 100%; }
   .find { width: 100%; margin-bottom: 10px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+  .tabs button { flex: 1; font-size: 17px; padding: 11px 16px; }
+  .tabs button[aria-selected=true] { background: var(--pink); border-color: var(--pink); color: var(--night); }
+  [hidden] { display: none !important; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
   .chips button { padding: 5px 12px; font-size: 13px; }
   .chips button.on { background: var(--sun); border-color: var(--sun); color: var(--night); }
@@ -158,15 +162,26 @@
       you open the menu (L1 + R1 + right) or start something here. L3 + D-pad down pauses anywhere.</p>
   </section>
 
-  <section class="card" id="c-tracks">
-    <h2>SoundCloud tracks</h2>
+  <section class="card" id="library">
+    <div class="tabs" role="tablist" aria-label="What to play">
+      <button role="tab" id="tab-sc" aria-controls="c-tracks" aria-selected="true">SoundCloud</button>
+      <button role="tab" id="tab-st" aria-controls="c-stations" aria-selected="false">Internet radio</button>
+    </div>
+    <div id="c-tracks" role="tabpanel" aria-labelledby="tab-sc">
     <input type="text" class="find" id="find" placeholder="Search your tracks" aria-label="Search tracks">
     <ul class="tracks" id="tracks"></ul>
     <div class="sub" id="t-count"></div>
-  </section>
-
-  <section class="card" id="c-stations">
-    <h2>Stations</h2>
+    <h2 style="margin-top:22px">Profiles</h2>
+    <ul id="profiles"></ul>
+    <form class="add" id="addprofile">
+      <input type="url" class="url" id="p-url" placeholder="https://soundcloud.com/your-name" aria-label="SoundCloud profile address" required>
+      <button class="go" type="submit">Add profile</button>
+    </form>
+    <p class="note">Tracks, reposts and playlists of a profile show up in the SoundCloud category after the next sync.</p>
+    <div class="row"><button id="sync">Sync now</button><span class="sub" id="sc-count"></span></div>
+    <div class="msg" id="p-msg" role="status"></div>
+    </div>
+    <div id="c-stations" role="tabpanel" aria-labelledby="tab-st" hidden>
     <ul id="stations"></ul>
     <h2 style="margin-top:22px">Browse stations</h2>
     <form class="add" id="findstation">
@@ -192,18 +207,7 @@
       <button class="go" type="submit">Add station</button>
     </form>
     <div class="msg" id="s-msg" role="status"></div>
-  </section>
-
-  <section class="card">
-    <h2>SoundCloud</h2>
-    <ul id="profiles"></ul>
-    <form class="add" id="addprofile">
-      <input type="url" class="url" id="p-url" placeholder="https://soundcloud.com/your-name" aria-label="SoundCloud profile address" required>
-      <button class="go" type="submit">Add profile</button>
-    </form>
-    <p class="note">Tracks, reposts and playlists of a profile show up in the SoundCloud category after the next sync.</p>
-    <div class="row"><button id="sync">Sync now</button><span class="sub" id="sc-count"></span></div>
-    <div class="msg" id="p-msg" role="status"></div>
+    </div>
   </section>
 </div>
 
@@ -250,6 +254,37 @@ function load() {
     }).catch(function () {});
   }).then(render);
 }
+/* The two tabs of the library card. */
+var shownLive = null;
+function setTab(t) {
+  var st = t === "st";
+  $("c-stations").hidden = !st; $("c-tracks").hidden = st;
+  $("tab-st").setAttribute("aria-selected", st ? "true" : "false"); $("tab-sc").setAttribute("aria-selected", st ? "false" : "true");
+}
+/* A station without a picture gets one: its initials on the colour of its genre. The same colour marks the genre. */
+function genreColor(g) {
+  if (!g) return "#2de2e6";
+  for (var h = 0, i = 0, t = g.toLowerCase(); i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) >>> 0;
+  return "hsl(" + h % 360 + ", 72%, 58%)";
+}
+function initials(name) {
+  var w = name.replace(/[^0-9A-Za-zÀ-�]+/g, " ").trim().split(/\s+/);
+  return ((w[0] || "?").charAt(0) + (w[1] ? w[1].charAt(0) : (w[0] || "").charAt(1))).toUpperCase();
+}
+function makeIcon(name, genre) {
+  var c = document.createElement("canvas"); c.width = c.height = 128;
+  var x = c.getContext("2d");
+  x.fillStyle = genreColor(genre); x.fillRect(0, 0, 128, 128);
+  x.fillStyle = "#140a26"; x.font = "900 58px 'Segoe UI', system-ui, sans-serif"; x.textAlign = "center"; x.textBaseline = "middle";
+  x.fillText(initials(name), 64, 68);
+  return c.toDataURL("image/png");
+}
+var iconSent = {};
+function sendIcon(name, genre) {                              /* to the PS5, once per station and page */
+  if (demo || iconSent[name]) return Promise.resolve();
+  iconSent[name] = 1;
+  return api("/api/iconpng", name + "\n" + makeIcon(name, genre).split(",")[1]).catch(function () {});
+}
 function drawTracks() {
   var ul = $("tracks"), q = $("find").value.trim().toLowerCase(), shown = 0;
   ul.textContent = "";
@@ -292,8 +327,7 @@ function render() {
     $("p-bar").max = state.dur; $("p-bar").value = Math.min(state.elapsed, state.dur);
     $("p-at").textContent = clock(state.elapsed); $("p-len").textContent = clock(state.dur);
   }
-  var cs = $("c-stations"), ct = $("c-tracks");       /* the card of what plays comes first */
-  if (live !== (cs.nextElementSibling === ct)) { if (live) ct.before(cs); else cs.before(ct); }
+  if (live !== shownLive) { shownLive = live; setTab(live ? "st" : "sc"); }   /* the tab of what plays, when that changes */
   $("nowcard").classList.toggle("paused", !!state.paused);
   if (document.activeElement !== $("vol")) $("vol").value = state.vol;
   if (document.activeElement !== $("fvol")) $("fvol").value = state.fvol;
@@ -307,12 +341,14 @@ function render() {
   state.stations.forEach(function (s, i) {
     var li = el("li"), name = el("div", "name");
     var box = el("div", "artbox"), img = el("img", "art"); img.alt = ""; img.loading = "lazy";
-    img.onerror = function () { img.removeAttribute("src"); };
-    if (!demo) img.src = "/icon?n=" + i; else if (s.icon) img.src = s.icon;   /* without a PS5: straight from the directory */
+    img.onerror = function () {                               /* none on the PS5: make one, show it, and send it there */
+      img.onerror = null; img.src = makeIcon(s.name, s.genre); sendIcon(s.name, s.genre);
+    };
+    if (!demo) img.src = "/icon?n=" + i; else img.src = s.icon || makeIcon(s.name, s.genre);   /* without a PS5: from the directory */
     box.appendChild(img); li.appendChild(box);
     name.appendChild(el("b", null, s.name)); name.appendChild(el("small", null, s.url));
     li.appendChild(name);
-    if (s.genre) li.appendChild(el("span", "genre", s.genre));
+    if (s.genre) { var chip = el("span", "genre", s.genre); chip.style.background = genreColor(s.genre); li.appendChild(chip); }
     if (state.folder === i + 1) li.style.boxShadow = "inset 4px 0 0 var(--pink)";
     var go = el("button", "icon", "▶"); go.setAttribute("aria-label", "Play " + s.name);
     go.onclick = function () { cmd("goto " + (i + 1) + " 0"); };
@@ -388,7 +424,9 @@ function foundRow(st) {
   if (!name) return null;
   var genre = clean((st.tags || "").split(",")[0] || "").slice(0, 20);
   var li = el("li"), box = el("div", "artbox"), img = el("img", "art"); img.alt = ""; img.loading = "lazy";
-  if (/^https?:\/\//i.test(st.favicon || "")) { img.src = st.favicon; img.onerror = function () { img.removeAttribute("src"); }; }
+  var fav = /^https?:\/\//i.test(st.favicon || "");
+  img.onerror = function () { img.onerror = null; fav = false; img.src = makeIcon(name, genre); };   /* no usable logo: a made one */
+  img.src = fav ? st.favicon : makeIcon(name, genre);
   box.appendChild(img);
   var info = [genre, st.countrycode, st.bitrate ? st.bitrate + " kbit/s" : ""].filter(Boolean).join(" · ");
   var nm = el("div", "name"); nm.appendChild(el("b", null, name)); nm.appendChild(el("small", null, info));
@@ -398,11 +436,12 @@ function foundRow(st) {
   var add = el("button", "go", have ? "Added" : "Add"); add.setAttribute("aria-label", "Add " + name); add.disabled = have;
   add.onclick = function () {
     add.disabled = true;
-    state.stations.push({ name: name, genre: genre, url: addr, icon: img.hasAttribute("src") ? st.favicon : "" });
+    state.stations.push({ name: name, genre: genre, url: addr, icon: fav ? st.favicon : "" });
     saveStations("Added " + name, true, name);
-    if (img.hasAttribute("src")) api("/api/icon", name + "\n" + st.favicon).then(function () {
-      $("stations").dataset.sig = ""; render();               /* the PS5 has it now: show it in the list */
-    }).catch(function () {});                                 /* not a PNG or JPEG, or not reachable: no picture */
+    /* its logo, when the PS5 can fetch and use it (PNG or JPEG); else the made picture */
+    (fav ? api("/api/icon", name + "\n" + st.favicon) : Promise.reject()).catch(function () { return sendIcon(name, genre); }).then(function () {
+      $("stations").dataset.sig = ""; render();               /* the PS5 has a picture now: show it in the list */
+    });
   };
   li.appendChild(box); li.appendChild(nm); li.appendChild(hear); li.appendChild(add);
   return li;
@@ -434,6 +473,8 @@ $("findstation").onsubmit = function (ev) {
   browse(false);
 };
 $("f-more").onclick = function () { browse(true); };
+$("tab-sc").onclick = function () { setTab("sc"); };
+$("tab-st").onclick = function () { setTab("st"); };
 $("f-country").onchange = function () { find.q = $("f-q").value.trim(); find.country = $("f-country").value; browse(false); };
 $("addprofile").onsubmit = function (ev) {
   ev.preventDefault();
