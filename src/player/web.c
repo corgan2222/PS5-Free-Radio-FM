@@ -3,7 +3,7 @@
 // folder or through the player's own control port (UDP 127.0.0.1:9181), so it shares no state with the player.
 //   GET  /                the page (<dir>/web/index.html)
 //   GET  /api/state       {"version","audible" (somebody hears it),"now","paused","vol","mode","folder","pos","tracks","stations":[{name,genre,url}],"profiles":[...]}
-//   GET  /api/music       ["Name", ...]: the MP3 files of the music folders, in the player's order
+//   GET  /api/music       [["Name","Folder"], ...]: the MP3 files of the music folders, in the player's order
 //   POST /api/net/<op>    the network browser: hosts | shares | dirs | sources | add | del | scan, input as lines
 //   GET  /api/tracks      ["Artist - Title", ...]: the SoundCloud list, in order
 //   GET  /api/dates       ["2025-11-30", ...]: the day each of them was published, "" where unknown
@@ -163,7 +163,7 @@ static int music_entry(int n, char *name, size_t cap) {
     FILE *f = fopen(path, "r");
     for (int i = 0; f && fgets(line, sizeof line, f); i++) {
         if (i != n) continue;
-        line[strcspn(line, "\r\n")] = 0;
+        line[strcspn(line, "\t\r\n")] = 0;
         snprintf(name, cap, "%s", line);
         found = 1;
         break;
@@ -196,8 +196,14 @@ static size_t music_json(char *out, size_t cap) {
     out[o++] = '[';
     while (f && fgets(line, sizeof line, f) && o + 800 < cap) {
         line[strcspn(line, "\r\n")] = 0;
+        char *dir = strchr(line, '\t');                      /* a line: the name, a tab, the folder */
+        if (dir) *dir++ = 0;
         if (n++) out[o++] = ',';
+        out[o++] = '[';
         o = web_json_str(out, o, cap, line);
+        out[o++] = ',';
+        o = web_json_str(out, o, cap, dir ? dir : "");
+        out[o++] = ']';
     }
     if (f) fclose(f);
     out[o++] = ']';
@@ -389,17 +395,19 @@ static void serve(int c) {
     } else if (!post && (!strncmp(path, "/cover?n=", 9) || !strncmp(path, "/cover?m=", 9))) {   /* n: a SoundCloud track, m: a music entry */
         char name[256], p[700];
         size_t len = 0;
+        int png = 0;
         FILE *pic = NULL;
         if (path[7] == 'm' ? music_entry(atoi(path + 9), name, sizeof name) : track_name(atoi(path + 9), name, sizeof name)) {
             for (char *s = name; *s; s++)                /* the same replacements as when the picture was stored */
                 if (*s == '/' || *s == '\\' || *s == ':' || *s == '*' || *s == '?' || *s == '"' || *s == '<' || *s == '>' || *s == '|') *s = '_';
-            snprintf(p, sizeof p, "%s/%s/%s.jpg", g_dir, path[7] == 'm' ? "mcovers" : "covers", name);
             struct stat st;
+            snprintf(p, sizeof p, "%s/%s/%s.jpg", g_dir, path[7] == 'm' ? "mcovers" : "covers", name);
+            if (stat(p, &st) && path[7] == 'm') { snprintf(p, sizeof p, "%s/mcovers/%s.png", g_dir, name); png = 1; }
             if (!stat(p, &st) && st.st_size > 0 && (pic = fopen(p, "rb"))) len = (size_t)st.st_size;
         }
         if (len) {
             char h[200];
-            int n = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: %zu\r\nCache-Control: max-age=86400\r\nConnection: close\r\n\r\n", len);
+            int n = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Type: image/%s\r\nContent-Length: %zu\r\nCache-Control: max-age=86400\r\nConnection: close\r\n\r\n", png ? "png" : "jpeg", len);
             send(c, h, (size_t)n, 0);
             for (size_t got; (got = fread(out, 1, sizeof out, pic)) > 0;) {   /* a folder's picture may be larger than the buffer */
                 size_t o = 0;

@@ -14,6 +14,9 @@ extern long (*netfs_http_get)(const char *url, char *out, size_t cap);
 /* For the pictures of a web folder: a file's first bytes, see vr_http_bytes. */
 extern long (*netfs_http_bytes)(const char *url, char *out, size_t cap, size_t *len, int tag_only);
 
+/* Optional: stores a picture as `base`.jpg or `base`.png and returns 1. Without it the bytes go to `base`.jpg as they are. */
+extern int (*netfs_art_store)(const char *base, const unsigned char *data, unsigned long len);
+
 void netfs_init(const char *data_dir);
 
 /* Each writes JSON into `out` and returns its length. On failure the JSON is {"error":"..."} and the length is negative. */

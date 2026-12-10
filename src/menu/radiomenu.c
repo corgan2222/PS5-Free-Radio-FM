@@ -376,6 +376,7 @@ static void draw(void) {
         text(t, 104, y + 9, 23, sel ? INK : DIM, 255);
         if (g_v.tab == 2) snprintf(t, sizeof t, "%s", g_v.sub[i]);
         else if (g_v.tab == 1) snprintf(t, sizeof t, "%s", g_v.sub[i][0] ? g_v.sub[i] : "Station");
+        else if (g_v.tab == 3 && g_v.sub[i][0]) snprintf(t, sizeof t, "%s", g_v.sub[i]);
         else snprintf(t, sizeof t, "%d", idx + 1);
         text(t, 104, y + 40, 16, playing ? SUN : DIM, playing ? 255 : 150);
         if (playing) for (int k = 0; k < 3; k++) rrect(W - 62 + k * 10, y + 22 + (k == 1 ? 0 : 10), 6, k == 1 ? 26 : 16, 2, k == 1 ? SUN : ORANGE, 255);
@@ -799,6 +800,8 @@ static int refresh(int force_list) {
                 nl = strchr(line, '\n');
                 snprintf(g_v.names[g_v.nnames], 256, "%.*s", nl ? (int)(nl - line) : 255, line);
                 g_v.sub[g_v.nnames][0] = 0;
+                char *tab = strchr(g_v.names[g_v.nnames], '\t');   /* a music entry: its folder after a tab */
+                if (tab) { *tab = 0; snprintf(g_v.sub[g_v.nnames], 48, "%s", tab + 1); }
             }
         }
         if (g_v.sel >= g_v.total) g_v.sel = g_v.total ? g_v.total - 1 : 0;

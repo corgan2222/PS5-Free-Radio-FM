@@ -108,6 +108,7 @@ static void file_name(char *out, size_t cap, const char *name);
 static void music_art_link(void);
 /* For the web page: the music folder's names, one per line, in this player's order. */
 static void music_list_write(void);
+static void folder_of(const char *e, char *out, size_t cap);
 static void add_entry(const char *line) { if (g_nt < MAX_TRACKS) g_tracks[g_nt++] = strdup(line); }
 static void load_list(void) {
     char l[768], path[256];
@@ -195,7 +196,8 @@ static int folder_art(const char *dir, char *out, size_t cap) {
    folder's (the drive knows no links). The wheel, the menu and the web page look for a music entry's picture there,
    by name. A picture that is there stays; deleting it makes the next start fetch it again. */
 static void music_art_link(void) {
-    char dir[700] = "", art[700] = "", nm[256], safe[256], link[700];
+    enum { ART_MAX = 4 * 1024 * 1024 };
+    char dir[700] = "", art[700] = "", nm[256], safe[256], base[700], file[720];
     int has = 0;
     for (int k = 0; k < g_f[g_music].n; k++) {
         const char *e = g_tracks[g_f[g_music].first + k], *slash = strrchr(e, '/');
@@ -207,30 +209,51 @@ static void music_art_link(void) {
         }
         name_of(e, nm, sizeof nm);
         file_name(safe, sizeof safe, nm);
-        snprintf(link, sizeof link, DATA "/mcovers/%s.jpg", safe);
-        if (!stat(link, &st) && st.st_size > 0) continue;
-        uint8_t head[10], *tag = NULL;
+        snprintf(base, sizeof base, DATA "/mcovers/%s", safe);
+        snprintf(file, sizeof file, "%s.jpg", base);
+        if (!stat(file, &st) && st.st_size > 0) continue;
+        snprintf(file, sizeof file, "%s.png", base);
+        if (!stat(file, &st) && st.st_size > 0) continue;
+        uint8_t head[10], *buf = NULL;
         const uint8_t *img;
         size_t need = 0, len = 0;
-        FILE *in = fopen(e, "rb"), *o = NULL;
-        if (in && fread(head, 1, 10, in) == 10 && (need = id3_tag_size(head)) && need <= ID3_TAG_MAX && (tag = malloc(need))) {
-            memcpy(tag, head, 10);
-            if (fread(tag + 10, 1, need - 10, in) == need - 10 && id3_picture(tag, need, &img, &len) && (o = fopen(link, "wb"))) fwrite(img, 1, len, o);
+        int done = 0;
+        FILE *in = fopen(e, "rb");
+        if (in && fread(head, 1, 10, in) == 10 && (need = id3_tag_size(head)) && need <= ID3_TAG_MAX && (buf = malloc(need))) {
+            memcpy(buf, head, 10);
+            if (fread(buf + 10, 1, need - 10, in) == need - 10 && id3_picture(buf, need, &img, &len)) done = vip_pic_store(base, img, len);
         }
         if (in) fclose(in);
-        free(tag);
-        if (!o && has && (in = fopen(art, "rb")) && (o = fopen(link, "wb"))) {
-            static char buf[65536];
-            for (size_t got; (got = fread(buf, 1, sizeof buf, in)) > 0;) fwrite(buf, 1, got, o);
+        free(buf);
+        if (!done && has && (in = fopen(art, "rb"))) {
+            if ((buf = malloc(ART_MAX)) && (len = fread(buf, 1, ART_MAX, in)) > 0) vip_pic_store(base, buf, len);
+            fclose(in);
+            free(buf);
         }
-        if (o) fclose(o);
-        if (!o && in && has) fclose(in);
+    }
+}
+/* The folder an entry lies in, as the lists show it: the last part of its path. */
+static void folder_of(const char *e, char *out, size_t cap) {
+    const char *end = strrchr(e, '/'), *b = end;
+    out[0] = 0;
+    if (!end) return;
+    while (b > e && b[-1] != '/') b--;
+    snprintf(out, cap, "%.*s", (int)(end - b), b);
+    for (char *r = out, *w = out; !strncmp(e, "http", 4);) {   /* an address writes a blank as %20 */
+        unsigned v;
+        if (r[0] == '%' && r[1] && r[2] && sscanf(r + 1, "%2x", &v) == 1) { *w++ = (char)v; r += 3; }
+        else if (!(*w++ = *r++)) break;
     }
 }
 static void music_list_write(void) {
-    char nm[256];
-    FILE *f = fopen(DATA "/music.list", "w");
-    for (int k = 0; f && k < g_f[g_music].n; k++) { name_of(g_tracks[g_f[g_music].first + k], nm, sizeof nm); fprintf(f, "%s\n", nm); }
+    char nm[256], dir[64];
+    FILE *f = fopen(DATA "/music.list", "w");         /* a line: the name, a tab, the folder */
+    for (int k = 0; f && k < g_f[g_music].n; k++) {
+        const char *e = g_tracks[g_f[g_music].first + k];
+        name_of(e, nm, sizeof nm);
+        folder_of(e, dir, sizeof dir);
+        fprintf(f, "%s\t%s\n", nm, dir);
+    }
     if (f) fclose(f);
 }
 static int is_live(int f) { return f > 0 && f != g_music; }   /* a station; the other folders hold tracks */
@@ -327,7 +350,10 @@ static void set_pic(const char *entry) {
     file_name(name, sizeof name, entry);
     snprintf(path, sizeof path, g_fcur == g_music ? DATA "/mcovers/%s.jpg" : !is_live(g_fcur) ? DATA "/covers/%s.jpg" : DATA "/icons/%s.jpg", name);
     int ok = vip_pic_load(path, g_pic);
-    if (!ok && is_live(g_fcur)) { snprintf(path, sizeof path, DATA "/icons/%s.png", name); ok = vip_pic_load(path, g_pic); }
+    if (!ok && (is_live(g_fcur) || g_fcur == g_music)) {
+        snprintf(path, sizeof path, g_fcur == g_music ? DATA "/mcovers/%s.png" : DATA "/icons/%s.png", name);
+        ok = vip_pic_load(path, g_pic);
+    }
     if (!ok) vip_pic_default(g_pic);
     g_pic_ver++;
 }
@@ -341,8 +367,8 @@ static void send_note(void) {
     name_of(g_tracks[cur_index()], path, sizeof path);
     file_name(name, sizeof name, path);
     /* a track's cover, a station's own picture; the system UI knows /data as /user/data and must be able to read it */
-    static const char *const where[4] = { "covers/%s.jpg", "icons/%s.png", "icons/%s.jpg", "mcovers/%s.jpg" };
-    int from = g_fcur == g_music ? 3 : is_live(g_fcur) ? 1 : 0, to = g_fcur == g_music ? 4 : is_live(g_fcur) ? 3 : 1;
+    static const char *const where[5] = { "covers/%s.jpg", "icons/%s.png", "icons/%s.jpg", "mcovers/%s.jpg", "mcovers/%s.png" };
+    int from = g_fcur == g_music ? 3 : is_live(g_fcur) ? 1 : 0, to = g_fcur == g_music ? 5 : is_live(g_fcur) ? 3 : 1;
     for (int i = from; i < to && !icon[0]; i++) {
         char rel[300];
         snprintf(rel, sizeof rel, where[i], name);
@@ -525,10 +551,11 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         if (sscanf(c + 5, "%d %d", &f, &first) >= 1 && f >= 0 && f < g_nf) {
             if (first < 0) first = 0;
             m = snprintf(a, sizeof a, "%d %d", g_f[f].n, f == g_fcur ? g_f[f].pos : -1);
-            for (int k = first; k < g_f[f].n && k < first + 8 && m < (int)sizeof a - 260; k++) {
-                char nm[256];
+            for (int k = first; k < g_f[f].n && k < first + 8 && m < (int)sizeof a - 340; k++) {
+                char nm[256], dir[64] = "";
                 name_of(g_tracks[g_f[f].first + k], nm, sizeof nm);
-                m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", nm);
+                if (f == g_music) folder_of(g_tracks[g_f[f].first + k], dir, sizeof dir);   /* a music entry: its folder after a tab */
+                m += snprintf(a + m, sizeof a - (size_t)m, dir[0] ? "\n%s\t%s" : "\n%s", nm, dir);
             }
         }
     }
@@ -749,6 +776,7 @@ int main(void) {
     mkdir(DATA "/music", 0755);
     netfs_http_get = vr_http_get;
     netfs_http_bytes = vr_http_bytes;
+    netfs_art_store = vip_pic_store;
     netfs_init(DATA);
     mkdir("/data/gta6-fm", 0777);                 /* ps5-mvfg builds its fm_bridge only when this folder exists */
     struct sockaddr_in a;

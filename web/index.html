@@ -364,12 +364,13 @@ function setTab(t) {
 function drawMusic() {
   var ul = $("music");
   ul.textContent = "";
-  music.forEach(function (name, i) {
+  music.forEach(function (m, i) {
+    var name = m[0], dir = m[1];
     var li = el("li"); li.tabIndex = 0; li.setAttribute("role", "button"); li.dataset.i = i;
     var box = el("div", "artbox"), img = el("img", "art"); img.alt = ""; img.loading = "lazy";
     if (!demo) { img.src = "/cover?m=" + i; img.onerror = function () { img.removeAttribute("src"); }; }
-    box.appendChild(img); box.appendChild(el("span", "no", String(i + 1)));
-    var nm = el("div", "name"); nm.appendChild(el("b", null, name));
+    box.appendChild(img);
+    var nm = el("div", "name"); nm.appendChild(el("b", null, name)); nm.appendChild(el("small", "num", dir));
     li.appendChild(box); li.appendChild(nm);
     li.onclick = function () { state.folder = state.music; state.pos = i; markMusic(); cmd("goto " + state.music + " " + i); };
     li.onkeydown = function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); li.onclick(); } };

@@ -36,6 +36,7 @@ static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;   /* the sources and a 
 
 long (*netfs_http_get)(const char *url, char *out, size_t cap);
 long (*netfs_http_bytes)(const char *url, char *out, size_t cap, size_t *len, int tag_only);
+int (*netfs_art_store)(const char *base, const unsigned char *data, unsigned long len);
 
 // ---------------- small things ----------------
 static size_t jstr(char *out, size_t o, size_t cap, const char *s) {
@@ -85,7 +86,8 @@ static int art_rank(const char *name) {
     for (int k = 0; dot && want[k]; k++) if (strlen(want[k]) == (size_t)(dot - name) && !strncasecmp(name, want[k], strlen(want[k]))) return k;
     return 50;
 }
-/* Where the picture of the entry `url` is kept: named as the lists name the entry, without the signs a path cannot hold. */
+/* Where the picture of the entry `url` is kept, without the ending (.jpg or .png): named as the lists name the entry,
+   without the signs a path cannot hold. */
 static void art_path(const char *url, char *out, size_t cap) {
     char nm[256];
     music_name(url, nm, sizeof nm);
@@ -95,18 +97,23 @@ static void art_path(const char *url, char *out, size_t cap) {
         else if (!(*w++ = *r++)) break;
     }
     for (char *c = nm; *c; c++) if (strchr("/\\:*?\"<>|", *c)) *c = '_';
-    snprintf(out, cap, "%s/mcovers/%s.jpg", g_dir, nm);
+    snprintf(out, cap, "%s/mcovers/%s", g_dir, nm);
 }
 static int art_missing(const char *url) {
-    char p[700];
+    char p[700], f[720];
     struct stat st;
     art_path(url, p, sizeof p);
-    return stat(p, &st) || !st.st_size;
+    snprintf(f, sizeof f, "%s.jpg", p);
+    if (!stat(f, &st) && st.st_size) return 0;
+    snprintf(f, sizeof f, "%s.png", p);
+    return stat(f, &st) || !st.st_size;
 }
 static void art_write(const char *url, const uint8_t *img, size_t len) {
-    char p[700];
+    char p[700], file[720];
     art_path(url, p, sizeof p);
-    FILE *f = fopen(p, "wb");
+    if (netfs_art_store) { netfs_art_store(p, img, len); return; }   /* the player's: makes a large picture small */
+    snprintf(file, sizeof file, "%s.jpg", p);
+    FILE *f = fopen(file, "wb");
     if (f) { fwrite(img, 1, len, f); fclose(f); }
 }
 
