@@ -1,6 +1,6 @@
-// The text the radio wheel shows under the radio's station: "<folder>~n~<title>", ~n~ being the game's line break.
-// The skip hint below shares the game's 128-byte text buffer with it, so the label stays within 80 bytes: the
-// folder up to 22 bytes, the title up to 52, each cut at a character boundary.
+// The text the radio wheel shows under the radio's station: "<source>~n~<title>" and below it, in the game's own
+// button pictures, what the keys do. ~n~ is the game's line break. Source up to 48 bytes, title up to 60, each cut at
+// a character boundary; with the hints the whole stays far below the buffer of WHEEL_CAP bytes.
 #pragma once
 #include <stdio.h>
 #include <string.h>
@@ -14,23 +14,18 @@ static void label_part(char *out, size_t cap, const char *s, size_t max) {
     for (char *p = out; *p; p++) if (*p == '~' || (unsigned char)*p < 0x20) *p = ' ';      /* ~ starts a control code */
 }
 
-static void wheel_label(char *out, size_t cap, const char *folder, const char *title) {
-    char a[32], b[64];
-    label_part(a, sizeof a, folder, 22);
-    label_part(b, sizeof b, title, 52);
+static void wheel_label(char *out, size_t cap, const char *source, const char *title) {
+    char a[64], b[80];
+    label_part(a, sizeof a, source, 48);
+    label_part(b, sizeof b, title, 60);
     if (b[0]) snprintf(out, cap, "%s~n~%s", a, b); else snprintf(out, cap, "%s", a);
 }
 
-/* What the wheel shows under the station: the label and, in the game's own button pictures, how to skip. The game's
-   text buffer for it holds 128 bytes; label (at most 77, or 56 beside the second hint) and hint (43 or 69) stay below. */
-#define WHEEL_CAP 0x80
-static void wheel_text(char out[WHEEL_CAP], const char *label, int sources) {
-    /* with more than one source to choose from, the stick's key is named too and the label gets less room */
-    char l[78];
-    int tildes = 0;
-    snprintf(l, sources > 1 ? 57 : 78, "%s", label[0] ? label : "Custom");
-    for (char *p = l; *p; p++) tildes += *p == '~';
-    if (tildes & 1) *strrchr(l, '~') = 0;                 /* cut inside "~n~": the line break goes, not half of it */
-    snprintf(out, WHEEL_CAP, sources > 1 ? "%s~n~~INPUT_SCRIPT_LT~ ~INPUT_SCRIPT_RT~ Skip  ~INPUT_SCRIPT_RS~ Source"
-                                         : "%s~n~~INPUT_SCRIPT_LT~ ~INPUT_SCRIPT_RT~ Skip", l);
+/* The wheel's whole text: the label, the skip keys, with more than one source the key that changes it, and with a
+   volume (0..100; -1: none) the two keys that set it. */
+#define WHEEL_CAP 0x200
+static void wheel_text(char out[WHEEL_CAP], const char *label, int sources, int volume) {
+    int n = snprintf(out, WHEEL_CAP, "%.120s~n~~INPUT_SCRIPT_LT~ ~INPUT_SCRIPT_RT~ Skip", label[0] ? label : "Custom");
+    if (sources > 1) n += snprintf(out + n, WHEEL_CAP - (size_t)n, "  ~INPUT_SCRIPT_RS~ Source");
+    if (volume >= 0) snprintf(out + n, WHEEL_CAP - (size_t)n, "~n~~INPUT_SCRIPT_RLEFT~ ~INPUT_SCRIPT_RRIGHT~ Volume %d", volume);
 }

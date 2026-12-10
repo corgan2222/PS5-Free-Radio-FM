@@ -1,5 +1,5 @@
 // The pad in the radio wheel, after VI-Patch's rc_pad (GTA VI, PPSA38500 01.002.001). Read only.
-//   radio wheel open on our station:  R2 = next entry, L2 = previous entry, R3 = next source
+//   radio wheel open on our station:  R2 = next entry, L2 = previous entry, R3 = next source, square / circle = quieter / louder
 //   anywhere while our music plays:   R3 (or L3) + D-pad right / left = next / previous entry, + D-pad down = pause / resume
 // "Radio wheel open" is not just the slow-motion bit (the weapon wheel sets it too): the wheel's script registers a
 // station callback on the radio object while it is open, and that entry is looked for.
@@ -81,6 +81,8 @@ int pad_poll(pid_t pid, uint64_t station, int heard, long long now_ms) {
     int in_wheel = wheel_seen && now_ms - wheel_seen <= 300;
     if (in_wheel) {
         if ((h & 0x400) && !(g_last & 0x400)) ev = PAD_FOLDER;   /* R3 */
+        if ((h & 0x80) && !(g_last & 0x80)) ev = PAD_VOL_DOWN;   /* square; it and circle (0x20) follow the PS3 pad's bit order too */
+        if ((h & 0x20) && !(g_last & 0x20)) ev = PAD_VOL_UP;
     } else {
         int st = (h & STICK) != 0, was = (g_last & STICK) != 0;      /* a stick held, and a direction with it */
         if (st && (h & 0x2000) && !(was && (g_last & 0x2000))) ev = PAD_NEXT;

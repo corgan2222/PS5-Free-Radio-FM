@@ -113,6 +113,7 @@ static double now_s(void) { struct timeval tv; gettimeofday(&tv, NULL); return (
 // ---------------- the list: folders of entries "Name=address" ----------------
 struct folder { char name[64]; int first, n, pos; };
 static struct folder g_f[MAX_FOLDERS];
+static char g_genre[MAX_FOLDERS][32];   /* a station's genre, "" without one */
 static int g_nf, g_fcur;
 static int g_music;                     /* the folder of MP3 files: always the last one, its entries are bare paths */
 static char *g_tracks[MAX_TRACKS];
@@ -153,6 +154,7 @@ static void load_list(void) {
         char entry[768];
         snprintf(entry, sizeof entry, "%s=%s", name, url);
         snprintf(g_f[g_nf].name, sizeof g_f[g_nf].name, "%s", name);
+        snprintf(g_genre[g_nf], sizeof g_genre[0], "%s", genre ? genre : "");
         g_f[g_nf].first = g_nt;
         g_f[g_nf].n = 1;
         add_entry(entry);
@@ -436,11 +438,15 @@ static int wheel_src_now(void) {
     for (int s = 2; s < 9; s++) if (!strcmp(WHEEL_SRC[s], src)) return s;
     return 2;
 }
-/* The name the wheel shows above the title: a station's own, else the source's. */
+/* What the wheel shows above the title: the source and what is known about it. A station: its name and genre; a
+   music entry: the kind of source and the folder or album it lies in. */
 static const char *wheel_src_name(void) {
     static const char *const shown[9] = { "SoundCloud", "", "PS5", "USB", "Network", "Web folder", "DLNA", "Jellyfin", "Playlist" };
+    static char out[160];
     int s = wheel_src_now();
-    return s == 1 ? g_f[g_fcur].name : shown[s];
+    const char *more = s == 1 ? g_genre[g_fcur] : s >= 2 && g_f[g_music].n ? (s == 8 ? g_mm[g_f[g_music].pos].playlist : g_mm[g_f[g_music].pos].folder) : "";
+    snprintf(out, sizeof out, more[0] ? "%s - %s" : "%s", s == 1 ? g_f[g_fcur].name : shown[s], more);
+    return out;
 }
 /* Asks for the next source that has entries (g_want_folder, g_want_src). Returns 0 when there is no other. */
 static int next_source(void) {
@@ -615,7 +621,7 @@ static long ri_fill(void) {
         }
         if (hold) return -1;
         game_tick(g_pid, t);
-        game_label(g_label, sources_count());
+        game_label(g_label, sources_count(), g_volume);
         wheel_icon_tick(g_pid, game_station(), g_pic_ver ? g_pic : NULL, g_pic_ver);
         g_game_paused = ((game_flags() >> 8) & 0xFF) != 0;   /* the game's own pause screen */
         int foot = 0, heard = game_heard(&foot);
@@ -825,6 +831,14 @@ static int poll_cmd(void) {
         g_pad_event = 0;
         if (ev == PAD_PAUSE) { g_paused = !g_paused; L("pad: %s", g_paused ? "pause" : "resume"); return C_NONE; }
         if (ev == PAD_NEXT) { L("pad: next"); return C_NEXT; }
+        if (ev == PAD_VOL_DOWN || ev == PAD_VOL_UP) {     /* in the wheel: the volume in the vehicle, five at a time */
+            int v = g_volume + (ev == PAD_VOL_UP ? 5 : -5);
+            g_volume = v < 0 ? 0 : v > 100 ? 100 : v;
+            put_gain();
+            opts_save();
+            L("pad: volume %d", g_volume);
+            return C_NONE;
+        }
         if (ev == PAD_PREV) { L("pad: previous"); return C_PREV; }
         if (next_source()) { L("pad: source %s", g_want_src[0] ? g_want_src : g_f[g_want_folder].name); return C_FOLDER; }   /* R3 */
     }

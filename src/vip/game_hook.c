@@ -39,8 +39,8 @@
 #define TXT_OBJ 0x80616726D10ULL
 #define TXT_CLASS 0xA7B7D20ULL      /* absolute, with the game at BASE */
 #define TXT_NAME "Thrillbilly Mud Club Radio"
-#define TXT_A 0xE7C6D80ULL
-#define TXT_B 0xE7C6E80ULL
+#define TXT_A 0xE7C6800ULL          /* two buffers of WHEEL_CAP bytes in the unused stretch below the title */
+#define TXT_B 0xE7C6A00ULL
 
 static log_fn L;
 static pid_t g_pid = -1;
@@ -239,7 +239,7 @@ static void blank_step(void) {
     L("game: the hidden station's own track line is off");
 }
 
-void game_label(const char *label, int sources) {
+void game_label(const char *label, int sources, int volume) {
     static char last[WHEEL_CAP];
     static pid_t for_pid;
     char t[WHEEL_CAP], now[WHEEL_CAP];
@@ -249,7 +249,7 @@ void game_label(const char *label, int sources) {
     blank_step();
     if (!text_ok(g_txt, &str)) { capture_step(); return; }
     int mine = str == a || str == b;
-    wheel_text(t, label, sources);
+    wheel_text(t, label, sources, volume);
     size_t l = strlen(last) + 1;                  /* something wrote over our text: again */
     if (mine && last[0] && (!rd(str, now, l) || memcmp(now, last, l))) last[0] = 0;
     if (!strcmp(t, last)) return;
