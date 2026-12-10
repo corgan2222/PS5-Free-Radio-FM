@@ -7,7 +7,13 @@
 //
 // The picture buffers are graphics memory, which a payload can only write very slowly. So the payload writes the
 // picture into a staging buffer on the game's heap (fast), and a small thread inside the game (cave/rmcopy.c, block
-// in rm_block.h) copies it from there. The thread is started once, when the menu is opened for the first time.
+// in rm_block.h) copies it from there. The thread is started once, when the menu opens or a now-playing card is
+// first shown.
+//
+// While the menu is closed, the payload asks the player once a second what plays. When a title starts that is heard
+// and differs from the last one shown, a small card (TOAST_*: 4 x 1 tiles at the top centre) shows it for seven
+// seconds, fades out in three steps, and the layer is switched off as when the menu closes. The card leaves the game
+// all its buttons (fm_menu_open 0); opening the menu takes the layer over at once.
 //
 // The menu talks to the radio player over its control port (UDP 127.0.0.1:9181): status, time, cats, list F <first>,
 // goto F N, cat N, pause, resume, and for the third tab find, found, add, added, try. Three tabs: the SoundCloud tracks (pictures from <data>/covers/<name>.jpg, as the
@@ -22,7 +28,9 @@
 //   Stations: square twice removes the marked station. Browse: the first row picks the country.
 //   /data/gta6-free-radio-fm/radiomenu.log     one line per step
 //
-// Host preview:  cc -DHOST -Isrc/third_party -o menu src/menu/radiomenu.c -lm && ./menu <covers dir> out.ppm
+// Host preview:  cc -DHOST -Isrc/third_party -Isrc/player -o menu src/menu/radiomenu.c -lm && ./menu <covers dir> out.ppm
+//   (prints a hash of the menu's tiles). The card alone:  ./menu toast <dir with sample-cover.png> <out dir>
+//   writes toast-track.ppm, toast-station.ppm, toast-long.ppm and toast-on-bg.ppm.
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -50,6 +58,12 @@
 #define ROWS 8
 #define ROW_H 76
 #define LIST_Y 330
+/* The now-playing card: its layer's size in pixels and its first tile on the 30 x 17 tiles of the 3840 x 2160 picture
+   (centred at the top). It is drawn into the canvas's top left corner. */
+#define TOAST_W 512
+#define TOAST_H 128
+#define TOAST_TX0 13u
+#define TOAST_TY0 0u
 
 // ---------------- canvas: premultiplied RGBA8, R in the low byte ----------------
 static uint32_t g_canvas[W * H];
@@ -412,6 +426,29 @@ static void draw(void) {
     key_face(K_SQUARE, stations ? "Listen" : g_v.tab == 1 && !g_v.web ? "Remove" : "Phone", &x, H - 42);
 }
 
+/* The now-playing card into the canvas's top TOAST_W x TOAST_H. The card keeps to the strip's lower 100 pixels: a
+   television may cut off the top of the picture. Its picture is <dir>/<name>, the default tile without one. */
+static pic g_toast_pic;
+static void draw_toast(const char *title, const char *source, const char *dir, const char *name) {
+    enum { CX = 8, CY = 22, CW = TOAST_W - 16, CH = 100, PS = 84, BAR = 6, GAP = 4 };
+    static const int bar_h[4] = { 18, 32, 24, 38 };
+    const rgb bar_c[4] = { PINK, ORANGE, SUN, TEAL };
+    char t[300];
+    for (int y = 0; y < TOAST_H; y++) memset(g_canvas + y * W, 0, TOAST_W * sizeof *g_canvas);
+    frame(CX, CY, CW, CH, 24, 2, HOT, 230, NIGHT, 218);
+    rrect(CX + 2, CY + CH / 2, CW - 4, CH / 2 - 2, 22, DEEP, 70);   /* a touch of the menu's deeper violet below */
+    pic_load(&g_toast_pic, dir, name, PS);
+    pic_draw(&g_toast_pic, CX + 8, CY + 8, PS, 16, HOT);
+    int tx = CX + 8 + PS + 18, marks = CX + CW - 22 - 4 * BAR - 3 * GAP, maxw = marks - 18 - tx;
+    text("NOW PLAYING", tx, CY + 13, 14, PINK, 255);
+    fit(title, 26, (float)maxw, t, sizeof t);
+    text(t, tx, CY + 32, 26, INK, 255);
+    fit(source, 17, (float)maxw, t, sizeof t);
+    text(t, tx, CY + 67, 17, DIM, 255);
+    for (int i = 0; i < 4; i++)                               /* the app icon's four bars, standing on one line */
+        rrect(marks + i * (BAR + GAP), CY + CH / 2 + 19 - bar_h[i], BAR, bar_h[i], 3, bar_c[i], 255);
+}
+
 // ---------------- tile order ----------------
 static uint32_t g_dx[128], g_dy[128];
 static void tile_init(void) {                               /* the display buffers' 64 KiB tile layout (128 x 128 texels) */
@@ -420,13 +457,15 @@ static void tile_init(void) {                               /* the display buffe
         g_dy[i] = ((i << 4) & 0x70u) ^ ((i << 5) & 0xF00u) ^ ((i << 9) & 0x1000u) ^ ((i << 8) & 0x4000u);
     }
 }
-static uint32_t tile_index(uint32_t x, uint32_t y) {
-    return ((y >> 7) * (W / 128) + (x >> 7)) * TILE_TEXELS + ((g_dx[x & 127] ^ g_dy[y & 127]) >> 2);
+/* A layer w pixels wide: its tiles row by row, each tile 128 x 128 texels in the display's order. */
+static uint32_t tile_index(uint32_t x, uint32_t y, uint32_t w) {
+    return ((y >> 7) * (w / 128) + (x >> 7)) * TILE_TEXELS + ((g_dx[x & 127] ^ g_dy[y & 127]) >> 2);
 }
-static void to_tiles(uint32_t *col, uint8_t *alpha) {
-    for (uint32_t y = 0; y < H; y++)
-        for (uint32_t x = 0; x < W; x++) {
-            uint32_t v = g_canvas[y * W + x], i = tile_index(x, y);
+/* The canvas's top left w x h (multiples of 128, at most W x H) as a layer of that size. */
+static void to_tiles(uint32_t *col, uint8_t *alpha, uint32_t w, uint32_t h) {
+    for (uint32_t y = 0; y < h; y++)
+        for (uint32_t x = 0; x < w; x++) {
+            uint32_t v = g_canvas[y * W + x], i = tile_index(x, y, w);
             col[i] = v;
             alpha[i] = (uint8_t)(v >> 24);
         }
@@ -434,8 +473,60 @@ static void to_tiles(uint32_t *col, uint8_t *alpha) {
 
 #ifdef HOST
 // ---------------- preview on a PC ----------------
+/* The canvas's top left w x h over a mid-grey "game"; with busy, once more below it over stripes and colour ramps. */
+static int ppm(const char *path, int w, int h, int busy) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return 0;
+    fprintf(f, "P6\n%d %d\n255\n", w, busy ? 2 * h : h);
+    for (int r = 0; r < (busy ? 2 * h : h); r++)
+        for (int x = 0, y = r % h; x < w; x++) {
+            uint32_t v = g_canvas[y * W + x];
+            unsigned ia = 255 - (v >> 24), bg[3] = { 96, 110, 120 };
+            if (r >= h) { int s = ((x + y) / 14) & 1; bg[0] = s ? 235 : 40 + x / 3; bg[1] = s ? 220 : 160 - y / 2; bg[2] = s ? 200 : 60 + (x ^ y) % 160; }
+            fputc((int)((v & 0xFF) + bg[0] * ia / 255), f); fputc((int)(((v >> 8) & 0xFF) + bg[1] * ia / 255), f); fputc((int)(((v >> 16) & 0xFF) + bg[2] * ia / 255), f);
+        }
+    return fclose(f) == 0;
+}
+static uint32_t fnv(const void *p, size_t n) {
+    uint32_t h = 2166136261u;
+    for (const uint8_t *b = p; n--; b++) h = (h ^ *b) * 16777619u;
+    return h;
+}
+/* The card's layer: every texel exactly once, inside its tw x th tiles. */
+static int toast_tiles_ok(void) {
+    static uint32_t col[TOAST_W * TOAST_H]; static uint8_t alpha[TOAST_W * TOAST_H], seen[TOAST_W * TOAST_H];
+    to_tiles(col, alpha, TOAST_W, TOAST_H);
+    memset(seen, 0, sizeof seen);
+    for (uint32_t y = 0; y < TOAST_H; y++)
+        for (uint32_t x = 0; x < TOAST_W; x++) {
+            uint32_t i = tile_index(x, y, TOAST_W);
+            if (i >= TOAST_W * TOAST_H || seen[i]++ || col[i] != g_canvas[y * W + x]) return 0;
+        }
+    return 1;
+}
+static int toast_preview(const char *covers, const char *out) {
+    char p[600];
+    static const struct { const char *file, *title, *source, *name; int busy; } c[] = {
+        { "toast-track", "Sven Gordon - Grooveable", "SoundCloud", "sample-cover", 0 },
+        { "toast-station", "Macintosh Plus - Lisa Frank 420 / Modern Computing", "Nightwave Plaza", "no such picture", 0 },
+        { "toast-long", "Artist With A Rather Long Name feat. Another One - The Extended Twelve Inch Club Mix (Remastered 2026)",
+          "Late Night Drive Mixes", "sample-cover", 0 },
+        { "toast-on-bg", "Sven Gordon - Grooveable", "SoundCloud", "sample-cover", 1 },
+    };
+    tile_init();
+    for (size_t k = 0; k < sizeof c / sizeof *c; k++) {
+        draw_toast(c[k].title, c[k].source, covers, c[k].name);
+        if (!toast_tiles_ok()) return 3;
+        snprintf(p, sizeof p, "%s/%s.ppm", out, c[k].file);
+        if (!ppm(p, TOAST_W, TOAST_H, c[k].busy)) return 4;
+    }
+    puts("ok");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 3 || !stbtt_InitFont(&g_font, g_font_roboto, 0)) return 2;
+    if (!strcmp(argv[1], "toast")) return argc < 4 ? 2 : toast_preview(argv[2], argv[3]);
     snprintf(g_covers, sizeof g_covers, "%s", argv[1]);
     snprintf(g_v.now, sizeof g_v.now, "Sven Gordon - Grooveable");
     g_v.vol = 35; g_v.elapsed = 1375; g_v.dur = 4980; g_v.audible = 1;
@@ -479,16 +570,10 @@ int main(int argc, char **argv) {
     /* the tile conversion must place every pixel exactly once */
     static uint32_t col[W * H]; static uint8_t alpha[W * H], seen[W * H];
     tile_init();
-    to_tiles(col, alpha);
-    for (uint32_t y = 0; y < H; y++) for (uint32_t x = 0; x < W; x++) { uint32_t i = tile_index(x, y); if (i >= W * H || seen[i]++) return 3; }
-
-    FILE *f = fopen(argv[2], "wb");                         /* over a mid-grey "game" so the transparency shows */
-    fprintf(f, "P6\n%d %d\n255\n", W, H);
-    for (int i = 0; i < W * H; i++) {
-        uint32_t v = g_canvas[i]; unsigned ia = 255 - (v >> 24);
-        fputc((int)((v & 0xFF) + 96 * ia / 255), f); fputc((int)(((v >> 8) & 0xFF) + 110 * ia / 255), f); fputc((int)(((v >> 16) & 0xFF) + 120 * ia / 255), f);
-    }
-    fclose(f);
+    to_tiles(col, alpha, W, H);
+    for (uint32_t y = 0; y < H; y++) for (uint32_t x = 0; x < W; x++) { uint32_t i = tile_index(x, y, W); if (i >= W * H || seen[i]++) return 3; }
+    printf("tiles %08x %08x\n", fnv(col, sizeof col), fnv(alpha, sizeof alpha));   /* the bytes the menu sends */
+    if (!ppm(argv[2], W, H, 0)) return 4;
     puts("ok");
     return 0;
 }
@@ -691,22 +776,25 @@ static void make_icon(const char *name, const char *genre) {
     say(png_write(path) ? "made a picture for %s" : "could not write a picture for %s", name);
 }
 
-/* Fills the view from the player. Returns 1 when something on screen changed. */
-static int refresh(int force_list) {
-    static view old;
+/* What plays, from the player: status, time, cats, music into the view. Returns the playing entry's number in its
+   folder (from 1), 0 when status found no answer; with stop, nothing more is asked then. */
+static int poll_now(int stop) {
     char r[2400];
+    int cur = 0;
     if (player("status", r, sizeof r) > 0) {
-        char st[16] = ""; int vol = 0, off = 0, cur = 0, total = 0;
+        char st[16] = ""; int vol = 0, off = 0, total = 0;
         if (sscanf(r, "%15s %d/%d vol %d %n", st, &cur, &total, &vol, &off) >= 4 && off > 0) {
             snprintf(g_v.now, sizeof g_v.now, "%s", r + off);
             g_v.vol = vol; g_v.paused = !strcmp(st, "paused");
-        }
-    } else { g_v.total = 0; g_v.nnames = 0; snprintf(g_v.now, sizeof g_v.now, "The radio player is not running"); }
+        } else cur = 0;
+    } else {
+        g_v.total = 0; g_v.nnames = 0; snprintf(g_v.now, sizeof g_v.now, "The radio player is not running");
+        if (stop) return 0;
+    }
     g_v.elapsed = g_v.dur = 0;
     g_v.audible = 1;
     g_v.offline = 0;
     if (player("time", r, sizeof r) > 0) sscanf(r, "%d %d %d %d", &g_v.elapsed, &g_v.dur, &g_v.audible, &g_v.offline);
-    if (player("volstep 0", r, sizeof r) > 0) sscanf(r, "%d %d", &g_v.volfoot, &g_v.vol);
     if (player("cats", r, sizeof r) > 0) {
         g_v.ncat = 0;
         char *line = r, *nl = strchr(r, '\n');
@@ -719,6 +807,15 @@ static int refresh(int force_list) {
     }
     g_v.mus = -1;
     if (player("music", r, sizeof r) > 0) g_v.mus = atoi(r);
+    return cur;
+}
+
+/* Fills the view from the player. Returns 1 when something on screen changed. */
+static int refresh(int force_list) {
+    static view old;
+    char r[2400];
+    poll_now(0);
+    if (player("volstep 0", r, sizeof r) > 0) sscanf(r, "%d %d", &g_v.volfoot, &g_v.vol);
     (void)force_list;
     int first = g_v.sel - g_v.sel % ROWS;
     if (g_v.tab == 2 && !g_v.bview) {                       /* Browse: "Most popular" and the genres */
@@ -904,20 +1001,19 @@ static int thread_step(void) {
     return 0;
 }
 
-/* The picture into the buffer that is not shown, then the bridge points at it. `pic`: colours, then alpha. */
-static int show(const uint8_t *pic, struct fm_bridge *b, uint64_t bridge, uint64_t *seq) {
+/* len bytes from src into the staging buffer, then the copy thread copies them to dst. len: a multiple of 64. */
+static int stage_copy(const uint8_t *src, size_t len, uint64_t dst) {
     static uint64_t req;
     static int logged;
     uint64_t t0 = now_ms(), cur = 0, d[2] = { 0, 0 };
-    for (size_t o = 0; o < FM_BUF_BYTES; o += 262144) {             /* ordinary heap: a few large pieces */
-        size_t k = FM_BUF_BYTES - o > 262144 ? 262144 : FM_BUF_BYTES - o;
-        if (kernel_proc_copyin(g_pid, pic + o, (intptr_t)(g_rb.stage + o), k) != 0) { say("picture: staging write refused at %zu", o); return 0; }
+    for (size_t o = 0; o < len; o += 262144) {                      /* ordinary heap: a few large pieces */
+        size_t k = len - o > 262144 ? 262144 : len - o;
+        if (kernel_proc_copyin(g_pid, src + o, (intptr_t)(g_rb.stage + o), k) != 0) { say("picture: staging write refused at %zu", o); return 0; }
     }
     uint64_t t1 = now_ms();
-    int back = b->fm_col_va == b->buf_va[0] ? 1 : 0;
     rd(RB + __builtin_offsetof(struct rm_block, req), &cur, 8);
     req = (cur > req ? cur : req) + 1;
-    uint64_t q[3] = { b->buf_va[back], FM_BUF_BYTES, 0 };          /* dst, len, check; the request number last */
+    uint64_t q[3] = { dst, len, 0 };                                /* dst, len, check; the request number last */
     q[2] = req ^ q[0] ^ q[1] ^ RB_KEY;
     if (!wr(RB + __builtin_offsetof(struct rm_block, dst), q, sizeof q) || !wr(RB + __builtin_offsetof(struct rm_block, req), &req, 8)) {
         say("picture: request write failed");
@@ -930,12 +1026,102 @@ static int show(const uint8_t *pic, struct fm_bridge *b, uint64_t bridge, uint64
         return 0;
     }
     if (logged < 5 || t2 - t0 > 400) { logged++; say("picture: staging %llu ms, copy in the game %llu ms", (unsigned long long)(t1 - t0), (unsigned long long)(t2 - t1)); }
-    b->fm_tx0 = TX0; b->fm_ty0 = TY0; b->fm_tw = W / 128; b->fm_th = H / 128;
+    return 1;
+}
+
+/* A tw x th tile picture into the buffer that is not shown, then the bridge points at it. `pic`: colours from 0,
+   alpha from FM_COL_BYTES, as in the bridge's buffers. A full-size picture goes in one copy, a smaller one in two:
+   its colours, then its alpha. menu_open: 1 keeps the game's buttons from it. */
+static int show(const uint8_t *pic, uint32_t tx0, uint32_t ty0, uint32_t tw, uint32_t th, uint32_t menu_open,
+                struct fm_bridge *b, uint64_t bridge, uint64_t *seq) {
+    size_t texels = (size_t)tw * th * TILE_TEXELS, cb = texels * 4;
+    int back = b->fm_col_va == b->buf_va[0] ? 1 : 0;
+    if (cb == FM_COL_BYTES ? !stage_copy(pic, FM_BUF_BYTES, b->buf_va[back])
+                           : !stage_copy(pic, cb, b->buf_va[back]) || !stage_copy(pic + FM_COL_BYTES, texels, b->buf_va[back] + FM_COL_BYTES))
+        return 0;
+    b->fm_tx0 = tx0; b->fm_ty0 = ty0; b->fm_tw = tw; b->fm_th = th;
     b->fm_col_va = b->buf_va[back]; b->fm_alpha_va = b->buf_va[back] + FM_COL_BYTES;
-    b->fm_alpha = 1.0f; b->fm_hdr = 0; b->fm_active = 1; b->fm_menu_open = 1; b->fm_magic = FM_LAYER_MAGIC; b->fm_seq = ++*seq;
+    b->fm_alpha = 1.0f; b->fm_hdr = 0; b->fm_active = 1; b->fm_menu_open = menu_open; b->fm_magic = FM_LAYER_MAGIC; b->fm_seq = ++*seq;
     size_t from = __builtin_offsetof(struct fm_bridge, fm_magic);
     if (!wr(bridge + from, &b->fm_magic, sizeof *b - from)) { say("picture: bridge write failed"); return 0; }
     return 1;
+}
+
+// ---------------- the now-playing card ----------------
+#define TOAST_MS 7000               /* on screen at full strength */
+#define TOAST_FADE_MS 150           /* then three weaker pictures this far apart, then off */
+#define TOAST_POLL_MS 1000          /* how often the closed menu asks the player */
+_Static_assert(TOAST_W % 128 == 0 && TOAST_H % 128 == 0 && TOAST_W <= W && TOAST_H <= H && TOAST_TX0 + TOAST_W / 128 <= 30 &&
+               TOAST_TY0 + TOAST_H / 128 <= 17, "the card is a layer the mod takes");
+/* key: what plays ("<folder>|<title>"); next: the key of the card waiting to be shown; shown: the last key a card was
+   shown for. sync: the menu was open, what plays then counts as shown. */
+static struct {
+    int on, step, pending, sync;
+    uint64_t at, poll_at;
+    char key[260], next[260], shown[260], title[200], source[64], name[200];
+    const char *dir;
+} g_t;
+
+/* Asks the player what plays; a new title that is heard gets a card waiting for the copy thread. */
+static void toast_poll(uint64_t now) {
+    char r[700];
+    int cur = poll_now(1);
+    g_t.poll_at = now + (cur > 0 ? TOAST_POLL_MS : 3 * TOAST_POLL_MS);   /* no player: each question waits 200 ms */
+    if (cur <= 0 || !g_v.now[0]) return;
+    snprintf(g_t.key, sizeof g_t.key, "%d|%s", g_v.cat, g_v.now);
+    if (g_t.sync) { g_t.sync = 0; snprintf(g_t.shown, sizeof g_t.shown, "%s", g_t.key); return; }
+    if (g_v.audible != 1 || !strcmp(g_t.key, g_t.shown) || (g_t.pending && !strcmp(g_t.key, g_t.next))) return;
+    snprintf(g_t.next, sizeof g_t.next, "%s", g_t.key);
+    snprintf(g_t.title, sizeof g_t.title, "%s", g_v.now);
+    snprintf(g_t.name, sizeof g_t.name, "%s", g_v.now);
+    if (g_v.cat > 0 && g_v.cat < g_v.ncat) {                /* a station: its icon and its name */
+        g_t.dir = g_icons;
+        snprintf(g_t.name, sizeof g_t.name, "%s", g_v.cats[g_v.cat]);
+        snprintf(g_t.source, sizeof g_t.source, "%s", strcmp(g_v.cats[g_v.cat], g_v.now) ? g_v.cats[g_v.cat] : "Station");
+    } else if (g_v.mus > 0 && g_v.cat == g_v.mus) {         /* a music file: the folder's picture, the folder from its list entry */
+        char c[40], *tab, *nl;
+        g_t.dir = g_mcovers;
+        snprintf(g_t.source, sizeof g_t.source, "Music");
+        snprintf(c, sizeof c, "list %d %d", g_v.mus, cur - 1);
+        if (player(c, r, sizeof r) > 0 && (nl = strchr(r, '\n')) && (tab = strchr(nl + 1, '\t'))) {
+            tab[strcspn(tab, "\n")] = 0;
+            if (tab[1]) snprintf(g_t.source, sizeof g_t.source, "%s", tab + 1);
+        }
+    } else {
+        g_t.dir = g_covers;
+        snprintf(g_t.source, sizeof g_t.source, "SoundCloud");
+    }
+    g_t.pending = 1;
+}
+
+/* The card at strength f (255 full) on screen. Premultiplied colours: every byte, alpha too, scales alike. */
+static int toast_show(unsigned f, uint8_t *pic, struct fm_bridge *b, uint64_t bridge, uint64_t *seq) {
+    draw_toast(g_t.title, g_t.source, g_t.dir, g_t.name);
+    to_tiles((uint32_t *)pic, pic + FM_COL_BYTES, TOAST_W, TOAST_H);
+    for (size_t i = 0; f < 255 && i < (size_t)TOAST_W * TOAST_H * 5; i++) {
+        uint8_t *p = i < (size_t)TOAST_W * TOAST_H * 4 ? pic + i : pic + FM_COL_BYTES + (i - (size_t)TOAST_W * TOAST_H * 4);
+        *p = (uint8_t)((*p * f + 127) / 255);
+    }
+    return show(pic, TOAST_TX0, TOAST_TY0, TOAST_W / 128, TOAST_H / 128, 0, b, bridge, seq);
+}
+
+/* One pass while the menu is closed. Returns 1 when the layer must be switched off. */
+static int toast_step(uint64_t now, uint8_t *pic, struct fm_bridge *b, uint64_t bridge, uint64_t *seq) {
+    if (now >= g_t.poll_at) toast_poll(now);
+    if (g_t.pending && g_thr < 0) g_t.pending = 0;          /* no copy thread in this game: no card */
+    if (g_t.pending && thread_step()) {
+        g_t.pending = 0;
+        snprintf(g_t.shown, sizeof g_t.shown, "%s", g_t.next);
+        if (!toast_show(255, pic, b, bridge, seq)) { say("card: not shown"); g_t.on = 0; return 1; }
+        g_t.on = 1; g_t.step = 0; g_t.at = now;
+        return 0;
+    }
+    if (g_t.on && now - g_t.at >= TOAST_MS + (uint64_t)g_t.step * TOAST_FADE_MS) {
+        if (++g_t.step < 4 && toast_show(255u * (4u - (unsigned)g_t.step) / 4u, pic, b, bridge, seq)) return 0;
+        g_t.on = 0;
+        return 1;
+    }
+    return 0;
 }
 
 int main(void) {
@@ -954,7 +1140,7 @@ int main(void) {
         if (now - pid_at > 3000) {
             pid_at = now;
             pid_t p = game_pid();
-            if (p != g_pid) { g_pid = p; have = 0; open = want = 0; g_thr = 0; g_thr_tries = 0; g_thr_retry = 0; fails = 0; told = 0; say(p > 0 ? "game found (pid %d)" : "no game", (int)p); }
+            if (p != g_pid) { g_pid = p; have = 0; open = want = 0; g_thr = 0; g_thr_tries = 0; g_thr_retry = 0; fails = 0; told = 0; g_t.on = g_t.pending = 0; say(p > 0 ? "game found (pid %d)" : "no game", (int)p); }
             FILE *o = fopen(RADIO_DATA "/menu.pid", "r");   /* a newer copy took over: end */
             long owner = 0;
             if (o) { if (fscanf(o, "%ld", &owner) != 1) owner = 0; fclose(o); }
@@ -972,7 +1158,7 @@ int main(void) {
             if (have) say("bridge gone");
             if (g_pid > 0 && !told++) say("no ps5-mvfg bridge of the expected kind in this game (magic %llx, buffer size %llu): the menu stays closed",
                                           (unsigned long long)b.magic, (unsigned long long)b.buf_bytes);
-            have = 0; open = want = 0;
+            have = 0; open = want = 0; g_t.on = g_t.pending = 0;
             usleep(500000);
             continue;
         }
@@ -990,6 +1176,8 @@ int main(void) {
             say(want ? "asked to open" : "close");
             if (!want && open) { open = 0; dirty = 1; }
         }
+        if (want || open) { g_t.on = g_t.pending = 0; g_t.sync = 1; }   /* the menu has the layer; after it, no old card */
+        else if (toast_step(now, pic, &b, bridge, &seq)) dirty = 1;     /* the card is over: off, as the menu closes */
         if (want && !open) {                                 /* opens once the copy thread runs */
             if (thread_step()) {
                 open = 1; dirty = 1; g_v.onrow = 0; g_v.web = 0;
@@ -1118,8 +1306,8 @@ int main(void) {
         /* picture */
         if (open && dirty) {
             draw();
-            to_tiles((uint32_t *)pic, pic + FM_COL_BYTES);
-            if (show(pic, &b, bridge, &seq)) { drawn_at = now; fails = 0; }
+            to_tiles((uint32_t *)pic, pic + FM_COL_BYTES, W, H);
+            if (show(pic, TX0, TY0, W / 128, H / 128, 1, &b, bridge, &seq)) { drawn_at = now; fails = 0; }
             else if (++fails >= 3) { say("three pictures failed: menu closed"); open = want = 0; fails = 0; continue; }   /* dirty stays: the close below */
             dirty = 0;
         } else if (open && now - drawn_at > 300) {           /* still here: the mod gives the pad back after a second of silence */
