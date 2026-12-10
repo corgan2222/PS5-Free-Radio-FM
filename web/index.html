@@ -42,8 +42,22 @@
   .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .cover img:not([src]) { display: none; }
   .nowtext { flex: 1; min-width: 0; }
-  .prog { display: flex; gap: 10px; align-items: center; margin-top: 8px; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
-  .prog progress { flex: 1; height: 6px; accent-color: var(--pink); }
+  .prog { display: grid; grid-template-columns: 5ch 1fr 5ch; gap: 12px; align-items: center; margin-top: 16px; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .prog span:last-child { text-align: right; }
+  .bar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .18); overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--pink); }
+  .transport { display: flex; gap: 10px; justify-content: center; margin-top: 16px; }
+  .transport button { width: 52px; height: 44px; padding: 0; font-size: 17px; }
+  /* the settings: label, control, value, each in its own column */
+  .settings { display: grid; grid-template-columns: max-content 1fr 3ch; gap: 16px 16px; align-items: center; margin-top: 18px; padding-top: 18px;
+    border-top: 1px solid var(--line); font-size: 14px; color: var(--dim); }
+  .settings .seg { grid-column: 2 / -1; justify-self: start; }
+  .settings output { text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+  @media (max-width: 520px) {
+    .settings { grid-template-columns: 1fr 3ch; }
+    .settings label, .settings .lab, .settings .seg { grid-column: 1 / -1; }
+    .settings label, .settings .lab { margin-bottom: -8px; }
+  }
   .prog[hidden] { display: none; }
   .eq i { flex: 1; background: var(--pink); border-radius: 2px; animation: eq 1s ease-in-out infinite; }
   .eq i:nth-child(2) { animation-delay: .2s; background: var(--orange); }
@@ -75,7 +89,14 @@
     border-radius: 10px; padding: 9px 12px; min-width: 0;
   }
   input::placeholder { color: rgba(255, 243, 251, .45); }
-  input[type=range] { accent-color: var(--pink); flex: 1; min-width: 120px; }
+  /* one look in every browser: a thin track, pink up to the value (--p, set by the script), a round handle */
+  input[type=range] {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 6px; margin: 0; border-radius: 3px; cursor: pointer;
+    background: linear-gradient(to right, var(--pink) var(--p, 0%), rgba(255, 255, 255, .18) var(--p, 0%));
+  }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: var(--ink); border: 4px solid var(--pink); }
+  input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--ink); border: 4px solid var(--pink); }
+  input[type=range]::-moz-range-track { background: transparent; }
   ul { list-style: none; margin: 0; padding: 0; }
   li { display: flex; gap: 8px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
   li:first-child { border-top: 0; }
@@ -107,16 +128,21 @@
   .bars i { width: 5px; border-radius: 2px; background: var(--orange); height: 60%; }
   .bars i:nth-child(2) { background: var(--sun); height: 100%; }
   .find { width: 100%; margin-bottom: 10px; }
-  .keys h2 { margin-bottom: 4px; }
-  .krow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; font-size: 14px; }
-  .krow b { color: var(--teal); min-width: 96px; font-size: 13px; letter-spacing: 1px; text-transform: uppercase; }
-  .krow span { white-space: nowrap; }
+  /* the controls: per group a label, then entries whose keys end at one line so their texts start at one line */
+  .kgroup { display: grid; grid-template-columns: 120px 1fr; gap: 6px 12px; padding: 14px 0; border-top: 1px solid var(--line); align-items: start; }
+  .kgroup:first-of-type { border-top: 0; padding-top: 2px; }
+  .kgroup:last-of-type { padding-bottom: 2px; }
+  .kgroup > b { color: var(--teal); font-size: 13px; letter-spacing: 1px; text-transform: uppercase; padding-top: 5px; }
+  .kitems { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 18px; font-size: 14px; }
+  .k { display: grid; grid-template-columns: 112px 1fr; align-items: center; gap: 10px; }
+  .kk { display: flex; gap: 4px; justify-content: flex-end; }
   kbd {
-    display: inline-block; min-width: 30px; text-align: center; font: 700 13px/1.5 inherit; padding: 2px 8px; margin-right: 3px;
+    display: inline-block; min-width: 30px; text-align: center; font: 700 13px/1.5 inherit; padding: 2px 8px;
     border-radius: 999px; background: #d6d6e2; color: var(--night);
   }
   kbd.f { width: 28px; min-width: 0; padding: 2px 0; border-radius: 50%; background: #3e2e62; font-size: 15px; }
   kbd.x { color: #7cb2e8; } kbd.t { color: #40e2a0; } kbd.c { color: #ff6666; }
+  @media (max-width: 520px) { .kgroup { grid-template-columns: 1fr; } }
   .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
   .tabs button { flex: 1; font-size: 17px; padding: 11px 16px; }
   .tabs button[aria-selected=true] { background: var(--pink); border-color: var(--pink); color: var(--night); }
@@ -138,27 +164,6 @@
     <div class="demo" id="demo" hidden>Preview with sample data</div>
   </header>
 
-  <section class="card keys" aria-label="Controls on the PS5">
-    <h2>Controls on the PS5</h2>
-    <div class="krow"><b>Menu</b>
-      <span><kbd>L1</kbd><kbd>R1</kbd><kbd>→</kbd>open</span>
-      <span><kbd class="f x">✕</kbd>play</span>
-      <span><kbd class="f t">△</kbd>pause</span>
-      <span><kbd class="f c">○</kbd>close</span>
-      <span><kbd>L1</kbd><kbd>R1</kbd>tab</span>
-      <span><kbd>L2</kbd><kbd>R2</kbd>volume</span>
-      <span><kbd>←</kbd><kbd>→</kbd>page</span>
-    </div>
-    <div class="krow"><b>Anywhere</b>
-      <span><kbd>R3</kbd><kbd>←</kbd><kbd>→</kbd>previous / next</span>
-      <span><kbd>R3</kbd><kbd>↓</kbd>pause</span>
-    </div>
-    <div class="krow"><b>Radio wheel</b>
-      <span><kbd>L2</kbd><kbd>R2</kbd>previous / next</span>
-      <span><kbd>L3</kbd>next folder</span>
-    </div>
-  </section>
-
   <section class="card" id="nowcard" aria-live="polite">
     <h2>On air</h2>
     <div class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
@@ -167,31 +172,32 @@
       <div class="nowtext">
         <div class="title" id="now">…</div>
         <div class="sub" id="nowsub"></div>
-        <div class="prog" id="prog" hidden>
-          <span id="p-at">0:00</span><progress id="p-bar" max="1" value="0" aria-label="Position in the track"></progress><span id="p-len"></span>
-        </div>
       </div>
     </div>
-    <div class="row">
+    <div class="prog" id="prog" hidden>
+      <span id="p-at">0:00</span>
+      <div class="bar" id="p-bar" role="progressbar" aria-label="Position in the track" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+      <span id="p-len"></span>
+    </div>
+    <div class="transport">
       <button class="icon" data-cmd="prev" aria-label="Previous">⏮</button>
       <button class="icon" id="pause" aria-label="Pause or resume">⏯</button>
       <button class="icon" data-cmd="next" aria-label="Next">⏭</button>
-      <input type="range" id="vol" min="0" max="100" step="5" aria-label="Volume">
     </div>
-    <div class="row">
-      <span class="sub">Volume on foot</span>
-      <input type="range" id="fvol" min="0" max="100" step="5" aria-label="Volume on foot">
-    </div>
-    <div class="row">
-      <span class="sub">When you get out</span>
-      <span class="seg" role="radiogroup" aria-label="When you get out of the vehicle">
+    <div class="settings">
+      <label for="vol">Volume in the vehicle</label>
+      <input type="range" id="vol" min="0" max="100" step="5">
+      <output id="vol-v" for="vol"></output>
+      <label for="fvol">Volume on foot</label>
+      <input type="range" id="fvol" min="0" max="100" step="5">
+      <output id="fvol-v" for="fvol"></output>
+      <span class="lab" id="l-foot">When you get out</span>
+      <span class="seg" role="radiogroup" aria-labelledby="l-foot">
         <input type="radio" name="foot" id="f-pause" value="pause"><label for="f-pause">Pause the set</label>
         <input type="radio" name="foot" id="f-play" value="play"><label for="f-play">Keep it running</label>
       </span>
-    </div>
-    <div class="row">
-      <span class="sub">PS5 message on a new track</span>
-      <span class="seg" role="radiogroup" aria-label="PS5 message on a new track">
+      <span class="lab" id="l-note">PS5 message on a new track</span>
+      <span class="seg" role="radiogroup" aria-labelledby="l-note">
         <input type="radio" name="notify" id="n-on" value="on"><label for="n-on">On</label>
         <input type="radio" name="notify" id="n-off" value="off"><label for="n-off">Off</label>
       </span>
@@ -245,6 +251,34 @@
       <button class="go" type="submit">Add station</button>
     </form>
     <div class="msg" id="s-msg" role="status"></div>
+    </div>
+  </section>
+
+  <section class="card keys" aria-label="Controls on the PS5">
+    <h2>Controls on the PS5</h2>
+    <div class="kgroup"><b>Menu</b>
+      <div class="kitems">
+        <span class="k"><span class="kk"><kbd>L1</kbd><kbd>R1</kbd><kbd>→</kbd></span>Open or close</span>
+        <span class="k"><span class="kk"><kbd class="f x">✕</kbd></span>Play</span>
+        <span class="k"><span class="kk"><kbd class="f t">△</kbd></span>Pause or resume</span>
+        <span class="k"><span class="kk"><kbd class="f c">○</kbd></span>Close</span>
+        <span class="k"><span class="kk"><kbd>L1</kbd><kbd>R1</kbd></span>Other tab</span>
+        <span class="k"><span class="kk"><kbd>L2</kbd><kbd>R2</kbd></span>Volume down, up</span>
+        <span class="k"><span class="kk"><kbd>↑</kbd><kbd>↓</kbd></span>Select</span>
+        <span class="k"><span class="kk"><kbd>←</kbd><kbd>→</kbd></span>Page back, forward</span>
+      </div>
+    </div>
+    <div class="kgroup"><b>Anywhere</b>
+      <div class="kitems">
+        <span class="k"><span class="kk"><kbd>R3</kbd><kbd>←</kbd><kbd>→</kbd></span>Previous, next</span>
+        <span class="k"><span class="kk"><kbd>R3</kbd><kbd>↓</kbd></span>Pause or resume</span>
+      </div>
+    </div>
+    <div class="kgroup"><b>Radio wheel</b>
+      <div class="kitems">
+        <span class="k"><span class="kk"><kbd>L2</kbd><kbd>R2</kbd></span>Previous, next</span>
+        <span class="k"><span class="kk"><kbd>L3</kbd></span>Next folder</span>
+      </div>
     </div>
   </section>
 </div>
@@ -353,6 +387,8 @@ function markTrack() {
     li.classList.toggle("on", state.folder === 0 && String(state.pos) === li.dataset.i);
   });
 }
+/* A slider's pink part and the number beside it follow its value. */
+function fill(id) { var e = $(id); e.style.setProperty("--p", e.value + "%"); $(id + "-v").textContent = e.value; }
 function render() {
   $("now").textContent = state.now || "Nothing playing";
   $("ver").textContent = state.version ? " · v" + state.version : "";
@@ -364,13 +400,15 @@ function render() {
   }
   $("prog").hidden = !(state.dur > 0);
   if (state.dur > 0) {
-    $("p-bar").max = state.dur; $("p-bar").value = Math.min(state.elapsed, state.dur);
+    var pct = Math.round(100 * Math.min(state.elapsed, state.dur) / state.dur);
+    $("p-bar").firstChild.style.width = pct + "%"; $("p-bar").setAttribute("aria-valuenow", pct);
     $("p-at").textContent = clock(state.elapsed); $("p-len").textContent = clock(state.dur);
   }
   if (live !== shownLive) { shownLive = live; setTab(live ? "st" : "sc"); }   /* the tab of what plays, when that changes */
   $("nowcard").classList.toggle("paused", !!state.paused);
   if (document.activeElement !== $("vol")) $("vol").value = state.vol;
   if (document.activeElement !== $("fvol")) $("fvol").value = state.fvol;
+  fill("vol"); fill("fvol");
   $(state.foot === "play" ? "f-play" : "f-pause").checked = true;
   $(state.notify ? "n-on" : "n-off").checked = true;
   if (demo && !$("tracks").children.length) drawTracks();
@@ -537,6 +575,8 @@ $("pause").onclick = function () { state.paused = !state.paused; render(); cmd(s
 Array.prototype.forEach.call(document.querySelectorAll("[data-cmd]"), function (b) { b.onclick = function () { cmd(b.getAttribute("data-cmd")); }; });
 $("vol").onchange = function () { state.vol = +$("vol").value; cmd("vol " + state.vol); };
 $("fvol").onchange = function () { state.fvol = +$("fvol").value; cmd("fvol " + state.fvol); };
+$("vol").oninput = function () { fill("vol"); };
+$("fvol").oninput = function () { fill("fvol"); };
 Array.prototype.forEach.call(document.querySelectorAll("input[name=foot]"), function (r) { r.onchange = function () { state.foot = r.value; cmd("foot " + r.value); }; });
 Array.prototype.forEach.call(document.querySelectorAll("input[name=notify]"), function (r) { r.onchange = function () { state.notify = r.value === "on"; cmd("notify " + r.value); }; });
 load();
