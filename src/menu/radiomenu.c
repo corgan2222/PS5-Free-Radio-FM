@@ -235,6 +235,7 @@ typedef struct {
     char now[200]; int paused, audible, offline, vol, volfoot, elapsed, dur;   /* vol: the one that counts now; volfoot: it is the on-foot one */
     char cats[16][48]; int ncat, cat, mus;   /* mus: the player's folder of MP3 files, -1 without one */
     int onrow, tab;                                         /* the tab row has the keys; 0 = SoundCloud, 1 = stations */
+    int opt, osel, o_vol, o_fvol, o_foot, o_notify, o_shuffle;   /* the settings panel is up; its row; the player's values */
     int web; char addr[64];                                 /* the address panel is up; the web page's address */
     int bview, bsel, boff, bstate;                          /* Browse: 1 = stations (else genres), the genre's row, page offset, 0 asking / 1 there / 2 no answer */
     char btag[40], bmsg[100], rgenre[ROWS][24];             /* its genre, what the last add or listen said, each station's genre */
@@ -320,6 +321,28 @@ static rgb genre_rgb(const char *genre) {
 }
 
 /* The address panel: where the web page is, as text and as a QR code a phone's camera reads. */
+/* The player's settings, as the web page has them: two volumes and three switches. */
+static void opt_panel(void) {
+    static const char *const name[5] = { "Volume in the vehicle", "Volume on foot", "When you get out", "PS5 message on a new track", "Shuffle" };
+    char v[5][24];
+    snprintf(v[0], sizeof v[0], "%d", g_v.o_vol);
+    snprintf(v[1], sizeof v[1], "%d", g_v.o_fvol);
+    snprintf(v[2], sizeof v[2], "%s", g_v.o_foot ? "Pause" : "Keep playing");
+    snprintf(v[3], sizeof v[3], "%s", g_v.o_notify ? "On" : "Off");
+    snprintf(v[4], sizeof v[4], "%s", g_v.o_shuffle ? "On" : "Off");
+    text("SETTINGS", 30, 284, 20, TEAL, 255);
+    for (int i = 0; i < 5; i++) {
+        int y = LIST_Y + i * ROW_H, sel = i == g_v.osel, on = i < 2 || (i == 2 ? g_v.o_foot : i == 3 ? g_v.o_notify : g_v.o_shuffle);
+        if (sel) { rrect(14, y, W - 28, ROW_H - 6, 14, HOT, 70); rrect(14, y + 10, 5, ROW_H - 26, 2, PINK, 255); }
+        text(name[i], 34, y + 10, 21, sel ? INK : DIM, 255);
+        text(v[i], W - 34 - (int)text_width(v[i], 21), y + 10, 21, on ? SUN : DIM, 255);
+        if (i < 2) {                                           /* a volume: its bar */
+            int val = i ? g_v.o_fvol : g_v.o_vol, w = (W - 68) * val / 100;
+            rrect(34, y + 46, W - 68, 6, 3, DEEP, 255);
+            if (w > 5) rrect(34, y + 46, w, 6, 3, PINK, 255);
+        } else if (i == 4) text("SoundCloud and Music, not stations", 34, y + 40, 15, DIM, 200);
+    }
+}
 static void web_panel(void) {
     static unsigned char m[QR3_SIZE][QR3_SIZE];
     static const rgb white = { 255, 255, 255 }, black = { 0, 0, 0 };
@@ -376,7 +399,7 @@ static void draw(void) {
     snprintf(t, sizeof t, g_v.volfoot ? "Vol on foot %d" : "Vol %d", g_v.vol);
     text(t, W - 34 - (int)text_width(t, 17), 230, 17, DIM, 255);
 
-    if (g_v.web) web_panel(); else {
+    if (g_v.web) web_panel(); else if (g_v.opt) opt_panel(); else {
     /* categories */
     static const char *const tabs[4] = { "SoundCloud", "Stations", "Browse", "Music" };
     x = 24;
@@ -423,12 +446,19 @@ static void draw(void) {
     }
 
     /* footer */
-    if (g_v.total > 0 && !g_v.web && g_v.tab != 2) {        /* where in the list, beside the tabs */
+    if (g_v.total > 0 && !g_v.web && !g_v.opt && g_v.tab != 2) {        /* where in the list, beside the tabs */
         snprintf(t, sizeof t, "%d / %d", g_v.sel + 1, g_v.total);
         text(t, W - 28 - (int)text_width(t, 17), 284, 17, SUN, 255);
     }
     rrect(24, H - 84, W - 48, 2, 1, PINK, 120);             /* the keys, in two rows */
     x = 22;
+    if (g_v.opt) {                                          /* the settings have keys of their own */
+        key_face(K_CROSS, "Change", &x, H - 76);
+        key_face(K_CIRCLE, "Back", &x, H - 76);
+        x = 22;
+        key_name("< >", "Less, more", &x, H - 42);
+        return;
+    }
     int stations = g_v.tab == 2 && g_v.bview && !g_v.web;   /* a page of the directory: other things on three keys */
     int music = g_v.tab == 3 && !g_v.web, groups = music && g_v.mview && !g_v.mgroup[0];
     char view_key[32];
@@ -441,6 +471,7 @@ static void draw(void) {
     key_name("L2 R2", "Volume", &x, H - 42);
     key_name("< >", "Page", &x, H - 42);
     key_face(K_SQUARE, stations ? "Listen" : g_v.tab == 1 && !g_v.web ? "Remove" : music ? view_key : "Phone", &x, H - 42);
+    if (!music) key_name("OPT", "Settings", &x, H - 42);     /* beside "View: ..." there is no room: the key works all the same */
 }
 
 /* The now-playing card into the canvas's top TOAST_W x TOAST_H. The card keeps to the strip's lower 100 pixels: a
@@ -655,6 +686,7 @@ int main(int argc, char **argv) {
     if (g_v.nnames > 2) snprintf(g_v.now, sizeof g_v.now, "%s", g_v.names[2]);
     snprintf(g_v.addr, sizeof g_v.addr, "http://192.168.1.10:9180");
     g_v.web = argc > 5;                                     /* any sixth argument: the address panel */
+    if (getenv("OPT")) { g_v.opt = 1; g_v.osel = 1; g_v.o_vol = 70; g_v.o_fvol = 25; g_v.o_foot = 1; g_v.o_shuffle = 1; }   /* OPT=1: the settings panel */
     if (argc > 6) {                                         /* a seventh argument: Browse, its stations; an eighth: its genres */
         const char *nm[] = { "Bassdrive", "DnB Radio", "Jungletrain.net" }, *sub[] = { "drum and bass - US - 192 kbit/s", "drum and bass - GB - 128 kbit/s", "jungle - DE - 256 kbit/s" };
         g_v.tab = 2; g_v.bview = argc < 8; g_v.cur = -1; g_v.sel = 1; g_v.bstate = 1; g_v.web = 0;
@@ -709,6 +741,7 @@ int main(int argc, char **argv) {
 
 #define BASE 0x400000ULL
 #define RB (BASE + RB_RVA)
+#define B_OPTIONS 0x8u
 #define B_UP 0x10u
 #define B_RIGHT 0x20u
 #define B_DOWN 0x40u
@@ -873,6 +906,25 @@ static int poll_now(int stop) {
 }
 
 /* Fills the view from the player. Returns 1 when something on screen changed. */
+/* The settings as the player holds them, for the panel. */
+static void opt_load(void) {
+    char r[512] = "", foot[8] = "pause", *v;
+    if (player("opts", r, sizeof r) > 0) sscanf(r, "%7s %d %d %d", foot, &g_v.o_notify, &g_v.o_fvol, &g_v.o_shuffle);
+    g_v.o_foot = !strcmp(foot, "pause");
+    if (player("status", r, sizeof r) > 0 && (v = strstr(r, " vol "))) g_v.o_vol = atoi(v + 5);
+}
+/* The marked setting one step on: d -1 less, 1 more, 2 the cross (a switch flips, a volume goes up). */
+static void opt_change(int d) {
+    char c[40];
+    int step = d < 0 ? -5 : 5, *vol = g_v.osel ? &g_v.o_fvol : &g_v.o_vol;
+    if (g_v.osel < 2) {
+        *vol = *vol + step < 0 ? 0 : *vol + step > 100 ? 100 : *vol + step;
+        snprintf(c, sizeof c, g_v.osel ? "fvol %d" : "vol %d", *vol);
+    } else if (g_v.osel == 2) snprintf(c, sizeof c, "foot %s", (g_v.o_foot = !g_v.o_foot) ? "pause" : "play");
+    else if (g_v.osel == 3) snprintf(c, sizeof c, "notify %s", (g_v.o_notify = !g_v.o_notify) ? "on" : "off");
+    else snprintf(c, sizeof c, "shuffle %s", (g_v.o_shuffle = !g_v.o_shuffle) ? "on" : "off");
+    player(c, NULL, 0);
+}
 static int refresh(int force_list) {
     static view old;
     char r[4200];
@@ -1271,7 +1323,7 @@ int main(void) {
         else if (toast_step(now, pic, &b, bridge, &seq)) dirty = 1;     /* the card is over: off, as the menu closes */
         if (want && !open) {                                 /* opens once the copy thread runs */
             if (thread_step()) {
-                open = 1; dirty = 1; g_v.onrow = 0; g_v.web = 0;
+                open = 1; dirty = 1; g_v.onrow = 0; g_v.web = 0; g_v.opt = 0;
                 {   /* this PS5's address: what a socket towards the outside would send from; nothing is sent */
                     struct sockaddr_in to, me;
                     socklen_t ml = sizeof me;
@@ -1293,6 +1345,15 @@ int main(void) {
             else if (g_thr < 0) want = 0;
         } else if (open) {
             char c[300];
+            if (g_v.opt) {                                   /* the settings: up and down choose, left, right and cross change */
+                int d = edge & B_RIGHT ? 1 : edge & B_LEFT ? -1 : edge & B_CROSS ? 2 : 0;
+                if (edge & (B_CIRCLE | B_OPTIONS)) { g_v.opt = 0; poll_at = 0; }
+                if ((edge & B_DOWN) && g_v.osel < 4) g_v.osel++;
+                if ((edge & B_UP) && g_v.osel > 0) g_v.osel--;
+                if (d) opt_change(d);
+                if (edge) dirty = 1;
+                edge = 0;
+            } else if ((edge & B_OPTIONS) && !g_v.web) { opt_load(); g_v.opt = 1; g_v.osel = 0; dirty = 1; edge = 0; }
             if (g_v.web) {                                   /* the address panel: square or circle goes back, nothing else acts */
                 if (edge & (B_SQUARE | B_CIRCLE)) { g_v.web = 0; dirty = 1; }
                 edge = 0;
