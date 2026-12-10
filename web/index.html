@@ -53,10 +53,12 @@
   .sub { font-size: 13px; color: var(--dim); }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
   button, .seg label {
-    font: inherit; font-weight: 700; color: var(--ink); background: rgba(255, 255, 255, .08); border: 1px solid var(--line);
+    font: inherit; font-weight: 700; color: var(--ink); background: rgba(255, 255, 255, .15); border: 1px solid rgba(255, 255, 255, .38);
     border-radius: 999px; padding: 9px 16px; cursor: pointer;
   }
-  button:hover { background: rgba(255, 255, 255, .16); }
+  /* under the pointer: the yellow ring the game's menu draws around what is selected */
+  button:hover:not(:disabled) { box-shadow: 0 0 0 3px var(--sun); }
+  button:disabled { opacity: .55; cursor: default; }
   button:focus-visible, input:focus-visible, .seg input:focus-visible + label { outline: 3px solid var(--teal); outline-offset: 2px; }
   button.go { background: var(--hot); border-color: var(--hot); }
   button.go:hover { background: var(--pink); }
@@ -85,7 +87,9 @@
   .msg { min-height: 22px; font-size: 13px; color: var(--sun); margin-top: 8px; }
   .tracks { max-height: 70vh; overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
   .tracks li { cursor: pointer; border-radius: 12px; padding: 8px; border-top: 0; }
-  .tracks li:hover { background: rgba(255, 255, 255, .07); }
+  /* a row under the pointer: the pink bar and tint of the game's selected row */
+  .tracks li:hover, #stations li:hover, #found li:hover { background: rgba(255, 46, 136, .28); box-shadow: inset 4px 0 0 var(--pink); }
+  #stations li, #found li { border-radius: 12px; padding-left: 8px; padding-right: 8px; }
   .tracks li.on { background: rgba(255, 46, 136, .28); box-shadow: inset 4px 0 0 var(--pink); }
   .tracks li:focus-visible { outline: 3px solid var(--teal); outline-offset: -3px; }
   .artbox { width: 52px; height: 52px; border-radius: 9px; flex: none; background: var(--deep); position: relative; overflow: hidden; }
@@ -105,8 +109,8 @@
   .tabs button[aria-selected=true] { background: var(--pink); border-color: var(--pink); color: var(--night); }
   [hidden] { display: none !important; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-  .chips button { padding: 5px 12px; font-size: 13px; }
-  .chips button.on { background: var(--sun); border-color: var(--sun); color: var(--night); }
+  .chips button { padding: 5px 12px; font-size: 13px; color: var(--night); border-color: transparent; }   /* its colour: the genre's */
+  .chips button.on { box-shadow: 0 0 0 2px var(--night), 0 0 0 5px var(--sun); }
   select option { color: #140a26; }
   audio { width: 100%; margin-top: 10px; }
   .demo[hidden] { display: none; }
@@ -459,6 +463,7 @@ function browse(more) {
 }
 GENRES.forEach(function (g) {
   var b = el("button", null, g); b.type = "button"; b.setAttribute("aria-pressed", "false");
+  b.style.background = genreColor(g);
   b.onclick = function () {
     find.tag = find.tag === g ? "" : g;
     Array.prototype.forEach.call($("f-tags").children, function (o) { var on = o.textContent === find.tag; o.classList.toggle("on", on); o.setAttribute("aria-pressed", on ? "true" : "false"); });
