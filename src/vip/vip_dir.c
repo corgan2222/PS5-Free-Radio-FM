@@ -2,7 +2,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include "vip_dir.h"
+#include "vip_genres.h"
 
 // ---------------- the directory's answer ----------------
 /* The value of "key" inside the flat object [obj, end): a string without its quotes and escapes, or a number as
@@ -87,8 +89,24 @@ int vip_dir_parse(const char *json, struct dir_row *rows, int max) {
     return n;
 }
 
+/* The stations a tag has, out of the directory's list of tags: counts[1 + i] for VIP_GENRES[i]. */
+void vip_dir_parse_counts(const char *json, int counts[17]) {
+    for (const char *p = json; *p;) {
+        const char *obj = strchr(p, '{');
+        if (!obj) break;
+        const char *end = strchr(obj, '}');
+        if (!end) break;
+        char name[48], num[16];
+        if (field(obj, end, "name", name, sizeof name) && field(obj, end, "stationcount", num, sizeof num))
+            for (int i = 0; i < 16; i++) if (!strcmp(name, VIP_GENRES[i])) counts[1 + i] = atoi(num);
+        p = end + 1;
+    }
+}
+
 #ifndef VIP_DIR_NO_NET
+#include <dirent.h>
 #include <pthread.h>
+#include <unistd.h>
 #include "../player/stream.h"
 
 static const char *const SERVERS[] = { "https://de1.api.radio-browser.info", "https://de2.api.radio-browser.info", "https://all.api.radio-browser.info" };
@@ -98,8 +116,10 @@ static int (*g_icon)(const char *name, const char *url);
 static vip_log_fn L;
 static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
 static struct dir_row g_row[DIR_PAGE];
-static int g_n, g_state = 2, g_offset, g_finding, g_adding, g_changed;
-static char g_tag[40], g_result[200];
+static int g_n, g_state = 2, g_offset, g_finding, g_adding, g_changed, g_counting;
+static unsigned g_gen;                          /* +1 with every question: an older one's work is dropped */
+static char g_tag[40], g_cc[4], g_result[200];
+static int g_counts[17] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
 
 void vip_dir_init(const char *data_dir, int (*check)(const char *url, char *why, size_t cap),
                   int (*icon)(const char *name, const char *url), vip_log_fn log) {
@@ -107,52 +127,103 @@ void vip_dir_init(const char *data_dir, int (*check)(const char *url, char *why,
     g_check = check; g_icon = icon; L = log;
 }
 
+/* One GET at the first server that answers 200. Returns the body's length, -1 when none did. */
+static long ask(const char *path, char *out, size_t cap) {
+    char url[520];
+    for (size_t s = 0; s < sizeof SERVERS / sizeof *SERVERS; s++) {
+        void *keep = NULL;
+        size_t len = 0;
+        snprintf(url, sizeof url, "%s%s", SERVERS[s], path);
+        long st = vr_http_fetch(&keep, url, out, cap - 1, &len);
+        vr_http_done(&keep);
+        if (st == 200 && len < cap) { out[len] = 0; return (long)len; }
+        L("directory: %s answered %ld", SERVERS[s], st);
+    }
+    return -1;
+}
+
+/* A station's logo into <data>/dircache/<key>.png or .jpg for the menu's list; only PNG and JPEG, at most 300 KB. */
+static void logo(const struct dir_row *r) {
+    static char buf[300 * 1024];
+    char path[300];
+    void *keep = NULL;
+    size_t len = 0;
+    long st = vr_http_fetch(&keep, r->icon, buf, sizeof buf, &len);
+    vr_http_done(&keep);
+    const unsigned char *b = (const unsigned char *)buf;
+    int png = len > 8 && !memcmp(b, "\x89PNG", 4), jpg = len > 3 && b[0] == 0xFF && b[1] == 0xD8;
+    if (st != 200 || (!png && !jpg)) return;
+    snprintf(path, sizeof path, "%s/dircache/%s.%s", g_dir, r->key, png ? "png" : "jpg");
+    FILE *f = fopen(path, "wb");
+    if (f) { fwrite(buf, 1, len, f); fclose(f); }
+}
+
 static void *find_thread(void *arg) {
     static char json[192 * 1024];
     static struct dir_row rows[DIR_PAGE];
-    char tag[40], enc[130] = "", url[420];
-    int offset, n = 0, ok = 0;
     (void)arg;
-    pthread_mutex_lock(&g_mx);
-    snprintf(tag, sizeof tag, "%s", g_tag);
-    offset = g_offset;
-    pthread_mutex_unlock(&g_mx);
-    for (size_t i = 0, o = 0; tag[i] && o + 4 < sizeof enc; i++) {     /* the tag as part of an address */
-        unsigned char c = (unsigned char)tag[i];
-        if ((c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'z')) enc[o++] = (char)c; else o += (size_t)snprintf(enc + o, 4, "%%%02X", c);
-        enc[o] = 0;
+    for (;;) {
+        char tag[40], cc[4], enc[130] = "", path[400];
+        unsigned gen;
+        int offset, n = 0;
+        pthread_mutex_lock(&g_mx);
+        snprintf(tag, sizeof tag, "%s", g_tag);
+        snprintf(cc, sizeof cc, "%s", g_cc);
+        offset = g_offset;
+        gen = g_gen;
+        pthread_mutex_unlock(&g_mx);
+        for (size_t i = 0, o = 0; tag[i] && o + 4 < sizeof enc; i++) {     /* the tag as part of an address */
+            unsigned char c = (unsigned char)tag[i];
+            if ((c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'z')) enc[o++] = (char)c; else o += (size_t)snprintf(enc + o, 4, "%%%02X", c);
+            enc[o] = 0;
+        }
+        snprintf(path, sizeof path, "/json/stations/search?limit=%d&offset=%d&hidebroken=true&codec=MP3&order=clickcount&reverse=true%s%s%s%s",
+                 DIR_PAGE, offset, enc[0] ? "&tag=" : "", enc, cc[0] ? "&countrycode=" : "", cc);
+        long len = ask(path, json, sizeof json);
+        if (len >= 0) n = vip_dir_parse(json, rows, DIR_PAGE);
+        for (int i = 0; i < n; i++) {                                      /* a name for each logo's file: a number of its address */
+            unsigned h = 2166136261u;
+            for (const char *p = rows[i].icon; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
+            if (rows[i].icon[0]) snprintf(rows[i].key, sizeof rows[i].key, "%08x", h);
+        }
+        pthread_mutex_lock(&g_mx);
+        int current = gen == g_gen;
+        if (current) { memcpy(g_row, rows, sizeof g_row); g_n = len >= 0 ? n : 0; g_state = len >= 0 ? 1 : 2; }
+        pthread_mutex_unlock(&g_mx);
+        L("directory: tag \"%s\" country \"%s\" from %d: %s, %d stations", tag, cc, offset, len >= 0 ? "answered" : "no answer", n);
+        if (current) {                                                     /* the list is out; now its logos, older ones away first */
+            char dirp[200], file[520];
+            snprintf(dirp, sizeof dirp, "%s/dircache", g_dir);
+            mkdir(dirp, 0755);
+            DIR *d = opendir(dirp);
+            for (struct dirent *e; d && (e = readdir(d));)
+                if (e->d_name[0] != '.') { snprintf(file, sizeof file, "%s/%s", dirp, e->d_name); remove(file); }
+            if (d) closedir(d);
+            for (int i = 0; i < n; i++) {
+                pthread_mutex_lock(&g_mx);
+                current = gen == g_gen;
+                pthread_mutex_unlock(&g_mx);
+                if (!current) break;                                       /* another page was asked for meanwhile */
+                if (rows[i].key[0]) logo(&rows[i]);
+            }
+        }
+        pthread_mutex_lock(&g_mx);
+        if (gen == g_gen) { g_finding = 0; pthread_mutex_unlock(&g_mx); return NULL; }
+        pthread_mutex_unlock(&g_mx);                                       /* a newer question waits: answer that */
     }
-    for (size_t s = 0; s < sizeof SERVERS / sizeof *SERVERS && !ok; s++) {
-        void *keep = NULL;
-        size_t len = 0;
-        snprintf(url, sizeof url, "%s/json/stations/search?limit=%d&offset=%d&hidebroken=true&codec=MP3&order=clickcount&reverse=true%s%s",
-                 SERVERS[s], DIR_PAGE, offset, enc[0] ? "&tag=" : "", enc);
-        long st = vr_http_fetch(&keep, url, json, sizeof json - 1, &len);
-        vr_http_done(&keep);
-        if (st == 200 && len < sizeof json) { json[len] = 0; n = vip_dir_parse(json, rows, DIR_PAGE); ok = 1; }
-        else L("directory: %s answered %ld", SERVERS[s], st);
-    }
-    pthread_mutex_lock(&g_mx);
-    if (ok) { memcpy(g_row, rows, sizeof g_row); g_n = n; }
-    else g_n = 0;
-    g_state = ok ? 1 : 2;
-    g_finding = 0;
-    pthread_mutex_unlock(&g_mx);
-    L("directory: tag \"%s\" from %d: %s, %d stations", tag, offset, ok ? "answered" : "no answer", n);
-    return NULL;
 }
 
-void vip_dir_find(const char *tag, int offset) {
+void vip_dir_find(const char *tag, const char *cc, int offset) {
     pthread_t t;
     pthread_mutex_lock(&g_mx);
-    int busy = g_finding;
-    if (!busy) {
-        snprintf(g_tag, sizeof g_tag, "%s", tag);
-        g_offset = offset < 0 ? 0 : offset;
-        g_state = 0; g_n = 0; g_finding = 1;
-    }
+    snprintf(g_tag, sizeof g_tag, "%s", tag);
+    snprintf(g_cc, sizeof g_cc, "%s", cc);
+    g_offset = offset < 0 ? 0 : offset;
+    g_state = 0; g_n = 0; g_gen++;
+    int start = !g_finding;
+    g_finding = 1;
     pthread_mutex_unlock(&g_mx);
-    if (busy) return;                                                  /* one question at a time: the menu asks again */
+    if (!start) return;                                                    /* the running thread takes the new question */
     if (pthread_create(&t, NULL, find_thread, NULL)) { pthread_mutex_lock(&g_mx); g_finding = 0; g_state = 2; pthread_mutex_unlock(&g_mx); }
     else pthread_detach(t);
 }
@@ -160,9 +231,40 @@ void vip_dir_find(const char *tag, int offset) {
 int vip_dir_found(char *out, size_t cap) {
     pthread_mutex_lock(&g_mx);
     int m = snprintf(out, cap, "%d %d", g_state, g_offset);
-    for (int i = 0; i < g_n && m < (int)cap - 160; i++)
-        m += snprintf(out + m, cap - (size_t)m, "\n%s|%s|%s|%d", g_row[i].name, g_row[i].genre, g_row[i].cc, g_row[i].bitrate);
+    for (int i = 0; i < g_n && m < (int)cap - 180; i++)
+        m += snprintf(out + m, cap - (size_t)m, "\n%s|%s|%s|%d|%s", g_row[i].name, g_row[i].genre, g_row[i].cc, g_row[i].bitrate, g_row[i].key);
     pthread_mutex_unlock(&g_mx);
+    return m;
+}
+
+static void *count_thread(void *arg) {
+    static char json[256 * 1024];
+    int c[17];
+    (void)arg;
+    for (int i = 0; i < 17; i++) c[i] = 0;
+    long len = ask("/json/tags?order=stationcount&reverse=true&limit=400&hidebroken=true", json, sizeof json);
+    if (len >= 0) vip_dir_parse_counts(json, c);
+    if (ask("/json/stats", json, sizeof json) >= 0) {                      /* all stations, for "Most popular" */
+        const char *p = strstr(json, "\"stations\":");
+        if (p) c[0] = atoi(p + 11);
+    }
+    pthread_mutex_lock(&g_mx);
+    if (len >= 0) memcpy(g_counts, c, sizeof g_counts);
+    g_counting = len >= 0 ? 2 : 0;                                         /* no answer: the next question tries again */
+    pthread_mutex_unlock(&g_mx);
+    L("directory: station counts %s (techno %d)", len >= 0 ? "read" : "not read", c[1]);
+    return NULL;
+}
+
+int vip_dir_counts(char *out, size_t cap) {
+    pthread_t t;
+    int m = 0, start;
+    pthread_mutex_lock(&g_mx);
+    start = !g_counting;
+    if (start) g_counting = 1;
+    for (int i = 0; i < 17 && m < (int)cap - 12; i++) m += snprintf(out + m, cap - (size_t)m, "%s%d", i ? " " : "", g_counts[i]);
+    pthread_mutex_unlock(&g_mx);
+    if (start) { if (pthread_create(&t, NULL, count_thread, NULL)) { pthread_mutex_lock(&g_mx); g_counting = 0; pthread_mutex_unlock(&g_mx); } else pthread_detach(t); }
     return m;
 }
 

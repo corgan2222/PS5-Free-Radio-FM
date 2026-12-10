@@ -27,6 +27,11 @@ int main(void) {
     assert(strlen(r[2].name) == 40 && strlen(r[2].genre) == 20 && !r[2].icon[0] && r[2].bitrate == 320);
     assert(vip_dir_parse("no json at all", r, DIR_PAGE) == 0 && vip_dir_parse("[{\"name\":\"cut", r, DIR_PAGE) == 0);
     assert(vip_dir_parse(json, r, 1) == 1);
+    int c[17];
+    memset(c, 0, sizeof c);
+    vip_dir_parse_counts("[{\"name\":\"pop\",\"stationcount\":4123},{\"name\":\"techno pop\",\"stationcount\":7},"
+                         "{\"name\":\"techno\",\"stationcount\":1558},{\"name\":\"drum and bass\",\"stationcount\":301}]", c);
+    assert(c[0] == 0 && c[1] == 1558 && c[4] == 301 && c[10] == 4123 && c[2] == 0);   /* only the exact names count */
     puts("ok");
     return 0;
 }

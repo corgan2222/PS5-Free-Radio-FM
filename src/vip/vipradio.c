@@ -15,8 +15,9 @@
 //                         list F N ("<entries> <playing or -1>", then 8 entry names of folder F from N)
 //                         direct (on foot: go on through the PS5's own audio output, until a vehicle is entered) |
 //                         volstep N (the volume that counts right now, by N; answers "<1 on foot> <volume>")
-//                         and for the menu's station directory (vip_dir.h): find <offset> <tag> | found | add N |
-//                         added | try N (plays station N of the page without adding it)
+//                         and for the menu's station directory (vip_dir.h): find <offset> <country or -> <tag> |
+//                         found | counts | add N | added | try N (plays station N of the page without adding
+//                         it) | del N (takes station N out of stations.txt)
 //   <data>/vipradio.txt   those two settings and the volume
 //   <data>/vipradio.log   one line per step
 //   TCP 9180              the web page (web.c)
@@ -335,6 +336,25 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         L("direct: on foot, the PS5's own audio output takes over");
     }
     if (!strncmp(c, "try ", 4)) return vip_dir_entry(atoi(c + 4), g_preview, sizeof g_preview) ? C_PREVIEW : C_NONE;
+    if (!strncmp(c, "del ", 4)) {                   /* station N (0 = the first) out of stations.txt; its folder is N + 1 */
+        int want = atoi(c + 4), n = 0, gone = 0;
+        char line[768], keep[768];
+        FILE *in = fopen(DATA "/stations.txt", "r"), *out = in ? fopen(DATA "/stations.txt.tmp", "w") : NULL;
+        while (out && fgets(line, sizeof line, in)) {
+            char *name, *genre, *url;
+            snprintf(keep, sizeof keep, "%s", line);
+            if (web_split_station(line, &name, &genre, &url) && n++ == want) { gone = 1; L("ctl: station %s removed", name); continue; }
+            fputs(keep, out);
+            if (keep[0] && keep[strlen(keep) - 1] != '\n') fputc('\n', out);
+        }
+        if (in) fclose(in);
+        if (out) fclose(out);
+        if (!out || !gone || rename(DATA "/stations.txt.tmp", DATA "/stations.txt")) { remove(DATA "/stations.txt.tmp"); return C_NONE; }
+        int folder = want + 1, was = g_fcur;
+        if (folder < was) g_fcur--;                 /* the playing station moved up one place */
+        load_list();
+        return folder == was ? C_RELOAD : C_NONE;   /* the playing station itself is gone: whatever stands there now */
+    }
     if (!strncmp(c, "next", 4)) return C_NEXT;
     if (!strncmp(c, "prev", 4)) return C_PREV;
     if (!strncmp(c, "stop", 4)) return C_STOP;
@@ -376,11 +396,14 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         m = snprintf(a, sizeof a, "%d %d %d", (int)(g_played / 48000), g_dur_s,
                      !g_paused && (g_heard == 1 || (g_direct && g_on_foot && !g_game_paused)));
     else if (!strncmp(c, "opts", 4)) m = snprintf(a, sizeof a, "%s %d %d", g_foot_pause ? "pause" : "play", g_notify, g_foot_vol);
-    else if (!strncmp(c, "find ", 5)) {            /* "find <offset> <tag>": the tag may be missing or hold blanks */
-        const char *tag = strchr(c + 5, ' ');
-        vip_dir_find(tag ? tag + 1 : "", atoi(c + 5));
+    else if (!strncmp(c, "find ", 5)) {            /* "find <offset> <country or -> <tag>": the tag may be missing or hold blanks */
+        char cc[4] = "";
+        const char *p = strchr(c + 5, ' '), *tag = p ? strchr(p + 1, ' ') : NULL;
+        if (p && p[1] != '-') snprintf(cc, sizeof cc, "%.*s", (int)strcspn(p + 1, " ") > 2 ? 2 : (int)strcspn(p + 1, " "), p + 1);
+        vip_dir_find(tag ? tag + 1 : "", cc, atoi(c + 5));
         m = snprintf(a, sizeof a, "ok");
     } else if (!strncmp(c, "found", 5)) m = vip_dir_found(a, sizeof a);
+    else if (!strncmp(c, "counts", 6)) m = vip_dir_counts(a, sizeof a);
     else if (!strncmp(c, "added", 5)) m = vip_dir_added(a, sizeof a);
     else if (!strncmp(c, "add ", 4)) { vip_dir_add(atoi(c + 4)); m = snprintf(a, sizeof a, "ok"); }
     else if (!strncmp(c, "volstep ", 8)) {         /* on foot the direct output's own volume, else the radio's */
