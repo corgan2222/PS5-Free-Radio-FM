@@ -67,7 +67,7 @@ SITE8 = site + 8
 ORIG = bytes.fromhex("554889e541574156")
 
 expect(len(code) == define("RM_CAVE_LEN"), "blob length matches its define (%d bytes)" % len(code))
-expect(0x8F6B680 <= at and at + len(code) <= 0x8F6B9A0, "code inside the reserved 0x8F6B680..0x8F6B9A0")
+expect(0x8F6A700 <= at and at + len(code) <= 0x8F6AF80, "code inside the reserved 0x8F6A700..0x8F6AF80")
 expect(0xE7C6500 <= rb and rb + rb_span <= 0xE7C6600, "block inside the reserved 0xE7C6500..0xE7C6600")
 expect(site == 0x1F6B340 and blob("RM_SITE_ORIG") == ORIG, "site is the text lookup with its original 8 bytes")
 expect(rel_target(site, blob("RM_SITE_JMP")) == at, "site jump -> copy hook 0x%x" % at)

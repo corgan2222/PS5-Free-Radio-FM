@@ -12,7 +12,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 VIP = os.path.join(HERE, "..", "..", "vip")
-CAVE, CAVE_END = 0x8F6B680, 0x8F6B9A0      # reserved free code, must match rm.ld
+CAVE, CAVE_END = 0x8F6A700, 0x8F6AF80      # reserved free code, must match rm.ld
 SITE = 0x1F6B340                            # the text lookup
 ORIG = bytes.fromhex("554889e541574156")    # push rbp; mov rbp,rsp; push r15; push r14
 RB, RB_SPAN = 0xE7C6500, 0x100              # the block (../rm_block.h)

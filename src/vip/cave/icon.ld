@@ -5,9 +5,9 @@ GETTEX  = 0x8EF1290;   /* the image's GetTexture */
 SITE8   = 0x1F6B348;   /* the text lookup 0x1F6B340, behind its first 8 bytes */
 ENTRY(icon_hook)
 SECTIONS {
-  . = 0x8F6B300;      /* free text padding up to 0x8F6B600; the image hook (cave/icon_cave.py) follows there */
+  . = 0x8F6A400;      /* free text padding up to 0x8F6A600; the image hook (cave/icon_cave.py) follows there */
   .text : { *(.text.0hook) *(.text*) }
-  ASSERT(. <= 0x8F6B600, "icon hook too big")
+  ASSERT(. <= 0x8F6A600, "icon hook too big")
   . = 0xE7C6400;
   .rodata : { *(.rodata*) *(.data*) *(.bss*) *(COMMON) }
   ASSERT(SIZEOF(.rodata) == 0, "no constants in memory: code pages are execute-only")

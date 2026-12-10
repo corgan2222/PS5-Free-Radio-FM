@@ -17,14 +17,14 @@ import struct
 import sys
 
 BASE = 0x400000
-ICH_CAVE = 0x8F6B300      # icon hook, must match icon.ld
-ICH_END = 0x8F6B600
+ICH_CAVE = 0x8F6A400      # icon hook, must match icon.ld
+ICH_END = 0x8F6A600
 ICH_SITE = 0x1F6B340      # the text lookup
 ICH_ORIG = bytes.fromhex("554889e541574156")   # push rbp; mov rbp,rsp; push r15; push r14
 IC = 0xE7C63C0            # request block of icon.c, 0x28 bytes
 
-IP_CAVE = 0x8F6B600       # image hook
-IP_END = 0x8F6B700
+IP_CAVE = 0x8F6A600       # image hook
+IP_END = 0x8F6A700
 IP_SITE = 0x2402FB0
 IP_ORIG = bytes.fromhex("488b314885f67428")    # mov rsi,[rcx]; test rsi,rsi; je 0x2402FE0
 IP_CONT = IP_SITE + 8     # behind the three instructions
@@ -34,7 +34,7 @@ OFF = dict(KEY=0x00, GRC=0x08, IMG=0x10, UITEX=0x18, SEEN=0x20, USED=0x24, CALLS
            PINNED=0x38, HASH=0x40, SIZE=0x48)
 
 # Free code and data, and what we already use, as measured on the running game.
-FREE_CODE = [(0x8F6B300, 0x8F6B9A0), (0x8F6BC60, 0x8F6BF80)]
+FREE_CODE = [(0x8F6A3C0, 0x8F6AF80), (0x8F6BC60, 0x8F6BF80)]
 FREE_BSS = [(0xE7C63C0, 0xE7C6CC0), (0xE7C6F10, 0xE7C7000)]
 
 

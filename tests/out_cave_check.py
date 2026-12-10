@@ -83,8 +83,8 @@ others_code = [(define("ICH_CAVE_RVA", ICON), define("ICH_CAVE_LEN", ICON)),
                (define("TRK_CAVE_RVA", TXT), define("TRK_CAVE_LEN", TXT)),
                (define("RI_CAVE_RVA", RI), define("RI_CAVE_LEN", RI)),
                (define("RM_CAVE_RVA", RM), define("RM_CAVE_LEN", RM)),
-               (0x8F6B300, 0x8F6B4B4 - 0x8F6B300), (0x8F6B600, 0x8F6B67B - 0x8F6B600),
-               (0x8F6B680, 0x8F6B9A0 - 0x8F6B680), (0x8F6B9A0, 0x8F6BBE4 - 0x8F6B9A0),
+               (0x8F6A400, 0x8F6A5B4 - 0x8F6A400), (0x8F6A600, 0x8F6A67B - 0x8F6A600),
+               (0x8F6A700, 0x8F6AF80 - 0x8F6A700), (0x8F6B9A0, 0x8F6BBE4 - 0x8F6B9A0),
                (0x8F6BC00, 0x8F6BC58 - 0x8F6BC00)]
 for a, n in others_code:
     expect(a + n <= at or at + len(code) <= a, "code apart from 0x%x..0x%x" % (a, a + n))

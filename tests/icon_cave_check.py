@@ -79,7 +79,7 @@ expect(blob("IP_SITE_ORIG") == bytes.fromhex("488b314885f67428"), "image site or
 ip_cont, ip_zero = ip_site + 8, ip_site + 8 + 0x28
 expect(ip_site + 6 + 2 + 0x28 == ip_zero, "the site's je +0x28 goes to 0x%x" % ip_zero)
 # free code and data as measured on the running game, minus what is ours already
-free_code = [(0x8F6B300, 0x8F6B9A0), (0x8F6BC60, 0x8F6BF80)]
+free_code = [(0x8F6A3C0, 0x8F6AF80), (0x8F6BC60, 0x8F6BF80)]
 free_bss = [(0xE7C63C0, 0xE7C6CC0), (0xE7C6F10, 0xE7C7000)]
 expect(any(lo <= ich_at and ich_at + len(ich) <= hi for lo, hi in free_code), "icon hook inside free code")
 expect(any(lo <= ip_at and ip_at + len(ip) <= hi for lo, hi in free_code), "image hook inside free code")
