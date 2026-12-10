@@ -1000,6 +1000,7 @@ int main(void) {
     }
     g_log = fopen(DATA "/vipradio.log", "w");
     L("vipradio " RADIO_VERSION);
+    vip_notify("Free Radio FM " RADIO_VERSION, "Loaded. In GTA VI: L1 + R1 + right opens the menu.", "");   /* seen on the PS5 that it runs */
     g_seed = (unsigned)time(NULL) ^ (unsigned)getpid() << 16;
     opts_load();
     chmod(DATA, 0755);                            /* the system UI reads the pictures for its messages from here */

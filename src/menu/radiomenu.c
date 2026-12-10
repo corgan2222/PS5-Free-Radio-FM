@@ -467,11 +467,11 @@ static void draw(void) {
     key_face(K_TRIANGLE, "Pause", &x, H - 76);
     key_face(K_CIRCLE, stations || (music && g_v.mgroup[0]) ? "Back" : "Close", &x, H - 76);
     key_name("L1 R1", "Tab", &x, H - 76);
+    key_name("OPT", "Settings", &x, H - 76);
     x = 22;
     key_name("L2 R2", "Volume", &x, H - 42);
     key_name("< >", "Page", &x, H - 42);
     key_face(K_SQUARE, stations ? "Listen" : g_v.tab == 1 && !g_v.web ? "Remove" : music ? view_key : "Phone", &x, H - 42);
-    if (!music) key_name("OPT", "Settings", &x, H - 42);     /* beside "View: ..." there is no room: the key works all the same */
 }
 
 /* The now-playing card into the canvas's top TOAST_W x TOAST_H. The card keeps to the strip's lower 100 pixels: a
