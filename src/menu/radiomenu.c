@@ -651,7 +651,7 @@ static int thread_step(void) {
         if (g_rb.start_state == 2) site_back();                    /* created: its block follows within moments */
         if (now - g_thr_at > 30000) {
             site_back();
-            if (++g_thr_tries >= 3) THR_OFF("thread: no start in 30 s, three times: menu off");
+            if (++g_thr_tries >= 12) THR_OFF("thread: no start in ten minutes: menu off");
             g_thr = 0;
             g_thr_retry = now + 20000;
             say("thread: no start in 30 s (state %u): again in 20 s", g_rb.start_state);

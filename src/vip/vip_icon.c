@@ -46,6 +46,22 @@ static uint64_t g_key, g_img, g_tex, g_grc, g_hash;
 static unsigned g_ver;              /* version of the pixels in our picture */
 static int g_px_said, g_cleared;    /* lines logged once per game */
 static int g_lent;                  /* our jump stands where the text capture's stood: that one goes back, not the original */
+static int g_tries;                 /* passes that saw no text lookup (the game shows no new text while nobody plays) */
+static long long g_wait_until;      /* no new pass before this moment */
+
+/* A pass without a text lookup in 10 s: the jump comes out, and after a pause the same pass starts again. Returns 0
+   once that has gone on for about ten minutes. */
+static void go(int s);
+static void ich_back(void);
+static long long now_ms(void);
+static int again(int state) {
+    ich_back();
+    if (++g_tries > 40) return 0;
+    if (g_tries == 1) L("icon: the game looks up no text right now, trying again until it does");
+    g_wait_until = now_ms() + 5000;
+    go(state);
+    return 1;
+}
 static unsigned char g_px_buf[PX_BYTES];   /* the picture being written into the texture, row by row */
 static int g_px_row = -1;           /* its next row, -1 = none under way */
 static uint64_t g_px_mem;
@@ -241,8 +257,9 @@ static void start(void) {
 
 /* The jump at the text lookup for one pass. */
 static void arm(int next, const char *what) {
+    if (now_ms() < g_wait_until) return;
     int r = ich_arm();
-    if (r == 1) { go(next); L("icon: asking the game for %s", what); return; }
+    if (r == 1) { go(next); if (!g_tries) L("icon: asking the game for %s", what); return; }
     if (r == -1) { if (say_once()) L("icon: waiting for the text lookup to be free"); return; }
     if (r == -2) OFF("icon: the text lookup is changed by something else, no own picture");
     OFF("icon: jump write at the text lookup failed");
@@ -252,10 +269,11 @@ static void img_wait(void) {
     uint32_t done = 0;
     if (!rd(IC + 4, &done, 4)) return;
     if (!done) {
-        if (now_ms() - g_t > 10000) { ich_back(); OFF("icon: no text lookup in 10 s: no own picture"); }
+        if (now_ms() - g_t > 10000 && !again(S_IMG_ARM)) OFF("icon: no text lookup for ten minutes: no own picture");
         return;
     }
     ich_back();
+    g_tries = 0;
     if (done != 1 || !rd(IC + 8, &g_img, 8) || !g_img) OFF("icon: the factory gave no image (done %u): no own picture", done);
     go(S_FILL);
 }
@@ -299,7 +317,7 @@ static void tex_wait(void) {
     if (done == 4) OFF("icon: helper thread did not start: no own picture");
     if (done != 3) {
         long long el = now_ms() - g_t;
-        if (done < 2 && el > 10000) { ich_back(); OFF("icon: no text lookup in 10 s (texture step): no own picture"); }
+        if (done < 2 && el > 10000) { if (!again(S_TEX_ARM)) OFF("icon: no text lookup for ten minutes (texture step): no own picture"); return; }
         if (done == 2 && el > 15000) OFF("icon: texture not made in 15 s: no own picture");
         return;
     }
@@ -382,7 +400,7 @@ static void live(const unsigned char *rgba, unsigned version) {
 void vip_icon_init(vip_log_fn log) { L = log; }
 
 void vip_icon_tick(pid_t pid, uint64_t station, const unsigned char *rgba, unsigned version) {
-    if (pid != g_pid) { g_pid = pid; go(S_START); g_key = g_img = g_tex = g_grc = g_hash = 0; g_ver = 0; g_px_said = g_cleared = 0; g_t_log = 0; g_px_row = -1; }
+    if (pid != g_pid) { g_pid = pid; go(S_START); g_key = g_img = g_tex = g_grc = g_hash = 0; g_ver = 0; g_px_said = g_cleared = 0; g_t_log = 0; g_px_row = -1; g_tries = 0; g_wait_until = 0; }
     if (g_pid <= 0 || !station || g_s == S_OFF) return;
     switch (g_s) {
     case S_START: if (rgba) start(); break;

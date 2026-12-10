@@ -82,7 +82,7 @@ int vip_out_ready(pid_t pid) {
         if (B.start_state == 2) site_back();       /* created: its block follows within moments */
         if (now - g_at > 30000) {
             site_back();
-            if (++g_tries >= 3) OFF("out: no start in 30 s, three times: no sound on foot");
+            if (++g_tries >= 12) OFF("out: no start in ten minutes: no sound on foot");
             g_s = 0;
             g_retry = now + 20000;
             L("out: no start in 30 s (state %u): again in 20 s", B.start_state);
