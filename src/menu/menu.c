@@ -12,7 +12,7 @@
 // first shown.
 //
 // While the menu is closed, the payload asks the player once a second what plays. When a title starts that is heard
-// and differs from the last one shown, a small card (TOAST_*: 4 x 2 tiles at the top centre) shows it for seven
+// and differs from the last one shown, a card (TOAST_*: 4 x 2 or 4 x 1 tiles at the top centre) shows it for seven
 // seconds, fades out in three steps, and the layer is switched off as when the menu closes. The card leaves the game
 // all its buttons (menu_open 0); opening the menu takes the layer over at once.
 //
@@ -26,7 +26,8 @@
 //
 //   L1 + R1 + right open / close    up / down an entry    left / right a page     L1 / R1 the other tab
 //   cross play    triangle pause / resume    L2 / R2 ten seconds back / on in the playing title (held: repeats)
-//   circle close    OPTIONS the settings (up and down wrap around; the volumes are there)
+//   L3 / R3 volume down / up where the player stands (held: repeats)    circle close
+//   OPTIONS the settings (up and down wrap around)
 //   touchpad (without L1 or R1, which with it open the frame-generation mod's menu): the web page's address and a
 //   QR code for it (touchpad or circle: back to the list)
 //   up on the first entry: the tab row (left / right switch, down back to the list)
@@ -37,7 +38,9 @@
 //   /data/gta6-free-radio-fm/menu.log     one line per step
 //
 // Host preview:  make preview  (builds build/menu-preview), then  build/menu-preview <covers dir> out.ppm
-//   (prints a hash of the menu's tiles; CLASSIC=1 in the environment: the classic view). The card alone:
+//   (prints a hash of the menu's tiles and checks what a moving title sends; CLASSIC=1 in the environment: the
+//   classic view). The moving title, the SoundCloud rows, the settings and both cards as PNGs:
+//   ./menu shots <dir with sample-cover.png> <out dir>. The card alone:
 //   ./menu toast <dir with sample-cover.png> <out dir>  writes toast-track.ppm, toast-station.ppm, toast-long.ppm and
 //   toast-on-bg.ppm and checks what a tick of its bar sends. The Music tab by groups:
 //   ./menu music <covers dir> <out dir>  writes music-albums.png (the groups) and music-album.png (one group open).
@@ -725,18 +728,16 @@ static void draw(void) {
     }
     int stations = g_v.tab == 2 && g_v.bview && !g_v.web;   /* a page of the directory: other things on three keys */
     int music = g_v.tab == 3 && !g_v.web, groups = music && g_v.mview && !g_v.mgroup[0];
-    char view_key[32];
-    snprintf(view_key, sizeof view_key, "View: %s", MVIEWS[g_v.mview]);
     key_face(K_CROSS, stations ? "Add" : g_v.tab == 2 || groups ? "Open" : "Play", &x, H - 76);
     key_face(K_TRIANGLE, "Pause", &x, H - 76);
     key_face(K_CIRCLE, stations || (music && g_v.mgroup[0]) ? "Back" : "Close", &x, H - 76);
     key_name("L1 R1", "Tab", &x, H - 76);
     key_name("OPT", "Settings", &x, H - 76);
     x = 22;
-    key_name("L2 R2", "Seek", &x, H - 42);
-    key_name("< >", "Page", &x, H - 42);
+    key_name("L2 R2", "Seek", &x, H - 42);                  /* left and right page: the one legend entry that had to go */
+    key_name("L3 R3", "Volume", &x, H - 42);
     if (stations || g_v.tab == 1 || music || (!g_v.tab && g_v.nsrc > 1))
-        key_face(K_SQUARE, stations ? "Listen" : g_v.tab == 1 ? "Remove" : music ? view_key : "Source", &x, H - 42);
+        key_face(K_SQUARE, stations ? "Listen" : g_v.tab == 1 ? "Remove" : music ? "View" : "Source", &x, H - 42);   /* the view: top right */
     key_name("Touchpad", "Phone", &x, H - 42);
 }
 
@@ -1347,6 +1348,8 @@ int main(int argc, char **argv) {
 
 #define BASE 0x400000ULL
 #define RB (BASE + RB_RVA)
+#define B_L3 0x2u                    /* the stick clicks, ScePad's bits as the frame-generation mod passes them on */
+#define B_R3 0x4u
 #define B_OPTIONS 0x8u
 #define B_UP 0x10u
 #define B_RIGHT 0x20u
@@ -1981,7 +1984,7 @@ int main(void) {
     uint64_t bridge = BASE + MVFG_BRIDGE_OFF, seq = 0, pid_at = 0, drawn_at = 0, poll_at = 0;
     uint32_t prev = 0;
     int open = 0, want = 0, have = 0, dirty = 0, fails = 0, told = 0;
-    uint64_t repeat_at = 0, seek_at = 0;
+    uint64_t repeat_at = 0, seek_at = 0, vol_at = 0;
     { FILE *o = fopen(RADIO_DATA "/menu.pid", "w"); if (o) { fprintf(o, "%ld\n", (long)getpid()); fclose(o); } }
     say("Free Radio FM menu " RADIO_VERSION);
     {   /* the menu's own settings */
@@ -2028,6 +2031,7 @@ int main(void) {
         if (btn & (B_L1 | B_R1)) edge &= ~B_RIGHT;           /* part of the combo, not a page step */
         if (btn & (B_UP | B_DOWN)) { if (edge & (B_UP | B_DOWN)) repeat_at = now + 350; else if (now > repeat_at) { edge |= btn & (B_UP | B_DOWN); repeat_at = now + 90; } }
         if (btn & (B_L2 | B_R2)) { if (edge & (B_L2 | B_R2)) seek_at = now + 400; else if (now > seek_at) { edge |= btn & (B_L2 | B_R2); seek_at = now + 250; } }   /* held: four seeks a second */
+        if (btn & (B_L3 | B_R3)) { if (edge & (B_L3 | B_R3)) vol_at = now + 400; else if (now > vol_at) { edge |= btn & (B_L3 | B_R3); vol_at = now + 250; } }   /* and four volume steps */
         int touch = (edge & B_TOUCHPAD) && !(btn & (B_L1 | B_R1));   /* with L1 + R1 it opens the frame-generation mod's own menu */
         prev = btn;
         if (combo && !was && !b.mod_menu_open) {
@@ -2166,6 +2170,11 @@ int main(void) {
                 if (player(edge & B_R2 ? "seek +10" : "seek -10", r, sizeof r) > 0 && sscanf(r, "%d %d", &pos, &dur) == 2 && dur > 0) {
                     g_v.elapsed = pos; g_v.dur = dur; dirty = 1;
                 }
+            }
+            if (edge & (B_L3 | B_R3)) {                      /* R3 louder, L3 quieter: the volume that counts where the player stands */
+                char r[64];
+                if (player(edge & B_R3 ? "volstep 5" : "volstep -5", r, sizeof r) > 0) sscanf(r, "%d %d", &g_v.volfoot, &g_v.vol);
+                dirty = 1;
             }
             /* the other tab: one shoulder button alone (both together are the way out), or left / right on the tab row */
             int step = ((edge & B_R1) && !(btn & B_L1)) || (g_v.onrow && (edge & B_RIGHT)) ? 1 :
