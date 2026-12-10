@@ -29,7 +29,7 @@ struct rm_block {
     uint64_t size;           /* +0x30 thread: the staging buffer's size */
     uint64_t beat;           /* +0x38 thread: +1 on every pass (about every 8 ms) */
     uint64_t req;            /* +0x40 payload: request number, written after dst / len / check */
-    uint64_t dst;            /* +0x48 payload: where the copy goes (inside one of the fm_bridge's two buffers) */
+    uint64_t dst;            /* +0x48 payload: where the copy goes (inside one of the bridge's two buffers, mvfg_bridge.h) */
     uint64_t len;            /* +0x50 payload: how many bytes from the start of the staging buffer */
     uint64_t check;          /* +0x58 payload: req ^ dst ^ len ^ RB_KEY */
     uint64_t done;           /* +0x60 thread: the last request it handled */

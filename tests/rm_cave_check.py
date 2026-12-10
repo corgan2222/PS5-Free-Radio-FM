@@ -117,13 +117,13 @@ for a, b, t in rows:
             expect(t.startswith("lea"), "0x%x: only the address of its own code is taken (%s)" % (a, t))
         else:
             ok = rb <= dest < rb + rb_span or FMB <= dest < FMB + FMB_LEN
-            expect(ok, "0x%x: rip-relative 0x%x in the block or the fm_bridge" % (a, dest))
+            expect(ok, "0x%x: rip-relative 0x%x in the block or the bridge" % (a, dest))
         rip_reads.append(dest)
     if t.startswith("jmp") and "*" in t:
         expect(False, "0x%x: no indirect jump (%s)" % (a, t))
 indirect = [t for _, _, t in rows if t.startswith("call") and "*" in t]
 expect(len(indirect) == 3, "three indirect calls: pthread_create, malloc, usleep (%s)" % ", ".join(indirect))
-expect(any(d == rb for d in rip_reads) and any(d == FMB for d in rip_reads), "block and fm_bridge addressed")
+expect(any(d == rb for d in rip_reads) and any(d == FMB for d in rip_reads), "block and bridge addressed")
 expect(sum(1 for _, b, _ in rows if b == bytes.fromhex("f3a4")) == 1, "one rep movsb: the copy")
 
 if "-v" in sys.argv:
