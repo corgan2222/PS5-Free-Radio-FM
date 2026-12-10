@@ -185,7 +185,7 @@ int main(int argc, char **argv) {
     fputs("One\tRock\tBand\tFirst \"LP\"\tRock\nOld\tFolder\n", f);
     fclose(f);
     assert(http(port, "GET", "/api/music", "", out, sizeof out) == 200);
-    assert(strstr(out, "[[\"One\",\"Rock\",\"Band\",\"First \\\"LP\\\"\",\"Rock\"],[\"Old\",\"Folder\",\"\",\"\",\"\"]]"));
+    assert(strstr(out, "[[\"One\",\"Rock\",\"Band\",\"First \\\"LP\\\"\",\"Rock\",\"\"],[\"Old\",\"Folder\",\"\",\"\",\"\",\"\"]]"));   /* a line without the source column: "" */
     snprintf(p, sizeof p, "%s/stations.txt", dir);
     assert(http(port, "GET", "/../etc/passwd", "", out, sizeof out) == 404);
 

@@ -530,7 +530,7 @@ function drawMusic() {
       var m = music[i];
       if (q && (m[0] + " " + m[2] + " " + m[3]).toLowerCase().indexOf(q) < 0) return;
       shown++;
-      var li = musicRow(i, m[0], m[1]);
+      var li = musicRow(i, m[0], [m[1], m[5]].filter(Boolean).join(" \u00b7 "));   /* second line: folder and source */
       li.dataset.i = i;
       li.onclick = function () {
         state.folder = state.music; state.pos = i; markMusic();

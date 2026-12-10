@@ -126,6 +126,7 @@ static void file_name(char *out, size_t cap, const char *name);
 static void music_art_link(void);
 /* For the web page: the music folder's names and meta, one per line, in this player's order (music.h). */
 static void music_list_write(void);
+static const char *source_of(const char *e);
 static void add_entry(const char *line) { if (g_nt < MAX_TRACKS) g_tracks[g_nt++] = strdup(line); }
 static void load_list(void) {
     char l[768], path[256];
@@ -266,6 +267,13 @@ static void music_art_link(void) {
     }
     netfs_tags_save();
 }
+/* Where a music entry comes from, as the lists say it. */
+static const char *source_of(const char *e) {
+    if (e[0] == '/') return strncmp(e, "/mnt/usb", 8) ? "PS5" : "USB";
+    if (!strncmp(e, "smb://", 6)) return "Net";
+    if (!strchr(e, MUSIC_SEP)) return "Web";
+    return strstr(e, "api_key=") ? "Jellyfin" : "DLNA";   /* only a Jellyfin address carries its sign-in token */
+}
 static void music_list_write(void) {
     char nm[256];
     FILE *f = fopen(DATA "/music.list.tmp", "w");
@@ -273,7 +281,7 @@ static void music_list_write(void) {
         const struct music_meta *m = &g_mm[k];
         name_of(g_tracks[g_f[g_music].first + k], nm, sizeof nm);
         for (char *c = nm; *c; c++) if (*c == '\t') *c = ' ';   /* a file's name may hold a tab */
-        fprintf(f, "%s\t%s\t%s\t%s\t%s\n", nm, m->folder, m->artist, m->album, m->genre);
+        fprintf(f, "%s\t%s\t%s\t%s\t%s\t%s\n", nm, m->folder, m->artist, m->album, m->genre, source_of(g_tracks[g_f[g_music].first + k]));
     }
     if (f && !fclose(f)) rename(DATA "/music.list.tmp", DATA "/music.list");   /* the web page never reads half a list */
 }
@@ -649,9 +657,10 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
             m = snprintf(a, sizeof a, "%d %d", g_f[f].n, f == g_fcur ? g_f[f].pos : -1);
             for (int k = first; k < g_f[f].n && k < first + 8 && m < (int)sizeof a - 400; k++) {
                 char nm[256];
-                const char *dir = f == g_music ? g_mm[k].folder : "";   /* a music entry: its folder after a tab */
-                name_of(g_tracks[g_f[f].first + k], nm, sizeof nm);
-                m += snprintf(a + m, sizeof a - (size_t)m, dir[0] ? "\n%s\t%s" : "\n%s", nm, dir);
+                const char *e = g_tracks[g_f[f].first + k], *dir = f == g_music ? g_mm[k].folder : "";
+                name_of(e, nm, sizeof nm);
+                if (f != g_music) m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", nm);
+                else m += snprintf(a + m, sizeof a - (size_t)m, "\n%s\t%s%s%s", nm, dir, dir[0] ? " - " : "", source_of(e));   /* a music entry: folder and source after a tab */
             }
         }
     } else if (!strncmp(c, "groups ", 7)) {          /* "groups K N" */
@@ -683,7 +692,8 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
             for (int i = first < 0 ? 0 : first; i < n && i < first + 8 && m < (int)sizeof a - 400; i++) {
                 char nm[256];
                 name_of(g_tracks[g_f[g_music].first + g_scope[i]], nm, sizeof nm);
-                m += snprintf(a + m, sizeof a - (size_t)m, "\n%d\t%s\t%s", g_scope[i], nm, g_mm[g_scope[i]].folder);
+                const char *dir = g_mm[g_scope[i]].folder;
+                m += snprintf(a + m, sizeof a - (size_t)m, "\n%d\t%s\t%s%s%s", g_scope[i], nm, dir, dir[0] ? " - " : "", source_of(g_tracks[g_f[g_music].first + g_scope[i]]));
             }
         }
     }
