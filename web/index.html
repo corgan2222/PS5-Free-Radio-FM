@@ -157,7 +157,8 @@
   .area { margin-top: 16px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, .04); }
   .area:first-child { margin-top: 0; }
   .ico { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-  .views { display: grid; grid-template-columns: repeat(5, 1fr); margin-bottom: 10px; }
+  .views { display: grid; grid-template-columns: repeat(6, 1fr); border-radius: 14px; margin-bottom: 10px; }
+  @media (max-width: 620px) { .views { grid-template-columns: repeat(3, 1fr); } }
   .views label { padding: 7px 2px; font-size: 14px; text-align: center; }
   .kinds { display: grid; grid-template-columns: repeat(4, 1fr); border-radius: 14px; margin-bottom: 4px; }
   .kinds label { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 6px; font-size: 14px; }
@@ -210,7 +211,7 @@
   <header>
     <h1>Free Radio <span>FM</span></h1>
     <div class="tag">Your stations · your PS5 <span class="by">by Corgan<span id="ver"></span></span></div>
-    <div class="demo" id="demo" hidden>Preview with sample data</div>
+    <div class="demo" id="demo" hidden>Demo with sample data. Nothing is played and no PS5 is controlled.</div>
     <div class="lang"><select id="langSel" aria-label="Language"></select></div>
   </header>
 
@@ -443,7 +444,7 @@ var I18N = {
 "de": {
   "Your stations · your PS5": "Deine Sender · deine PS5",
   "by Corgan": "von Corgan",
-  "Preview with sample data": "Vorschau mit Beispieldaten",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "Demo mit Beispieldaten. Es wird nichts abgespielt und keine PS5 gesteuert.",
   "On air": "Jetzt läuft",
   "Position in the track": "Position im Titel",
   "Previous": "Vorheriger",
@@ -616,7 +617,7 @@ var I18N = {
 "es": {
   "Your stations · your PS5": "Tus emisoras · tu PS5",
   "by Corgan": "por Corgan",
-  "Preview with sample data": "Vista previa con datos de ejemplo",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "Demostración con datos de ejemplo. No se reproduce nada ni se controla ninguna PS5.",
   "On air": "En el aire",
   "Position in the track": "Posición en la canción",
   "Previous": "Anterior",
@@ -789,7 +790,7 @@ var I18N = {
 "fr": {
   "Your stations · your PS5": "Vos stations · votre PS5",
   "by Corgan": "par Corgan",
-  "Preview with sample data": "Aperçu avec des données d'exemple",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "Démo avec des données d'exemple. Rien n'est lu et aucune PS5 n'est pilotée.",
   "On air": "À l'antenne",
   "Position in the track": "Position dans le titre",
   "Previous": "Précédent",
@@ -962,7 +963,7 @@ var I18N = {
 "it": {
   "Your stations · your PS5": "Le tue stazioni · la tua PS5",
   "by Corgan": "di Corgan",
-  "Preview with sample data": "Anteprima con dati di esempio",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "Demo con dati di esempio. Non viene riprodotto nulla e nessuna PS5 viene controllata.",
   "On air": "In onda",
   "Position in the track": "Posizione nel brano",
   "Previous": "Precedente",
@@ -1135,7 +1136,7 @@ var I18N = {
 "pt": {
   "Your stations · your PS5": "As suas estações · a sua PS5",
   "by Corgan": "por Corgan",
-  "Preview with sample data": "Pré-visualização com dados de exemplo",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "Demonstração com dados de exemplo. Nada é reproduzido e nenhuma PS5 é controlada.",
   "On air": "No ar",
   "Position in the track": "Posição na faixa",
   "Previous": "Anterior",
@@ -1308,7 +1309,7 @@ var I18N = {
 "nl": {
   "Your stations · your PS5": "Jouw zenders · jouw PS5",
   "by Corgan": "door Corgan",
-  "Preview with sample data": "Voorbeeld met testgegevens",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "Demo met voorbeeldgegevens. Er wordt niets afgespeeld en geen PS5 bediend.",
   "On air": "Nu te horen",
   "Position in the track": "Positie in het nummer",
   "Previous": "Vorige",
@@ -1481,7 +1482,7 @@ var I18N = {
 "pl": {
   "Your stations · your PS5": "Twoje stacje · twoje PS5",
   "by Corgan": "autor: Corgan",
-  "Preview with sample data": "Podgląd z przykładowymi danymi",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "Demo z przykładowymi danymi. Nic nie jest odtwarzane i żadna PS5 nie jest sterowana.",
   "On air": "Na antenie",
   "Position in the track": "Pozycja w utworze",
   "Previous": "Poprzedni",
@@ -1654,7 +1655,7 @@ var I18N = {
 "ro": {
   "Your stations · your PS5": "Posturile tale · PS5-ul tău",
   "by Corgan": "de Corgan",
-  "Preview with sample data": "Previzualizare cu date de exemplu",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "Demo cu date de exemplu. Nu se redă nimic și nu se controlează nicio PS5.",
   "On air": "Acum în eter",
   "Position in the track": "Poziția în piesă",
   "Previous": "Anterior",
@@ -1827,7 +1828,7 @@ var I18N = {
 "hu": {
   "Your stations · your PS5": "Az állomásaid · a PS5-öd",
   "by Corgan": "készítette: Corgan",
-  "Preview with sample data": "Előnézet mintaadatokkal",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "Bemutató mintaadatokkal. Semmi sem szól, és egyetlen PS5-öt sem vezérel.",
   "On air": "Most szól",
   "Position in the track": "Pozíció a számban",
   "Previous": "Előző",
@@ -2000,7 +2001,7 @@ var I18N = {
 "ru": {
   "Your stations · your PS5": "Ваши станции · ваша PS5",
   "by Corgan": "от Corgan",
-  "Preview with sample data": "Предпросмотр с демонстрационными данными",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "Демо с примерами данных. Ничего не воспроизводится, и никакая PS5 не управляется.",
   "On air": "В эфире",
   "Position in the track": "Позиция в треке",
   "Previous": "Предыдущий",
@@ -2173,7 +2174,7 @@ var I18N = {
 "uk": {
   "Your stations · your PS5": "Ваші станції · ваша PS5",
   "by Corgan": "від Corgan",
-  "Preview with sample data": "Попередній перегляд із демонстраційними даними",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "Демо з прикладами даних. Нічого не відтворюється, і жодна PS5 не керується.",
   "On air": "В ефірі",
   "Position in the track": "Позиція в треку",
   "Previous": "Попередній",
@@ -2346,7 +2347,7 @@ var I18N = {
 "tr": {
   "Your stations · your PS5": "İstasyonların · PS5'in",
   "by Corgan": "yapımcı: Corgan",
-  "Preview with sample data": "Örnek verilerle önizleme",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "Örnek verilerle demo. Hiçbir şey çalınmaz ve hiçbir PS5 kontrol edilmez.",
   "On air": "Yayında",
   "Position in the track": "Parçadaki konum",
   "Previous": "Önceki",
@@ -2519,7 +2520,7 @@ var I18N = {
 "ja": {
   "Your stations · your PS5": "あなたの局 · あなたのPS5",
   "by Corgan": "by Corgan",
-  "Preview with sample data": "サンプルデータでプレビュー中",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "サンプルデータによるデモです。何も再生されず、PS5 も操作されません。",
   "On air": "オンエア中",
   "Position in the track": "再生位置",
   "Previous": "前へ",
@@ -2692,7 +2693,7 @@ var I18N = {
 "ko": {
   "Your stations · your PS5": "나의 방송국 · 나의 PS5",
   "by Corgan": "by Corgan",
-  "Preview with sample data": "샘플 데이터로 미리 보는 중",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "샘플 데이터로 보는 데모입니다. 아무것도 재생되지 않으며 PS5도 제어되지 않습니다.",
   "On air": "방송 중",
   "Position in the track": "재생 위치",
   "Previous": "이전",
@@ -2865,7 +2866,7 @@ var I18N = {
 "zh-CN": {
   "Your stations · your PS5": "你的电台 · 你的 PS5",
   "by Corgan": "by Corgan",
-  "Preview with sample data": "正在使用示例数据预览",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "使用示例数据的演示。不会播放任何内容，也不会控制任何 PS5。",
   "On air": "正在播出",
   "Position in the track": "播放进度",
   "Previous": "上一首",
@@ -3038,7 +3039,7 @@ var I18N = {
 "zh-TW": {
   "Your stations · your PS5": "你的電台 · 你的 PS5",
   "by Corgan": "by Corgan",
-  "Preview with sample data": "正在使用範例資料預覽",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "使用範例資料的示範。不會播放任何內容，也不會控制任何 PS5。",
   "On air": "正在播出",
   "Position in the track": "播放進度",
   "Previous": "上一首",
@@ -3211,7 +3212,7 @@ var I18N = {
 "th": {
   "Your stations · your PS5": "สถานีของคุณ · PS5 ของคุณ",
   "by Corgan": "โดย Corgan",
-  "Preview with sample data": "ตัวอย่างพร้อมข้อมูลจำลอง",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "เดโมพร้อมข้อมูลตัวอย่าง ไม่มีการเล่นเสียงใดๆ และไม่มีการควบคุม PS5",
   "On air": "กำลังออกอากาศ",
   "Position in the track": "ตำแหน่งในแทร็ก",
   "Previous": "ก่อนหน้า",
@@ -3384,7 +3385,7 @@ var I18N = {
 "ar": {
   "Your stations · your PS5": "محطاتك · PS5 الخاص بك",
   "by Corgan": "بواسطة Corgan",
-  "Preview with sample data": "معاينة ببيانات تجريبية",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "عرض تجريبي ببيانات نموذجية. لا يُشغَّل أي شيء ولا يتم التحكم بأي PS5.",
   "On air": "على الهواء",
   "Position in the track": "الموضع في المقطع",
   "Previous": "السابق",
@@ -3557,7 +3558,7 @@ var I18N = {
 "fa": {
   "Your stations · your PS5": "ایستگاه‌های شما · PS5 شما",
   "by Corgan": "ساختهٔ Corgan",
-  "Preview with sample data": "پیش‌نمایش با داده‌های نمونه",
+  "Demo with sample data. Nothing is played and no PS5 is controlled.": "نسخهٔ نمایشی با داده‌های نمونه. چیزی پخش نمی‌شود و هیچ PS5ای کنترل نمی‌شود.",
   "On air": "روی آنتن",
   "Position in the track": "موقعیت در ترک",
   "Previous": "قبلی",
@@ -3776,8 +3777,8 @@ var tracks = [], dates = [], tracksFor = -1;
 var demo = false;
 var SAMPLE = {
   version: "",
-  now: "Neon Ferry - Pier 9", paused: false, vol: 35, audible: true, tracks: 600, folder: 0, pos: 2, elapsed: 1375, dur: 4980,
-  shuffle: true, music: 5, mtracks: 14, mlocal: [3, 2],
+  now: "Neon Ferry - Pier 9", paused: false, vol: 35, audible: true, tracks: 600, folder: 0, pos: 2, elapsed: 95, dur: 262,
+  shuffle: true, fvol: 40, foot: "pause", notify: true, music: 5, mtracks: 14, mlocal: [3, 2],
   stations: [
     { name: "Harbour FM", genre: "Info", url: "https://stream.example.org/harbour/128.mp3" },
     { name: "Neon Drive Radio", genre: "Synth", url: "https://radio.example.net/neon.mp3" },
@@ -3791,9 +3792,12 @@ function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.cl
 
 var MAX_STATIONS = 15;                                       /* as many as the player has station folders */
 function api(path, body) {
-  if (demo) return Promise.resolve(null);
-  /* the header tells the PS5 that this page sent the request: a page of another site cannot add it unasked */
-  return fetch(path, body == null ? {} : { method: "POST", body: body, headers: { "X-Free-Radio": "1" } }).then(function (r) {
+  /* the preview: the sample answers of SAMPLE_API, nothing for every other request */
+  if (demo) return Promise.resolve(SAMPLE_API[path] ? JSON.parse(JSON.stringify(SAMPLE_API[path])) : null);
+  /* the header tells the PS5 that this page sent the request: a page of another site cannot add it unasked. The
+     address is relative: the PS5 serves the page at /, and a copy of the page under a sub-path (the demo on a static
+     host) asks its own folder, finds nothing and turns into the preview. */
+  return fetch(path.slice(1), body == null ? {} : { method: "POST", body: body, headers: { "X-Free-Radio": "1" } }).then(function (r) {
     if (r.ok) return r.json();
     return r.json().catch(function () { return {}; }).then(function (j) { throw new Error(j.error || "HTTP " + r.status); });
   });
@@ -3826,6 +3830,20 @@ var SAMPLE_SOURCES = [
   { kind: "dlna", label: "Living Room Server / Music / Albums", user: "" },
   { kind: "jellyfin", label: "jellyfin.example:8096", user: "music" }];
 var SAMPLE_PROGRESS = { running: true, source: "Living Room Server / Music / Albums", done: 2, of: 4, files: 1234, errors: [] };
+/* The preview's answers to the network browsers, so that each can be tried without a PS5 (192.0.2.x: addresses
+   reserved for documentation). Every other request gets none. */
+var SAMPLE_API = {
+  "/api/net/hosts": [{ name: "NAS", ip: "192.0.2.20" }, { name: "MEDIA-PC", ip: "192.0.2.31" }, { name: "", ip: "192.0.2.47" }],
+  "/api/net/shares": ["Music", "Photos", "Public"],
+  "/api/net/dirs": { files: 3, dirs: ["Albums", "Live", "Mixes", "Singles"] },
+  "/api/net/dlna_find": [{ name: "Living Room Server", control: "http://192.0.2.20:8200/ctl/ContentDir" }],
+  "/api/net/dlna_dirs": { files: 0, dirs: [{ title: "Albums", id: "1$7" }, { title: "Artists", id: "1$6" }, { title: "Playlists", id: "1$F" }] },
+  "/api/net/jf_find": [{ name: "Jellyfin", address: "http://192.0.2.20:8096" }],
+  "/api/net/jf_qc_start": { code: "482913", secret: "" }
+};
+/* The station directory in the preview: name, country, kbit/s, genre (the genre picked, if any) */
+var SAMPLE_FOUND = [["Riverside Radio", "GB", 128, "pop"], ["Night Bus FM", "DE", 192, "electronic"], ["Static Lounge", "NL", 128, "chillout"],
+  ["Rooftop Radio", "US", 256, "rock"], ["Late Shift FM", "FR", 128, "house"], ["Signal Hill", "CA", 96, "news"]];
 function load() {
   return api("/api/state").then(function (s) { if (s) state = s; }).catch(function () {
     if (demo) return;
@@ -4101,6 +4119,9 @@ GENRES.forEach(function (g, i) {
 var find = { q: "", tag: "", country: "", offset: 0 };
 function findStations(i) {
   i = i || 0;
+  if (demo) return Promise.resolve(find.offset ? [] : SAMPLE_FOUND.map(function (s, k) {
+    return { name: s[0], countrycode: s[1], bitrate: s[2], tags: find.tag || s[3], url: "https://radio.example.com/" + k + ".mp3" };
+  }));
   var url = DIRECTORY[i] + "/json/stations/search?limit=20&offset=" + find.offset + "&hidebroken=true&codec=MP3&order=clickcount&reverse=true" +
     (find.q ? "&name=" + encodeURIComponent(find.q) : "") + (find.tag ? "&tag=" + encodeURIComponent(find.tag) : "") +
     (find.country ? "&countrycode=" + find.country : "");
@@ -4124,7 +4145,7 @@ function foundRow(st) {
   var info = [genre, st.countrycode, st.bitrate ? st.bitrate + " kbit/s" : ""].filter(Boolean).join(" · ");
   var nm = el("div", "name"); nm.appendChild(el("b", null, name)); nm.appendChild(el("small", null, info));
   var hear = el("button", "icon", "▶"); hear.setAttribute("aria-label", t("Listen to {name} here", { name: name }));
-  hear.onclick = function () { var au = $("f-audio"); au.hidden = false; au.src = addr; au.play().catch(function () {}); };
+  hear.onclick = function () { if (demo) return; var au = $("f-audio"); au.hidden = false; au.src = addr; au.play().catch(function () {}); };
   var have = state.stations.some(function (x) { return x.url === addr; });
   var add = el("button", "go", have ? t("Added") : t("Add")); add.setAttribute("aria-label", t("Add {name}", { name: name })); add.disabled = have;
   add.onclick = function () {
@@ -4312,9 +4333,6 @@ $("n-web").onsubmit = function (ev) {
   api("/api/net/add", $("n-url").value.trim() + "\n\n\n").then(scanWatch).catch(function (e) { $("w-msg").textContent = plain(e.message); toast(e.message); });
 };
 $("m-scan").onclick = function () { api("/api/net/scan", "").then(scanWatch).catch(srcFail); };
-netSources().then(function () {                               /* a reading that runs already: its bar */
-  if (!demo) api("/api/net/progress", "").then(function (p) { if (p && p.running) scanWatch(p); }).catch(function () {});
-});
 /* Jellyfin: find a server, sign in with user name and password or with Quick Connect. */
 var jfPoll = null;
 function jfMsg(t) { $("j-msg").textContent = t || ""; }
@@ -4421,7 +4439,11 @@ $("langSel").onchange = function () {
   if (!$("n-prog").hidden && lastProgress) showProgress(lastProgress);
 };
 applyLang();
-load();
+/* the sources and a reading that runs already (its bar) once the PS5 answered: without one, the preview has its own
+   and the page asks nothing more */
+load().then(function () {
+  if (!demo) netSources().then(function () { api("/api/net/progress", "").then(function (p) { if (p && p.running) scanWatch(p); }).catch(function () {}); });
+});
 setInterval(function () { if (!demo) load(); }, 4000);
 </script>
 </body>

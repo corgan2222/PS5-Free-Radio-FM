@@ -37,6 +37,8 @@
 //   (prints a hash of the menu's tiles). The card alone:  ./menu toast <dir with sample-cover.png> <out dir>
 //   writes toast-track.ppm, toast-station.ppm, toast-long.ppm and toast-on-bg.ppm. The Music tab by groups:
 //   ./menu music <covers dir> <out dir>  writes music-albums.png (the groups) and music-album.png (one group open).
+//   Every tab, panel and card with the web page's sample names:  ./menu demo <pictures dir> <out dir>  writes
+//   <view>.pam files (RGBA); tools/screenshots.mjs turns them into the README's pictures.
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -666,8 +668,106 @@ static int music_preview(const char *covers, const char *out) {
     return 0;
 }
 
+/* The pictures for the README (tools/screenshots.mjs): every tab and panel and the card, with the invented names of
+   the web page's sample data (SAMPLE, SAMPLE_TRACKS, SAMPLE_MUSIC, SAMPLE_FOUND in web/index.html), so that both
+   show the same library. Pictures come from `pics` (<name>.png); each view goes to <out>/<view>.pam, RGBA with
+   straight alpha, over nothing. */
+static int pam(const char *dir, const char *name, int w, int h) {
+    char p[600];
+    snprintf(p, sizeof p, "%s/%s.pam", dir, name);
+    FILE *f = fopen(p, "wb");
+    if (!f) return 0;
+    fprintf(f, "P7\nWIDTH %d\nHEIGHT %d\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n", w, h);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            uint32_t v = g_canvas[y * W + x];
+            unsigned a = v >> 24;
+            for (int k = 0; k < 3; k++) {
+                unsigned c = (v >> (8 * k)) & 0xFF;
+                c = a ? (c * 255 + a / 2) / a : 0;
+                fputc(c > 255 ? 255 : (int)c, f);
+            }
+            fputc((int)a, f);
+        }
+    return fclose(f) == 0;
+}
+static void demo_rows(int n, const char *const *names, const char *const *subs, const char *const *keys) {
+    g_v.nnames = n;
+    for (int i = 0; i < n; i++) {
+        snprintf(g_v.names[i], 256, "%s", names[i]);
+        snprintf(g_v.sub[i], 48, "%s", subs ? subs[i] : "");
+        snprintf(g_v.pkey[i], 256, "%s", keys ? keys[i] : names[i]);
+        g_v.rgenre[i][0] = g_v.rkey[i][0] = 0;
+    }
+}
+static int demo_shot(const char *out, const char *name) {
+    draw();
+    return pam(out, name, W, H);
+}
+static int demo_preview(const char *pics, const char *out) {
+    static const char *const tracks[] = { "Low Tide Club - Harbour Lights (Live Set)", "Mira Sol - Night Bus", "Neon Ferry - Afterglow Mix #12",
+        "Kettle & Kite - Paper Planes", "The Quiet Hours - Fog Machine", "Demo Artist - First Light", "Saltwater Static - Late Train Home" };
+    static const char *const st[] = { "Harbour FM", "Neon Drive Radio", "Deep Tunnel DnB", "Coffeehouse Jazz" }, *const stg[] = { "Info", "Synth", "DnB", "Jazz" };
+    static const char *const mu[] = { "Mira Sol - Glass Garden", "Mira Sol - Paper Moon", "Mira Sol - Slow Rivers", "Neon Ferry - Afterglow",
+        "Neon Ferry - Night Shift", "Neon Ferry - Pier 9", "Neon Ferry - Tidal", "The Quiet Hours - Blue Lantern" };
+    static const char *const muf[] = { "Glass Garden", "Glass Garden", "Glass Garden", "Harbour", "Harbour", "Harbour", "Early Works", "Jazz" };
+    static const char *const al[] = { "Early Works", "Glass Garden", "Harbour", "Lanterns", "Paper Planes", "Unknown" },
+        *const aln[] = { "1 title", "3 titles", "3 titles", "2 titles", "1 title", "4 titles" },
+        *const alk[] = { "Neon Ferry - Tidal", "Mira Sol - Glass Garden", "Neon Ferry - Afterglow", "The Quiet Hours - Blue Lantern",
+                         "Kettle & Kite - Paper Planes", "Low Tide Club - Harbour Lights" };
+    static const char *const pl[] = { "Sunday Morning", "Workout" }, *const pln[] = { "3 titles", "4 titles" },
+        *const plk[] = { "Mira Sol - Glass Garden", "Neon Ferry - Afterglow" };
+    static const char *const found[] = { "Riverside Radio", "Night Bus FM", "Static Lounge", "Rooftop Radio", "Late Shift FM", "Signal Hill" },
+        *const foundsub[] = { "house - GB - 128 kbit/s", "house - DE - 192 kbit/s", "house - NL - 128 kbit/s", "house - US - 256 kbit/s",
+                              "house - FR - 128 kbit/s", "house - CA - 96 kbit/s" };
+    static const char *const browse[] = { "Country: All countries", "Most popular", GENRES[0], GENRES[1], GENRES[2], GENRES[3], GENRES[4], GENRES[5] },
+        *const browsesub[] = { "Cross: the next country", "52000 stations", "13000 stations", "5777 stations", "3250 stations", "2080 stations",
+                               "1444 stations", "1061 stations" };
+    int ok = 1;
+    snprintf(g_covers, sizeof g_covers, "%s", pics); snprintf(g_icons, sizeof g_icons, "%s", pics);
+    snprintf(g_mcovers, sizeof g_mcovers, "%s", pics); snprintf(g_cache, sizeof g_cache, "%s", pics);
+    snprintf(g_v.cats[0], 48, "SoundCloud");
+    for (int i = 0; i < 4; i++) snprintf(g_v.cats[i + 1], 48, "%s", st[i]);
+    snprintf(g_v.cats[5], 48, "Music");
+    g_v.ncat = 6; g_v.mus = 5; g_v.cat = 5;                 /* a music file plays, as on the web page */
+    snprintf(g_v.now, sizeof g_v.now, "Neon Ferry - Pier 9");
+    g_v.vol = 35; g_v.elapsed = 95; g_v.dur = 262; g_v.audible = 1;
+    snprintf(g_v.addr, sizeof g_v.addr, "http://192.0.2.10:9180");   /* an address reserved for documentation */
+
+    g_v.tab = 0; demo_rows(7, tracks, NULL, NULL); g_v.total = 7; g_v.cur = -1; g_v.sel = 1;
+    ok &= demo_shot(out, "menu-soundcloud");
+    g_v.tab = 1; demo_rows(4, st, stg, NULL); g_v.total = 4; g_v.sel = 0;
+    ok &= demo_shot(out, "menu-stations");
+    g_v.tab = 2; g_v.bview = 0; g_v.bstate = 1; demo_rows(ROWS, browse, browsesub, NULL); g_v.total = 18; g_v.sel = 1;
+    ok &= demo_shot(out, "menu-browse-genres");
+    g_v.bview = 1; snprintf(g_v.btag, sizeof g_v.btag, "house"); demo_rows(6, found, foundsub, NULL); g_v.total = 6; g_v.sel = 0;
+    for (int i = 0; i < 6; i++) snprintf(g_v.rgenre[i], 24, "house");
+    ok &= demo_shot(out, "menu-browse-results");
+    g_v.tab = 3; g_v.mview = 0; demo_rows(ROWS, mu, muf, NULL); g_v.total = 14; g_v.cur = 5; g_v.sel = 5;
+    ok &= demo_shot(out, "menu-music-all");
+    g_v.mview = 3; demo_rows(6, al, aln, alk); g_v.total = 6; g_v.cur = 2; g_v.sel = 2;
+    ok &= demo_shot(out, "menu-music-albums");
+    snprintf(g_v.mgroup, sizeof g_v.mgroup, "Harbour"); demo_rows(3, mu + 3, muf + 3, NULL); g_v.total = 3; g_v.cur = 2; g_v.sel = 2;
+    for (int i = 0; i < 3; i++) g_v.idx[i] = 3 + i;
+    ok &= demo_shot(out, "menu-music-album");
+    g_v.mgroup[0] = 0; g_v.mview = 5; demo_rows(2, pl, pln, plk); g_v.total = 2; g_v.cur = -1; g_v.sel = 0;
+    ok &= demo_shot(out, "menu-music-playlists");
+    g_v.opt = 1; g_v.osel = 4; g_v.o_vol = 35; g_v.o_fvol = 40; g_v.o_foot = 1; g_v.o_notify = 1; g_v.o_shuffle = 1;
+    ok &= demo_shot(out, "menu-settings");
+    g_v.opt = 0; g_v.web = 1;
+    ok &= demo_shot(out, "menu-phone");
+    draw_toast("Neon Ferry - Pier 9", "Harbour", pics, "Neon Ferry - Pier 9");
+    ok &= pam(out, "toast-music", TOAST_W, TOAST_H);
+    draw_toast("Morning Briefing", "Harbour FM", pics, "Harbour FM");
+    ok &= pam(out, "toast-station", TOAST_W, TOAST_H);
+    if (!ok) return 4;
+    puts("ok");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 3 || !stbtt_InitFont(&g_font, g_roboto_ttf, 0)) return 2;
+    if (!strcmp(argv[1], "demo")) return argc < 4 ? 2 : demo_preview(argv[2], argv[3]);
     if (!strcmp(argv[1], "toast")) return argc < 4 ? 2 : toast_preview(argv[2], argv[3]);
     if (!strcmp(argv[1], "music")) return argc < 4 ? 2 : music_preview(argv[2], argv[3]);
     snprintf(g_covers, sizeof g_covers, "%s", argv[1]);
