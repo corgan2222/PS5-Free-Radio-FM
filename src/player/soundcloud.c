@@ -123,10 +123,8 @@ static void url_encode(const char *in, char *out, size_t cap) {
     out[o] = 0;
 }
 
-long sc_duration_ms;
-
-int sc_resolve(const char *page, char *out, size_t out_sz, char *title, size_t title_sz, int *hls) {
-    sc_duration_ms = 0;
+int sc_resolve(const char *page, char *out, size_t out_sz, char *title, size_t title_sz, int *hls, long *ms) {
+    *ms = 0;
     char id[34], enc[1024], req[2048];
     char *json = malloc(JSON_MAX);
     int rc = -1;
@@ -151,7 +149,7 @@ int sc_resolve(const char *page, char *out, size_t out_sz, char *title, size_t t
         json_str(json, "title", name, sizeof name);
         json_str(json, "username", user, sizeof user);
         const char *dur = strstr(json, "\"full_duration\":");
-        if (dur) sc_duration_ms = atol(dur + 16);
+        if (dur) *ms = atol(dur + 16);
 
         snprintf(req, sizeof req, "%s?client_id=%s&track_authorization=%s", media, id, auth);
         if (http_get(req, json, JSON_MAX) != 200 || !json_str(json, "url", out, out_sz)) break;
@@ -222,6 +220,7 @@ static int jstring(const char *val, char *out, size_t cap) {
     out[0] = 0;
     if (!val || *val != '"') return 0;
     const char *e = jskip_str(val) - 1;
+    if (e <= val) return 0;                              /* a lone quote at the end of the text */
     size_t n = (size_t)(e - val - 1);
     if (n >= cap) n = cap - 1;
     memcpy(out, val + 1, n);
@@ -277,7 +276,7 @@ static void sync_track(struct sync *y, const char *t) {
     y->n++;
 }
 
-int sc_sync(const char *dir) {
+static int sync_run(const char *dir) {
     char path[512], tmp[512], line[512], id[34], req[2048], uid[32] = "";
     struct sync *y = calloc(1, sizeof *y);
     char *json = malloc(8u << 20);
@@ -356,4 +355,13 @@ done:
     free(y);
     free(json);
     return total;
+}
+
+/* Two syncs at once would write the same temporary files: the second one returns at once. */
+int sc_sync(const char *dir) {
+    static int busy;
+    if (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQ_REL)) return -1;
+    int n = sync_run(dir);
+    __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
+    return n;
 }

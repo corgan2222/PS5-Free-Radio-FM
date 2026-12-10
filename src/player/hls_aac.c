@@ -10,87 +10,13 @@
 #include <time.h>
 #include <unistd.h>
 #include <neaacdec.h>
+#include "fmp4.h"
 #include "hls_aac.h"
 #include "audio_stream.h"
 
 #define LIST_MAX (8u << 20)
 #define SEG_MAX (8u << 20)
 #define RING_FRAMES (48000u * 4u)   /* about 4 s decoded ahead */
-
-static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
-
-/* The AudioSpecificConfig inside an init segment's esds box (descriptor tags 3 > 4 > 5). Returns its length, 0 = none. */
-size_t fmp4_asc(const uint8_t *b, size_t n, const uint8_t **asc) {
-    for (size_t i = 4; i + 8 < n; i++) {
-        if (memcmp(b + i, "esds", 4)) continue;
-        size_t p = i + 8, end = i - 4 + be32(b + i - 4);
-        if (end > n) end = n;
-        while (p + 2 <= end) {
-            uint8_t tag = b[p++];
-            size_t len = 0;
-            for (int k = 0; k < 4 && p < end; k++) { uint8_t c = b[p++]; len = len << 7 | (c & 0x7F); if (!(c & 0x80)) break; }
-            if (tag == 3) p += 3;                 /* ES_ID, flags: then the nested descriptors */
-            else if (tag == 4) p += 13;           /* object type, stream type, buffer size, bitrates */
-            else if (tag == 5) { if (p + len > end) return 0; *asc = b + p; return len; }
-            else p += len;
-        }
-        return 0;
-    }
-    return 0;
-}
-
-/* Calls `each` for every sample of a media segment (moof + mdat pairs, sample data relative to the moof).
-   Returns the number of samples, -1 when the boxes do not add up. */
-int fmp4_samples(const uint8_t *b, size_t n, int (*each)(void *ud, const uint8_t *data, uint32_t size), void *ud) {
-    int count = 0;
-    for (size_t o = 0; o + 8 <= n;) {
-        size_t sz = be32(b + o);
-        if (sz < 8 || o + sz > n) return -1;
-        if (!memcmp(b + o + 4, "moof", 4)) {
-            uint32_t def_size = 0;
-            for (size_t t = o + 8; t + 8 <= o + sz;) {
-                size_t tsz = be32(b + t);
-                if (tsz < 8 || t + tsz > o + sz) return -1;
-                if (!memcmp(b + t + 4, "traf", 4)) {
-                    for (size_t x = t + 8; x + 12 <= t + tsz;) {
-                        size_t xsz = be32(b + x);
-                        if (xsz < 12 || x + xsz > t + tsz) return -1;
-                        uint32_t fl = be32(b + x + 8) & 0xFFFFFF;
-                        const uint8_t *p = b + x + 12, *end = b + x + xsz;
-                        if (!memcmp(b + x + 4, "tfhd", 4)) {
-                            p += 4;                                   /* track id */
-                            if (fl & 0x1) p += 8;
-                            if (fl & 0x2) p += 4;
-                            if (fl & 0x8) p += 4;
-                            if ((fl & 0x10) && p + 4 <= end) def_size = be32(p);
-                        } else if (!memcmp(b + x + 4, "trun", 4)) {
-                            if (p + 4 > end) return -1;
-                            uint32_t cnt = be32(p); p += 4;
-                            size_t data = o + sz + 8;                 /* default: right after the mdat header */
-                            if (fl & 0x1) { if (p + 4 > end) return -1; data = o + (size_t)(int32_t)be32(p); p += 4; }
-                            if (fl & 0x4) p += 4;
-                            for (uint32_t i = 0; i < cnt; i++) {
-                                uint32_t ssz = def_size;
-                                if (fl & 0x100) p += 4;
-                                if (fl & 0x200) { if (p + 4 > end) return -1; ssz = be32(p); p += 4; }
-                                if (fl & 0x400) p += 4;
-                                if (fl & 0x800) p += 4;
-                                if (!ssz || data + ssz > n) return -1;
-                                if (each(ud, b + data, ssz)) return count;
-                                data += ssz;
-                                count++;
-                            }
-                        }
-                        x += xsz;
-                    }
-                }
-                t += tsz;
-            }
-        }
-        o += sz;
-    }
-    return count;
-}
 
 struct hls {
     char *list;                 /* the playlist text; segment addresses point into it */
@@ -250,4 +176,3 @@ long hls_read(hls_t *h, int16_t *buf, long frames) {
     return done;
 }
 
-int hls_alive(hls_t *h) { return h->alive; }

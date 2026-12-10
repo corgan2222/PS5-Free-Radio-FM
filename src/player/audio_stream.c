@@ -402,11 +402,10 @@ as_stream *as_open(const char *address, unsigned *rate, unsigned *channels) {
         address = playlist_entry;
     }
     if (!is_file && sc_is_soundcloud(address)) {
-        if (sc_resolve(address, resolved, sizeof resolved, sc_name, sizeof sc_name, &hls)) {
+        if (sc_resolve(address, resolved, sizeof resolved, sc_name, sizeof sc_name, &hls, &known_ms)) {
             fail("SoundCloud gave no playable address for this page");
             return NULL;
         }
-        known_ms = sc_duration_ms;
         address = resolved;
     }
     if (!is_file && strncmp(address, "http://", 7) && strncmp(address, "https://", 8)) {

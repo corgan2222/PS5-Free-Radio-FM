@@ -41,7 +41,7 @@ build/smb2/.done: $(SMB_SRCS) $(SMB_DIR)/config.h
 
 PLAYER_SRCS := src/vip/vipradio.c src/vip/vip_game.c src/vip/vip_pad.c src/vip/vip_icon.c src/vip/vip_pic.c \
                src/vip/vip_out.c src/vip/vip_dir.c src/player/audio_stream.c src/player/as_core.c \
-               src/player/resampler.c src/player/soundcloud.c src/player/hls_aac.c src/player/web.c \
+               src/player/resampler.c src/player/soundcloud.c src/player/hls_aac.c src/player/fmp4.c src/player/web.c \
                src/player/netfs.c src/player/jellyfin.c src/player/dlna.c
 PLAYER_DEPS := $(wildcard src/player/*.h src/vip/*.h)
 
@@ -70,7 +70,7 @@ build/host-smb2/.done: $(SMB_SRCS) $(SMB_DIR)/config.h
 	mkdir -p build/host-smb2 && cd build/host-smb2 && $(HOSTCC) -O1 -w -DHAVE_CONFIG_H -I../../$(SMB_DIR) \
 		-I../../$(SMB_DIR)/include -I../../$(SMB_DIR)/include/smb2 -I../../$(SMB_DIR)/lib -c $(addprefix ../../,$(SMB_SRCS)) && touch .done
 
-TESTS := audio_stream resampler jsmin m3u music shuffle qr3 vip_dir vip_label vip_pic web netfs
+TESTS := audio_stream resampler jsmin m3u music shuffle qr3 vip_dir vip_label vip_pic web netfs soundcloud fmp4 radio_hook
 
 $(T)/audio_stream: tests/audio_stream_test.c src/player/as_core.c src/player/as_core.h
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ tests/audio_stream_test.c src/player/as_core.c -lpthread
@@ -78,6 +78,12 @@ $(T)/resampler: tests/resampler_test.c src/player/resampler.c src/player/resampl
 	$(HOSTCC) $(HOSTCFLAGS) -O2 -Isrc/player -o $@ tests/resampler_test.c src/player/resampler.c -lm
 $(T)/jsmin $(T)/m3u $(T)/music $(T)/shuffle: $(T)/%: tests/%_test.c $(wildcard src/player/*.h)
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ $<
+$(T)/soundcloud: tests/soundcloud_test.c src/player/soundcloud.c src/player/soundcloud.h
+	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ tests/soundcloud_test.c -lpthread
+$(T)/fmp4: tests/fmp4_test.c src/player/fmp4.c src/player/fmp4.h
+	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ tests/fmp4_test.c src/player/fmp4.c
+$(T)/radio_hook: tests/radio_hook_test.c src/vip/cave/radio_hook.c
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ tests/radio_hook_test.c
 $(T)/qr3: tests/qr3_test.c src/menu/qr3.h
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/menu -o $@ $<
 $(T)/vip_dir: tests/vip_dir_test.c src/vip/vip_dir.c src/vip/vip_dir.h
@@ -97,13 +103,14 @@ $(T):
 	mkdir -p $@
 
 test: $(addprefix $(T)/,$(TESTS)) build/menu-preview
-	@set -e; for t in audio_stream resampler jsmin m3u music shuffle vip_dir vip_label vip_pic netfs; do \
+	@set -e; for t in audio_stream resampler jsmin m3u music shuffle vip_dir vip_label vip_pic netfs soundcloud fmp4 radio_hook; do \
 		echo "== $$t"; ./$(T)/$$t > $(T)/$$t.log 2>&1 || { cat $(T)/$$t.log; exit 1; }; tail -n 1 $(T)/$$t.log; done
 	@echo "== web"; d=$$(mktemp -d); ./$(T)/web $$d > $(T)/web.log 2>&1 || { cat $(T)/web.log; exit 1; }; rm -rf $$d; tail -n 1 $(T)/web.log
 	@echo "== qr3"; if $(PYTHON) -c "import qrcode" 2>/dev/null; then $(PYTHON) tests/qr3_check.py $(T)/qr3; \
 		else ./$(T)/qr3 http://192.0.2.1:9180 > /dev/null && echo "built and ran; the comparison needs the qrcode package"; fi
 	@set -e; for c in icon_cave out_cave rm_cave; do echo "== $$c"; \
 		$(PYTHON) tests/$${c}_check.py > $(T)/$$c.log 2>&1 || { cat $(T)/$$c.log; exit 1; }; tail -n 1 $(T)/$$c.log; done
+	@echo "== i18n"; if command -v node > /dev/null 2>&1; then node tests/i18n_check.js; else echo "skipped: node missing"; fi
 	@echo "== menu preview"; d=$$(mktemp -d); ./build/menu-preview $$d $(T)/menu.ppm; rm -rf $$d
 	@echo "== foreign code"; if git rev-parse --git-dir > /dev/null 2>&1; then $(PYTHON) tools/check_no_foreign.py; \
 		else echo "skipped: no usable git repository here"; fi

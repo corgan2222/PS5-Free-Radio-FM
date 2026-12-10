@@ -903,26 +903,32 @@ static int play(const char *entry, int live) {
 /* For the web page: a station's picture from an address into <data>/icons/<name>.png or .jpg (what the menu and the
    wheel show for it). Only PNG and JPEG, at most 600 KB. Returns 0 when it is stored. */
 static int fetch_icon(const char *station, const char *url) {
-    static char buf[600 * 1024];
+    enum { ICON_MAX = 600 * 1024 };
     size_t len = 0;
     void *keep = NULL;
-    char path[400], name[160];
+    char path[400], name[160], *buf;
     if (!station[0] || strlen(station) > 120 || station[0] == '.') return -1;
     file_name(name, sizeof name, station);
     if (strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) return -1;
-    long st = http_fetch(&keep, url, buf, sizeof buf, &len);
+    if (!(buf = malloc(ICON_MAX))) return -1;       /* one per call: the web thread and the directory call this */
+    long st = http_fetch(&keep, url, buf, ICON_MAX, &len);
     http_keep_close(&keep);
     const unsigned char *b = (const unsigned char *)buf;
-    int png = len > 8 && !memcmp(b, "\x89PNG", 4), jpg = len > 3 && b[0] == 0xFF && b[1] == 0xD8;
-    if (st != 200 || (!png && !jpg)) { L("icon for %s: not stored (status %ld, %zu bytes, %s)", name, st, len, png || jpg ? "ok" : "neither PNG nor JPEG"); return -1; }
-    snprintf(path, sizeof path, DATA "/icons/%s.%s", name, png ? "png" : "jpg");
-    FILE *f = fopen(path, "wb");
-    if (!f) return -1;
-    size_t w = fwrite(buf, 1, len, f);
-    fclose(f);
-    chmod(path, 0644);
-    L("icon for %s: %zu bytes stored", name, w);
-    return w == len ? 0 : -1;
+    int png = len > 8 && !memcmp(b, "\x89PNG", 4), jpg = len > 3 && b[0] == 0xFF && b[1] == 0xD8, rc = -1;
+    FILE *f = NULL;
+    if (st != 200 || (!png && !jpg)) L("icon for %s: not stored (status %ld, %zu bytes, %s)", name, st, len, png || jpg ? "ok" : "neither PNG nor JPEG");
+    else {
+        snprintf(path, sizeof path, DATA "/icons/%s.%s", name, png ? "png" : "jpg");
+        if ((f = fopen(path, "wb"))) {
+            size_t w = fwrite(buf, 1, len, f);
+            fclose(f);
+            chmod(path, 0644);
+            L("icon for %s: %zu bytes stored", name, w);
+            rc = w == len ? 0 : -1;
+        }
+    }
+    free(buf);
+    return rc;
 }
 
 /* For the web page: does this address play? Opens it beside what is playing and closes it again. */
