@@ -46,4 +46,27 @@ static void music_name(const char *path, char *out, size_t cap) {
     dot = strrchr(b, '.');
     snprintf(out, cap, "%.*s", dot ? (int)(dot - b) : (int)strlen(b), b);
 }
+
+/* Parts of an entry from a media server: "Name<MUSIC_SEP>Folder<MUSIC_SEP>Seconds=http...". */
+#define MUSIC_SEP '\x1f'
+
+/* What an entry of the lists is called: a path, an smb:// or a bare http address by its file name (an address's %20
+   read as a blank), a media server's entry by its first part, "Name=http..." by what stands before "=http". The
+   pictures in mcovers/ carry this name too. */
+static void music_entry_name(const char *e, char *out, size_t cap) {
+    const char *sep = strchr(e, MUSIC_SEP);
+    int web = !strncmp(e, "http", 4) && !strstr(e, "=http");
+    if (sep) { snprintf(out, cap, "%.*s", (int)(sep - e), e); return; }
+    if (e[0] == '/' || !strncmp(e, "smb://", 6) || web) {
+        music_name(e, out, cap);
+        for (char *r = out, *w = out; web;) {
+            unsigned v;
+            if (r[0] == '%' && r[1] && r[2] && sscanf(r + 1, "%2x", &v) == 1) { *w++ = (char)v; r += 3; }
+            else if (!(*w++ = *r++)) break;
+        }
+        return;
+    }
+    const char *u = strstr(e, "=http");
+    snprintf(out, cap, "%.*s", u ? (int)(u - e) : (int)strlen(e), e);
+}
 #endif

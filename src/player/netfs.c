@@ -20,7 +20,9 @@
 #include <smb2/libsmb2-dcerpc-srvsvc.h>
 
 #include "netfs.h"
+#include "dlna.h"
 #include "id3art.h"
+#include "jellyfin.h"
 #include "music.h"
 
 #define NF_SRC 8                         /* sources */
@@ -28,7 +30,7 @@
 #define NF_DEPTH 5                       /* folders below a source */
 #define NF_PAGE 262144                   /* a web folder's page */
 
-struct nf_src { char url[400], user[64], pass[64]; };
+struct nf_src { char url[400], user[64], pass[128]; };   /* a Jellyfin sign-in is 65 signs */
 static struct nf_src g_src[NF_SRC];
 static int g_nsrc;
 static char g_dir[200];
@@ -37,6 +39,7 @@ static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;   /* the sources and a 
 long (*netfs_http_get)(const char *url, char *out, size_t cap);
 long (*netfs_http_bytes)(const char *url, char *out, size_t cap, size_t *len, int tag_only);
 int (*netfs_art_store)(const char *base, const unsigned char *data, unsigned long len);
+long (*netfs_http_req)(const char *url, const char *const *headers, const char *post_body, char *out, size_t cap, size_t *len);
 
 // ---------------- small things ----------------
 static size_t jstr(char *out, size_t o, size_t cap, const char *s) {
@@ -56,6 +59,8 @@ static int fail(char *out, size_t cap, const char *why) {
     if (o + 1 < cap) { out[o++] = '}'; out[o] = 0; }
     return -(int)o;
 }
+size_t netfs_jstr(char *out, size_t o, size_t cap, const char *s) { return jstr(out, o, cap, s); }
+int netfs_fail(char *out, size_t cap, const char *why) { return fail(out, cap, why); }
 static int is_mp3(const char *name) { size_t l = strlen(name); return l > 4 && !strcasecmp(name + l - 4, ".mp3"); }
 static int cmp(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
 
@@ -90,12 +95,7 @@ static int art_rank(const char *name) {
    without the signs a path cannot hold. */
 static void art_path(const char *url, char *out, size_t cap) {
     char nm[256];
-    music_name(url, nm, sizeof nm);
-    for (char *r = nm, *w = nm; !strncmp(url, "http", 4);) {
-        unsigned v;
-        if (r[0] == '%' && r[1] && r[2] && sscanf(r + 1, "%2x", &v) == 1) { *w++ = (char)v; r += 3; }
-        else if (!(*w++ = *r++)) break;
-    }
+    music_entry_name(url, nm, sizeof nm);
     for (char *c = nm; *c; c++) if (strchr("/\\:*?\"<>|", *c)) *c = '_';
     snprintf(out, cap, "%s/mcovers/%s", g_dir, nm);
 }
@@ -116,8 +116,34 @@ static void art_write(const char *url, const uint8_t *img, size_t len) {
     FILE *f = fopen(file, "wb");
     if (f) { fwrite(img, 1, len, f); fclose(f); }
 }
+int netfs_art_missing(const char *entry) { return art_missing(entry); }
+void netfs_art_write(const char *entry, const uint8_t *img, size_t len) { art_write(entry, img, len); }
+
+/* `s` into out without tabs, line breaks or MUSIC_SEP: they would split the lists' lines. */
+static void plain(char *out, size_t cap, const char *s) {
+    snprintf(out, cap, "%s", s ? s : "");
+    for (char *c = out; *c; c++) if ((unsigned char)*c < ' ') *c = ' ';
+}
+char *netfs_entry(const char *artist, const char *title, const char *folder, long secs, const char *url) {
+    char e[2048], a[200], t[200], f[120];
+    if (strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) return NULL;
+    for (const char *c = url; *c; c++) if ((unsigned char)*c <= ' ') return NULL;
+    plain(a, sizeof a, artist);
+    plain(t, sizeof t, title);
+    plain(f, sizeof f, folder);
+    int k = snprintf(e, sizeof e, "%s%s%s%c%s%c%ld=%s", a, a[0] ? " - " : "", t, MUSIC_SEP, f, MUSIC_SEP, secs > 0 ? secs : 0, url);
+    return k > 0 && k < (int)sizeof e ? strdup(e) : NULL;    /* a cut address plays nothing */
+}
 
 // ---------------- the sources ----------------
+enum { K_NONE, K_SMB, K_WEB, K_JELLYFIN, K_DLNA };
+static int src_kind(const char *u) {
+    if (!strncmp(u, "smb://", 6)) return K_SMB;
+    if (!strncmp(u, "http://", 7) || !strncmp(u, "https://", 8)) return K_WEB;
+    if (!strncmp(u, "jellyfin+http://", 16) || !strncmp(u, "jellyfin+https://", 17)) return K_JELLYFIN;
+    if ((!strncmp(u, "dlna+http://", 12) || !strncmp(u, "dlna+https://", 13)) && strchr(u, '#')) return K_DLNA;
+    return K_NONE;
+}
 static void src_save(void) {
     char p[300];
     snprintf(p, sizeof p, "%s/network.txt", g_dir);
@@ -128,7 +154,7 @@ static void src_save(void) {
     chmod(p, 0600);                      /* it holds passwords */
 }
 void netfs_init(const char *data_dir) {
-    char p[300], l[600];
+    char p[300], l[700];
     snprintf(g_dir, sizeof g_dir, "%s", data_dir);
     snprintf(p, sizeof p, "%s/network.txt", g_dir);
     FILE *f = fopen(p, "r");
@@ -138,7 +164,7 @@ void netfs_init(const char *data_dir) {
         char *u = strchr(l, '\t'), *pw = u ? strchr(u + 1, '\t') : NULL;
         if (u) *u++ = 0;
         if (pw) *pw++ = 0;
-        if (strncmp(l, "smb://", 6) && strncmp(l, "http://", 7) && strncmp(l, "https://", 8)) continue;
+        if (!src_kind(l)) continue;
         snprintf(g_src[g_nsrc].url, sizeof g_src[0].url, "%s", l);
         snprintf(g_src[g_nsrc].user, sizeof g_src[0].user, "%s", u ? u : "");
         snprintf(g_src[g_nsrc].pass, sizeof g_src[0].pass, "%s", pw ? pw : "");
@@ -355,6 +381,11 @@ static void http_walk(const char *base, int depth, char **out, int *n, char *err
 }
 
 // ---------------- a scan: every source into network.list ----------------
+/* The address of an entry: a media server's entry names its file differently in another folder. */
+static const char *entry_addr(const char *e) {
+    const char *u = strchr(e, MUSIC_SEP) ? strstr(e, "=http") : NULL;
+    return u ? u + 1 : e;
+}
 static int scan_locked(char *out, size_t cap) {
     static char *files[NF_FILES];
     int n = 0, nerr = 0;
@@ -364,23 +395,27 @@ static int scan_locked(char *out, size_t cap) {
     size_t o = (size_t)snprintf(out, cap, "{\"errors\":[");
     for (int i = 0; i < g_nsrc; i++) {
         char err[400] = "", host[128], share[128], path[512], base[300];
-        int before = n;
-        if (!strncmp(g_src[i].url, "smb://", 6)) {
+        int before = n, kind = src_kind(g_src[i].url);
+        if (kind == K_SMB) {
             if (smb_split(g_src[i].url, host, sizeof host, share, sizeof share, path, sizeof path)) continue;
             struct smb2_context *c = smb_connect(host, share, g_src[i].user, g_src[i].pass, err, sizeof err);
             if (c) { snprintf(base, sizeof base, "smb://%s/%s", host, share); smb_walk(c, base, path, 0, files, &n); smb_done(c); }
+        } else if (kind == K_JELLYFIN) {
+            jf_scan(g_src[i].url + 9, g_src[i].pass, files, &n, NF_FILES, err, sizeof err);
+        } else if (kind == K_DLNA) {
+            dlna_scan(g_src[i].url + 5, files, &n, NF_FILES, err, sizeof err);
         } else {
             char b[420];
             snprintf(b, sizeof b, "%s%s", g_src[i].url, g_src[i].url[strlen(g_src[i].url) - 1] == '/' ? "" : "/");
             http_walk(b, 0, files, &n, err, sizeof err);
         }
-        qsort(files + before, (size_t)(n - before), sizeof *files, cmp);   /* each source in its own order, one after the other */
+        /* each source in its own order, one after the other; a media server's order (artist, album, track) stays */
+        if (kind == K_SMB || kind == K_WEB) qsort(files + before, (size_t)(n - before), sizeof *files, cmp);
         for (int k = before; k < n; k++) {                   /* a folder inside a folder that is a source too: each file once */
             int dup = 0;
-            for (int j = 0; j < before && !dup; j++) dup = !strcmp(files[j], files[k]);
-            if (dup) { free(files[k]); files[k--] = files[--n]; }
+            for (int j = 0; j < before && !dup; j++) dup = !strcmp(entry_addr(files[j]), entry_addr(files[k]));
+            if (dup) { free(files[k]); memmove(files + k, files + k + 1, (size_t)(n - k - 1) * sizeof *files); n--; k--; }
         }
-        qsort(files + before, (size_t)(n - before), sizeof *files, cmp);
         if (err[0] && o + 500 < cap) { if (nerr++) out[o++] = ','; o = jstr(out, o, cap, err); }
     }
     char p[300], tmp[320];
@@ -400,8 +435,8 @@ int netfs_scan(char *out, size_t cap) {
 }
 int netfs_add(const char *url, const char *user, const char *pass, char *out, size_t cap) {
     char host[128], share[128], path[512];
-    int smb = !strncmp(url, "smb://", 6);
-    if (!smb && strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) return fail(out, cap, "The address must start with smb://, http:// or https://");
+    int smb = src_kind(url) == K_SMB;
+    if (!src_kind(url)) return fail(out, cap, "The address must start with smb://, http:// or https://");
     if (smb && smb_split(url, host, sizeof host, share, sizeof share, path, sizeof path)) return fail(out, cap, "An SMB address needs a computer and a share: smb://computer/share/folder");
     if (strlen(url) >= sizeof g_src[0].url || strpbrk(url, "\t\r\n") || strpbrk(user, "\t\r\n") || strpbrk(pass, "\t\r\n")) return fail(out, cap, "The address is too long or holds a tab");
     pthread_mutex_lock(&g_mx);

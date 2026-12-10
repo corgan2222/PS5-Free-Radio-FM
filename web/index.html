@@ -248,7 +248,28 @@
       <button type="submit">Add web folder</button>
     </form>
     <div class="msg" id="n-msg" role="status"></div>
-    <p class="note">User and password are kept on your PS5, in <code>/data/gta6-free-radio-fm/network.txt</code>.</p>
+    <h2 style="margin-top:22px">Jellyfin</h2>
+    <div class="add">
+      <input type="text" class="url" id="j-host" placeholder="Server: http://its-name-or-address:8096, or search" aria-label="Jellyfin server address" autocomplete="off">
+      <input type="text" id="j-user" placeholder="Jellyfin user name" aria-label="Jellyfin user name" autocomplete="off">
+      <input type="password" id="j-pass" placeholder="Password" aria-label="Jellyfin password" autocomplete="off">
+    </div>
+    <div class="row"><button type="button" id="j-find">Search</button><button class="go" type="button" id="j-login">Sign in</button><button type="button" id="j-qc">Quick Connect</button></div>
+    <ul id="j-list"></ul>
+    <div id="j-code" hidden>
+      <div style="font-size:44px; font-weight:700; letter-spacing:8px; margin-top:12px" id="j-num"></div>
+      <p class="note">Enter this code in Jellyfin under Quick Connect</p>
+      <div class="row"><button type="button" id="j-cancel">Cancel</button></div>
+    </div>
+    <div class="msg" id="j-msg" role="status"></div>
+    <h2 style="margin-top:22px">DLNA</h2>
+    <div class="row"><button class="go" type="button" id="d-find">Search the network</button></div>
+    <div class="sub" id="d-where" style="margin-top:12px"></div>
+    <ul id="d-list"></ul>
+    <div class="row"><button class="go" type="button" id="d-use" hidden>Use this folder</button></div>
+    <div class="msg" id="d-msg" role="status"></div>
+    <p class="note">User and password are kept on your PS5, in <code>/data/gta6-free-radio-fm/network.txt</code>. For Jellyfin
+      only a sign-in token is kept there, not your password.</p>
     </div>
     <div id="c-stations" role="tabpanel" aria-labelledby="tab-st" hidden>
     <ul id="stations"></ul>
@@ -624,8 +645,8 @@ function netMsg(t) { $("n-msg").textContent = t || ""; }
 function netFail(e) { netMsg(e.message); }
 function netCred() { return $("n-user").value.trim() + "\n" + $("n-pass").value; }
 function netAt() { return "smb://" + [net.host, net.share].concat(net.path).join("/"); }
-function netRows(items, pick, empty) {
-  var ul = $("n-list");
+function netRows(items, pick, empty, list) {
+  var ul = $(list || "n-list");
   ul.textContent = "";
   items.forEach(function (it) {
     var li = el("li"), b = el("button", null, it.label);
@@ -689,6 +710,83 @@ $("n-use").onclick = function () { netMsg("Reading the folder..."); api("/api/ne
 $("n-web").onsubmit = function (ev) { ev.preventDefault(); netMsg("Reading the folder..."); api("/api/net/add", $("n-url").value.trim() + "\n\n").then(netDone).catch(netFail); };
 $("m-scan").onclick = function () { netMsg("Looking..."); api("/api/net/scan", "").then(netDone).catch(netFail); if (demo) cmd("rescan"); };
 netSources();
+/* Jellyfin: find a server, sign in with user name and password or with Quick Connect. */
+var jfPoll = null;
+function jfMsg(t) { $("j-msg").textContent = t || ""; }
+function jfFail(e) { jfMsg(e.message); }
+function jfHost() { var h = $("j-host").value.trim(); if (!h) jfMsg("Type the server's address first, or search."); return h; }
+function jfStop() { if (jfPoll) clearInterval(jfPoll); jfPoll = null; $("j-code").hidden = true; }
+function jfAdded(r) { jfStop(); $("j-pass").value = ""; netDone(r); jfMsg($("n-msg").textContent); }
+$("j-find").onclick = function () {
+  jfMsg("Searching the network...");
+  api("/api/net/jf_find", "").then(function (s) {
+    s = s || [];
+    jfMsg(s.length ? "" : "No Jellyfin server answered. Type its address above.");
+    if (s.length === 1) { $("j-host").value = s[0].address; netRows([], null, null, "j-list"); return; }
+    netRows(s.map(function (x) { return { label: x.name ? x.name + " (" + x.address + ")" : x.address, address: x.address }; }),
+      function (it) { $("j-host").value = it.address; netRows([], null, null, "j-list"); }, null, "j-list");
+  }).catch(jfFail);
+};
+$("j-login").onclick = function () {
+  var h = jfHost();
+  if (!h) return;
+  if (!$("j-user").value.trim()) { jfMsg("Type your Jellyfin user name."); return; }
+  jfStop(); jfMsg("Signing in and reading the library...");
+  api("/api/net/jf_login", h + "\n" + $("j-user").value.trim() + "\n" + $("j-pass").value).then(jfAdded).catch(jfFail);
+};
+$("j-qc").onclick = function () {
+  var h = jfHost();
+  if (!h) return;
+  jfStop(); jfMsg("Asking the server...");
+  api("/api/net/jf_qc_start", h).then(function (q) {
+    if (!q) return;
+    var until = Date.now() + 120000, busy = false;
+    jfMsg(""); $("j-num").textContent = q.code; $("j-code").hidden = false;
+    jfPoll = setInterval(function () {
+      if (busy) return;
+      if (Date.now() > until) { jfStop(); jfMsg("Quick Connect timed out. Start again."); return; }
+      busy = true;
+      api("/api/net/jf_qc_poll", h + "\n" + q.secret).then(function (r) {
+        busy = false;
+        if (r && r.done) jfAdded(r);
+      }).catch(function (e) { busy = false; jfStop(); jfFail(e); });
+    }, 2000);
+  }).catch(jfFail);
+};
+$("j-cancel").onclick = function () { jfStop(); jfMsg("Quick Connect cancelled."); };
+/* DLNA media servers: find one, open its folders, use one. */
+var dl = { control: "", name: "", path: [] }, dlServers = [];
+function dlMsg(t) { $("d-msg").textContent = t || ""; }
+function dlFail(e) { dlMsg(e.message); }
+function dlId() { return dl.path.length ? dl.path[dl.path.length - 1].id : "0"; }
+function dlList() {
+  $("d-use").hidden = true; $("d-where").textContent = "";
+  netRows(dlServers.map(function (x) { return { label: x.name, control: x.control }; }),
+    function (it) { dl = { control: it.control, name: it.label, path: [] }; dlDir(); }, "No media server answered.", "d-list");
+}
+$("d-find").onclick = function () {
+  dlMsg("Searching the network...");
+  api("/api/net/dlna_find", "").then(function (s) { dlMsg(""); dlServers = s || []; dlList(); }).catch(dlFail);
+};
+function dlDir() {
+  dlMsg("Reading...");
+  api("/api/net/dlna_dirs", dl.control + "\n" + dlId()).then(function (d) {
+    if (!d) return;
+    dlMsg("");
+    $("d-where").textContent = [dl.name].concat(dl.path.map(function (p) { return p.title; })).join(" / ") + " · " + d.files + " MP3 files right here";
+    var rows = d.dirs.map(function (x) { return { label: x.title, id: x.id }; });
+    rows.unshift({ label: "..", up: true });
+    netRows(rows, function (it) {
+      if (!it.up) dl.path.push({ id: it.id, title: it.label }); else if (dl.path.length) dl.path.pop(); else { dlList(); return; }
+      dlDir();
+    }, null, "d-list");
+    $("d-use").hidden = false;
+  }).catch(dlFail);
+}
+$("d-use").onclick = function () {
+  dlMsg("Reading the folder...");
+  api("/api/net/add", "dlna+" + dl.control + "#" + encodeURIComponent(dlId()) + "\n\n").then(function (r) { netDone(r); dlMsg($("n-msg").textContent); }).catch(dlFail);
+};
 $("f-country").onchange = function () { find.q = $("f-q").value.trim(); find.country = $("f-country").value; browse(false); };
 $("addprofile").onsubmit = function (ev) {
   ev.preventDefault();

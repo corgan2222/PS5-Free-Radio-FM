@@ -4,7 +4,8 @@
 //   GET  /                the page (<dir>/web/index.html)
 //   GET  /api/state       {"version","audible" (somebody hears it),"now","paused","vol","mode","folder","pos","tracks","stations":[{name,genre,url}],"profiles":[...]}
 //   GET  /api/music       [["Name","Folder"], ...]: the MP3 files of the music folders, in the player's order
-//   POST /api/net/<op>    the network browser: hosts | shares | dirs | sources | add | del | scan, input as lines
+//   POST /api/net/<op>    the network browser: hosts | shares | dirs | sources | add | del | scan | jf_find | jf_login | jf_qc_start | jf_qc_poll |
+//                         dlna_find | dlna_dirs, input as lines
 //   GET  /api/tracks      ["Artist - Title", ...]: the SoundCloud list, in order
 //   GET  /api/dates       ["2025-11-30", ...]: the day each of them was published, "" where unknown
 //   GET  /cover?n=N       the picture of SoundCloud track N (covers/<name>.jpg)
