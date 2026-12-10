@@ -128,6 +128,7 @@ int dlna_next(const char **p, struct dlna_obj *o) {
     dlna_tag(gt, stop, "dc:title", o->title, sizeof o->title);
     if (o->item) {
         dlna_tag(gt, stop, "upnp:album", o->album, sizeof o->album);
+        dlna_tag(gt, stop, "upnp:genre", o->genre, sizeof o->genre);
         if (!dlna_tag(gt, stop, "upnp:artist", o->artist, sizeof o->artist) || !o->artist[0]) dlna_tag(gt, stop, "dc:creator", o->artist, sizeof o->artist);
         dlna_tag(gt, stop, "upnp:albumArtURI", o->art, sizeof o->art);
         for (const char *r = gt, *rg; (r = find_tag(r, stop, "res")) && (rg = memchr(r, '>', (size_t)(stop - r)));) {
@@ -234,7 +235,7 @@ static void walk(struct walk *w, const char *id, const char *title, int depth, c
                 size_t l = strlen(w->files[j]);
                 dup = l > rl && w->files[j][l - rl - 1] == '=' && !strcmp(w->files[j] + l - rl, o.res);
             }
-            char *e = dup ? NULL : netfs_entry(o.artist, o.title[0] ? o.title : "Untitled", o.album[0] ? o.album : title, o.secs, o.res);
+            char *e = dup ? NULL : netfs_entry(o.artist, o.title[0] ? o.title : "Untitled", o.album[0] ? o.album : title, o.secs, o.album, o.genre, o.res);
             if (!e) continue;
             w->files[(*w->n)++] = e;
             if (strncmp(o.art, "http://", 7) && strncmp(o.art, "https://", 8)) continue;

@@ -47,8 +47,21 @@ static void music_name(const char *path, char *out, size_t cap) {
     snprintf(out, cap, "%.*s", dot ? (int)(dot - b) : (int)strlen(b), b);
 }
 
-/* Parts of an entry from a media server: "Name<MUSIC_SEP>Folder<MUSIC_SEP>Seconds=http...". */
+/* Parts of an entry from a media server: "Name<SEP>Folder<SEP>Seconds<SEP>Artist<SEP>Album<SEP>Genre=http...". Entries
+   written before 0.47 end after Seconds; their last three parts read as "". */
 #define MUSIC_SEP '\x1f'
+enum { MUSIC_F_NAME, MUSIC_F_FOLDER, MUSIC_F_SECS, MUSIC_F_ARTIST, MUSIC_F_ALBUM, MUSIC_F_GENRE };
+
+/* Part k of a media server's entry into out; "" when the entry is none or has no such part. */
+static void music_entry_field(const char *e, int k, char *out, size_t cap) {
+    const char *p = e, *u = strstr(e, "=http");
+    out[0] = 0;
+    if (!strchr(e, MUSIC_SEP)) return;
+    for (int i = 0; i < k; i++) if (!(p = strchr(p, MUSIC_SEP)) || (u && p > u)) return; else p++;
+    const char *end = strchr(p, MUSIC_SEP);
+    if (!end || (u && u < end)) end = u ? u : p + strlen(p);
+    snprintf(out, cap, "%.*s", (int)(end - p), p);
+}
 
 /* What an entry of the lists is called: a path, an smb:// or a bare http address by its file name (an address's %20
    read as a blank), a media server's entry by its first part, "Name=http..." by what stands before "=http". The
@@ -68,5 +81,42 @@ static void music_entry_name(const char *e, char *out, size_t cap) {
     }
     const char *u = strstr(e, "=http");
     snprintf(out, cap, "%.*s", u ? (int)(u - e) : (int)strlen(e), e);
+}
+
+/* The folder an entry lies in, as the lists show it: a media server's entry its second part, a file the last part of
+   its folder's path (an address's %20 read as a blank). */
+static void music_entry_folder(const char *e, char *out, size_t cap) {
+    const char *end = strrchr(e, '/'), *b = end;
+    out[0] = 0;
+    if (strchr(e, MUSIC_SEP)) { music_entry_field(e, MUSIC_F_FOLDER, out, cap); return; }
+    if (!end) return;
+    while (b > e && b[-1] != '/') b--;
+    snprintf(out, cap, "%.*s", (int)(end - b), b);
+    for (char *r = out, *w = out; !strncmp(e, "http", 4);) {
+        unsigned v;
+        if (r[0] == '%' && r[1] && r[2] && sscanf(r + 1, "%2x", &v) == 1) { *w++ = (char)v; r += 3; }
+        else if (!(*w++ = *r++)) break;
+    }
+}
+
+/* What the lists know of an entry besides its name. The player writes it for the web page into <data>/music.list, a
+   line per entry of the music folder in the player's order: name, folder, artist, album, genre, separated by tabs
+   (lines written before 0.47 hold only name and folder). */
+struct music_meta { char folder[64], artist[128], album[128], genre[64]; };
+
+/* An entry's meta: a media server's entry carries it, a file's tags come from `tags` (NULL: none), which returns 1
+   when it knows the address. */
+static void music_meta_of(const char *e, struct music_meta *m,
+                          int (*tags)(const char *addr, char *artist, char *album, char *genre, size_t cap)) {
+    char a[128] = "", b[128] = "", g[128] = "";
+    music_entry_folder(e, m->folder, sizeof m->folder);
+    if (strchr(e, MUSIC_SEP)) {
+        music_entry_field(e, MUSIC_F_ARTIST, a, sizeof a);
+        music_entry_field(e, MUSIC_F_ALBUM, b, sizeof b);
+        music_entry_field(e, MUSIC_F_GENRE, g, sizeof g);
+    } else if (tags) tags(e, a, b, g, sizeof a);
+    snprintf(m->artist, sizeof m->artist, "%s", a);
+    snprintf(m->album, sizeof m->album, "%s", b);
+    snprintf(m->genre, sizeof m->genre, "%s", g);
 }
 #endif

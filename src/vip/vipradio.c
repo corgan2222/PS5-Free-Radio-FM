@@ -11,14 +11,24 @@
 //   UDP 127.0.0.1:9182    lock: one copy at a time; a new copy asks the old one to stop
 //   UDP 9181              control: next | prev | folder N | pause | resume | stop | vol N | status,
 //                         and for the web page: mode | cats | names N | play N | cat N | goto F N | rescan | time |
-//                         opts | foot pause|play (what a track does while the player is on foot) | notify on|off |
-//                         list F N ("<entries> <playing or -1>", then 8 entry names of folder F from N)
+//                         opts ("<foot> <notify> <foot volume> <shuffle>") | foot pause|play (what a track does
+//                         while the player is on foot) | notify on|off | shuffle on|off (SoundCloud and Music: next
+//                         is a random other entry of the play scope; prev goes back through what played) |
+//                         list F N ("<entries> <playing or -1>", then 8 entry names of folder F from N; a music
+//                         entry "name<TAB>folder") | music ("<its folder> <entries> <on the PS5> <on USB>") |
+//                         goto F N [K name] (K folder|artist|album|genre: entry N of the music folder, and next,
+//                         prev and shuffle stay in that group until something is started without one) |
+//                         groups K N ("<groups> <the group of what plays or -1>", then 8 lines
+//                         "name<TAB>entries<TAB>its first entry's name" from N; sorted by name, "Unknown" for
+//                         entries without one) | glist K N name ("<entries> <what plays among them or -1>", then 8
+//                         lines "index<TAB>name<TAB>folder" from N; index: the entry's in the music folder) |
 //                         direct (on foot: go on through the PS5's own audio output, until a vehicle is entered) |
 //                         volstep N (the volume that counts right now, by N; answers "<1 on foot> <volume>")
 //                         and for the menu's station directory (vip_dir.h): find <offset> <country or -> <tag> |
 //                         found | counts | add N | added | try N (plays station N of the page without adding
 //                         it) | del N (takes station N out of stations.txt)
-//   <data>/vipradio.txt   those two settings, the volume, and what played last (it starts with that)
+//   <data>/vipradio.txt   those settings, the volume, and what played last (it starts with that)
+//   <data>/music.list     the music folder for the web page, see music.h
 //   <data>/vipradio.log   one line per step
 //   TCP 9180              the web page (web.c)
 //
@@ -66,6 +76,7 @@
 #include "dlna.h"
 #include "jellyfin.h"
 #include "id3art.h"
+#include "shuffle.h"
 
 #define DATA RADIO_DATA
 #define BASE 0x400000ULL
@@ -104,13 +115,17 @@ static int g_nf, g_fcur;
 static int g_music;                     /* the folder of MP3 files: always the last one, its entries are bare paths */
 static char *g_tracks[MAX_TRACKS];
 static int g_nt;
+static struct music_meta g_mm[MAX_TRACKS];   /* entry k of the music folder: its folder, artist, album, genre */
+static int g_nlocal[2];                 /* music files on the PS5, on USB drives */
+static int g_ord_ok[4];                 /* g_ord[kind] holds the music folder sorted by that kind's value */
+static int g_ord[4][MAX_TRACKS];
+static int g_hist_folder = -1;          /* what played before, for prev while shuffling; positions in this folder */
 
 static void name_of(const char *e, char *out, size_t cap);
 static void file_name(char *out, size_t cap, const char *name);
 static void music_art_link(void);
-/* For the web page: the music folder's names, one per line, in this player's order. */
+/* For the web page: the music folder's names and meta, one per line, in this player's order (music.h). */
 static void music_list_write(void);
-static void folder_of(const char *e, char *out, size_t cap);
 static void add_entry(const char *line) { if (g_nt < MAX_TRACKS) g_tracks[g_nt++] = strdup(line); }
 static void load_list(void) {
     char l[768], path[256];
@@ -153,9 +168,18 @@ static void load_list(void) {
     for (int k = 0; k < g_nf; k++) if (g_f[k].pos >= g_f[k].n) g_f[k].pos = 0;
     if (g_fcur >= g_nf || !g_f[g_fcur].n) { g_fcur = 0; while (g_fcur < g_nf - 1 && !g_f[g_fcur].n) g_fcur++; }
     L("list: %d folders, %d entries (%d SoundCloud tracks, %d music files)", g_nf, g_nt, g_f[0].n, g_f[g_music].n);
-    music_list_write();
     mkdir(DATA "/mcovers", 0755);
-    music_art_link();
+    music_art_link();                             /* also reads the tags of local files not read before */
+    g_nlocal[0] = g_nlocal[1] = 0;
+    for (int k = 0; k < g_f[g_music].n; k++) {
+        const char *e = g_tracks[g_f[g_music].first + k];
+        music_meta_of(e, &g_mm[k], netfs_tags_get);
+        if (!strncmp(e, DATA "/music/", sizeof DATA "/music/" - 1)) g_nlocal[0]++;
+        else if (!strncmp(e, "/mnt/usb", 8)) g_nlocal[1]++;
+    }
+    memset(g_ord_ok, 0, sizeof g_ord_ok);
+    g_hist_folder = -1;
+    music_list_write();
 }
 static const char *url_of(const char *e) { const char *u = strstr(e, "=http"); return u ? u + 1 : e; }
 static void name_of(const char *e, char *out, size_t cap) { music_entry_name(e, out, cap); }
@@ -188,7 +212,8 @@ static int folder_art(const char *dir, char *out, size_t cap) {
 }
 /* Every local music file gets <data>/mcovers/<its name>.jpg: the picture inside the file, else a copy of its
    folder's (the drive knows no links). The wheel, the menu and the web page look for a music entry's picture there,
-   by name. A picture that is there stays; deleting it makes the next start fetch it again. */
+   by name. A picture that is there stays; deleting it makes the next start fetch it again. A file's tags go to
+   tags.cache (netfs.h) in the same read, once. */
 static void music_art_link(void) {
     enum { ART_MAX = 4 * 1024 * 1024 };
     char dir[700] = "", art[700] = "", nm[256], safe[256], base[700], file[720];
@@ -204,56 +229,120 @@ static void music_art_link(void) {
         name_of(e, nm, sizeof nm);
         file_name(safe, sizeof safe, nm);
         snprintf(base, sizeof base, DATA "/mcovers/%s", safe);
+        int pic = 1, tagged = netfs_tags_get(e, NULL, NULL, NULL, 0);
         snprintf(file, sizeof file, "%s.jpg", base);
-        if (!stat(file, &st) && st.st_size > 0) continue;
-        snprintf(file, sizeof file, "%s.png", base);
-        if (!stat(file, &st) && st.st_size > 0) continue;
+        if (stat(file, &st) || st.st_size <= 0) {
+            snprintf(file, sizeof file, "%s.png", base);
+            pic = !stat(file, &st) && st.st_size > 0;
+        }
+        if (pic && tagged) continue;
         uint8_t head[10], *buf = NULL;
         const uint8_t *img;
         size_t need = 0, len = 0;
         int done = 0;
         FILE *in = fopen(e, "rb");
-        if (in && fread(head, 1, 10, in) == 10 && (need = id3_tag_size(head)) && need <= ID3_TAG_MAX && (buf = malloc(need))) {
+        if (!in) continue;                        /* not readable now: asked again next time */
+        if (fread(head, 1, 10, in) == 10 && (need = id3_tag_size(head)) && need <= ID3_TAG_MAX && (buf = malloc(need))) {
             memcpy(buf, head, 10);
-            if (fread(buf + 10, 1, need - 10, in) == need - 10 && id3_picture(buf, need, &img, &len)) done = vip_pic_store(base, img, len);
+            if (fread(buf + 10, 1, need - 10, in) == need - 10) {
+                if (!tagged) {
+                    char ar[128], al[128], ge[128];
+                    id3_tags(buf, need, ar, al, ge, sizeof ar);
+                    netfs_tags_put(e, ar, al, ge);
+                    tagged = 1;
+                }
+                if (!pic && id3_picture(buf, need, &img, &len)) done = vip_pic_store(base, img, len);
+            }
         }
-        if (in) fclose(in);
+        fclose(in);
         free(buf);
+        if (!tagged) netfs_tags_put(e, "", "", "");   /* no tag: known as one without */
+        if (pic) continue;
         if (!done && has && (in = fopen(art, "rb"))) {
             if ((buf = malloc(ART_MAX)) && (len = fread(buf, 1, ART_MAX, in)) > 0) vip_pic_store(base, buf, len);
             fclose(in);
             free(buf);
         }
     }
-}
-/* The folder an entry lies in, as the lists show it: the last part of its path. */
-static void folder_of(const char *e, char *out, size_t cap) {
-    const char *sep = strchr(e, MUSIC_SEP), *end = strrchr(e, '/'), *b = end;
-    out[0] = 0;
-    if (sep) {                                       /* a media server's entry: its second part */
-        const char *stop = strchr(sep + 1, MUSIC_SEP);
-        snprintf(out, cap, "%.*s", stop ? (int)(stop - sep - 1) : 0, sep + 1);
-        return;
-    }
-    if (!end) return;
-    while (b > e && b[-1] != '/') b--;
-    snprintf(out, cap, "%.*s", (int)(end - b), b);
-    for (char *r = out, *w = out; !strncmp(e, "http", 4);) {   /* an address writes a blank as %20 */
-        unsigned v;
-        if (r[0] == '%' && r[1] && r[2] && sscanf(r + 1, "%2x", &v) == 1) { *w++ = (char)v; r += 3; }
-        else if (!(*w++ = *r++)) break;
-    }
+    netfs_tags_save();
 }
 static void music_list_write(void) {
-    char nm[256], dir[64];
-    FILE *f = fopen(DATA "/music.list", "w");         /* a line: the name, a tab, the folder */
+    char nm[256];
+    FILE *f = fopen(DATA "/music.list.tmp", "w");
     for (int k = 0; f && k < g_f[g_music].n; k++) {
-        const char *e = g_tracks[g_f[g_music].first + k];
-        name_of(e, nm, sizeof nm);
-        folder_of(e, dir, sizeof dir);
-        fprintf(f, "%s\t%s\n", nm, dir);
+        const struct music_meta *m = &g_mm[k];
+        name_of(g_tracks[g_f[g_music].first + k], nm, sizeof nm);
+        for (char *c = nm; *c; c++) if (*c == '\t') *c = ' ';   /* a file's name may hold a tab */
+        fprintf(f, "%s\t%s\t%s\t%s\t%s\n", nm, m->folder, m->artist, m->album, m->genre);
     }
-    if (f) fclose(f);
+    if (f && !fclose(f)) rename(DATA "/music.list.tmp", DATA "/music.list");   /* the web page never reads half a list */
+}
+
+// ---------------- groups of the music folder: folder, artist, album, genre ----------------
+static const char *const KINDS[4] = { "folder", "artist", "album", "genre" };
+/* "folder artist ..." at s: the kind's number and its length in *len, -1 when s names none. */
+static int kind_of(const char *s, size_t *len) {
+    for (int i = 0; i < 4; i++) {
+        size_t l = strlen(KINDS[i]);
+        if (!strncmp(s, KINDS[i], l) && (s[l] == ' ' || !s[l])) { *len = l; return i; }
+    }
+    return -1;
+}
+/* Entry k's value for a kind: its group's name. */
+static const char *mkey(int k, int kind) {
+    const struct music_meta *m = &g_mm[k];
+    const char *v = kind == 0 ? m->folder : kind == 1 ? m->artist : kind == 2 ? m->album : m->genre;
+    return v[0] ? v : "Unknown";
+}
+static int g_sort_kind;
+static int by_key(const void *a, const void *b) {
+    int x = *(const int *)a, y = *(const int *)b, c = strcasecmp(mkey(x, g_sort_kind), mkey(y, g_sort_kind));
+    return c ? c : x - y;                         /* inside a group: the folder's order */
+}
+/* The music folder sorted by a kind's value, made once per list. */
+static const int *order(int kind) {
+    if (!g_ord_ok[kind]) {
+        for (int k = 0; k < g_f[g_music].n; k++) g_ord[kind][k] = k;
+        g_sort_kind = kind;
+        qsort(g_ord[kind], (size_t)g_f[g_music].n, sizeof (int), by_key);
+        g_ord_ok[kind] = 1;
+    }
+    return g_ord[kind];
+}
+/* The entries of one group into out, in the folder's order. Returns how many. */
+static int group_members(int kind, const char *name, int *out) {
+    const int *o = order(kind);
+    int n = 0;
+    for (int i = 0; i < g_f[g_music].n; i++) if (!strcasecmp(mkey(o[i], kind), name)) out[n++] = o[i];
+    return n;
+}
+
+// ---------------- what plays next: the play scope, shuffle, what played before ----------------
+static int g_shuffle;                   /* SoundCloud and music: the next entry is a random one */
+static unsigned g_seed;
+static int g_scope_kind = -1;           /* a title started from a group: next / prev stay in it */
+static char g_scope_name[128];
+static int g_scope[MAX_TRACKS], g_hist[32], g_nhist;
+/* The entries next / prev / shuffle choose from: the group a title was started from, else the whole folder. */
+static int scope_list(int *out) {
+    int n = g_fcur == g_music && g_scope_kind >= 0 ? group_members(g_scope_kind, g_scope_name, out) : 0;
+    for (int k = 0; !n && k < g_f[g_fcur].n; k++) out[k] = k;
+    return n ? n : g_f[g_fcur].n;
+}
+static void hist_push(int pos) {
+    if (g_hist_folder != g_fcur) { g_nhist = 0; g_hist_folder = g_fcur; }
+    if (g_nhist == 32) { memmove(g_hist, g_hist + 1, 31 * sizeof *g_hist); g_nhist--; }
+    g_hist[g_nhist++] = pos;
+}
+/* The position after (or with back, before) the current one of a folder of tracks. */
+static int step_pos(int back) {
+    int pos = g_f[g_fcur].pos, n = scope_list(g_scope), at = -1;
+    if (g_hist_folder != g_fcur) { g_nhist = 0; g_hist_folder = g_fcur; }
+    if (back && g_shuffle && g_nhist) return g_hist[--g_nhist];
+    for (int i = 0; i < n && at < 0; i++) if (g_scope[i] == pos) at = i;
+    if (!back) hist_push(pos);
+    if (g_shuffle && !back) return shuffle_pick(g_scope, n, g_hist, g_nhist, pos, &g_seed);
+    return at < 0 ? g_scope[0] : g_scope[(at + (back ? n - 1 : 1)) % n];
 }
 static int is_live(int f) { return f > 0 && f != g_music; }   /* a station; the other folders hold tracks */
 
@@ -282,6 +371,7 @@ static void opts_load(void) {
     while (f && fgets(l, sizeof l, f)) {
         if (sscanf(l, "foot_pause=%d", &v) == 1) g_foot_pause = !!v;
         if (sscanf(l, "notify=%d", &v) == 1) g_notify = !!v;
+        if (sscanf(l, "shuffle=%d", &v) == 1) g_shuffle = !!v;
         if (sscanf(l, "volume=%d", &v) == 1 && v >= 0 && v <= 100) g_volume = v;
         if (sscanf(l, "foot_volume=%d", &v) == 1 && v >= 0 && v <= 100) g_foot_vol = v;
         l[strcspn(l, "\r\n")] = 0;
@@ -293,8 +383,8 @@ static void opts_load(void) {
 static void opts_save(void) {
     FILE *f = fopen(DATA "/vipradio.txt", "w");
     if (f) {
-        fprintf(f, "foot_pause=%d\nnotify=%d\nvolume=%d\nfoot_volume=%d\nlast_folder=%s\nlast_track=%s\n", g_foot_pause, g_notify, g_volume,
-                g_foot_vol, g_last_folder, g_last_track);
+        fprintf(f, "foot_pause=%d\nnotify=%d\nshuffle=%d\nvolume=%d\nfoot_volume=%d\nlast_folder=%s\nlast_track=%s\n", g_foot_pause, g_notify,
+                g_shuffle, g_volume, g_foot_vol, g_last_folder, g_last_track);
         fclose(f);
     }
 }
@@ -460,7 +550,7 @@ static void ri_flush(void) { static uint32_t n; n++; wr(RI_STATE + 0x40, &n, 4);
 // ---------------- control ----------------
 static int g_ctl = -1;
 static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
-    char a[2400];
+    char a[4200];                                   /* eight lines of up to 400 signs; the menu reads 4200 */
     int m = 0;
     /* On foot the radio is silent. The menu opening, or anything that asks for music, switches to the direct output. */
     if (g_on_foot && !g_direct && (!strncmp(c, "direct", 6) || !strncmp(c, "resume", 6) || !strncmp(c, "play ", 5) || !strncmp(c, "goto ", 5) ||
@@ -497,6 +587,7 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     if (!strncmp(c, "rescan", 6)) return C_RELOAD;
     if (!strncmp(c, "foot ", 5)) { g_foot_pause = !strncmp(c + 5, "pause", 5); opts_save(); L("ctl: %s", c); return C_NONE; }
     if (!strncmp(c, "notify ", 7)) { g_notify = !strncmp(c + 7, "on", 2); opts_save(); L("ctl: %s", c); return C_NONE; }
+    if (!strncmp(c, "shuffle ", 8)) { g_shuffle = !strncmp(c + 8, "on", 2); opts_save(); L("ctl: %s", c); return C_NONE; }
     if (!strncmp(c, "fvol ", 5)) { int v = atoi(c + 5); if (v >= 0 && v <= 100) { g_foot_vol = v; opts_save(); } return C_NONE; }
     if (!strncmp(c, "vol ", 4)) {                  /* with the blank: "volstep" is another command */
         int v = atoi(c + 4);
@@ -507,11 +598,17 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         int k = atoi(c + (c[0] == 'f' ? 6 : 4));
         if (k < 0 || k >= g_nf || !g_f[k].n || k == g_fcur) return C_NONE;
         g_want_folder = k;
+        g_scope_kind = -1;
         return C_FOLDER;
     }
-    if (!strncmp(c, "goto ", 5)) {                  /* "goto F N": entry N of folder F */
-        int f = -1, k = -1;
-        if (sscanf(c + 5, "%d %d", &f, &k) != 2 || f < 0 || f >= g_nf || k < 0 || k >= g_f[f].n) return C_NONE;
+    if (!strncmp(c, "goto ", 5)) {                  /* "goto F N [K name]": entry N of folder F, a group as play scope */
+        int f = -1, k = -1, at = 0, kind = -1;
+        size_t kl = 0;
+        if (sscanf(c + 5, "%d %d %n", &f, &k, &at) < 2 || f < 0 || f >= g_nf || k < 0 || k >= g_f[f].n) return C_NONE;
+        if (at && f == g_music) kind = kind_of(c + 5 + at, &kl);
+        g_scope_kind = kind;
+        if (kind >= 0) snprintf(g_scope_name, sizeof g_scope_name, "%s", c + 5 + at + kl + (c[5 + at + kl] == ' '));
+        if (f == g_fcur && !is_live(f)) hist_push(g_f[f].pos);
         g_f[f].pos = k;
         if (f == g_fcur) { g_want_play = k; return C_PLAY; }
         g_want_folder = f;
@@ -529,7 +626,7 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     else if (!strncmp(c, "time", 4))                /* seconds played, length, and 1 while somebody hears it */
         m = snprintf(a, sizeof a, "%d %d %d %d", (int)(g_played / 48000), g_dur_s,
                      !g_paused && (g_heard == 1 || (g_direct && g_on_foot && !g_game_paused)), g_offline);
-    else if (!strncmp(c, "opts", 4)) m = snprintf(a, sizeof a, "%s %d %d", g_foot_pause ? "pause" : "play", g_notify, g_foot_vol);
+    else if (!strncmp(c, "opts", 4)) m = snprintf(a, sizeof a, "%s %d %d %d", g_foot_pause ? "pause" : "play", g_notify, g_foot_vol, g_shuffle);
     else if (!strncmp(c, "find ", 5)) {            /* "find <offset> <country or -> <tag>": the tag may be missing or hold blanks */
         char cc[4] = "";
         const char *p = strchr(c + 5, ' '), *tag = p ? strchr(p + 1, ' ') : NULL;
@@ -550,19 +647,51 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         if (sscanf(c + 5, "%d %d", &f, &first) >= 1 && f >= 0 && f < g_nf) {
             if (first < 0) first = 0;
             m = snprintf(a, sizeof a, "%d %d", g_f[f].n, f == g_fcur ? g_f[f].pos : -1);
-            for (int k = first; k < g_f[f].n && k < first + 8 && m < (int)sizeof a - 340; k++) {
-                char nm[256], dir[64] = "";
+            for (int k = first; k < g_f[f].n && k < first + 8 && m < (int)sizeof a - 400; k++) {
+                char nm[256];
+                const char *dir = f == g_music ? g_mm[k].folder : "";   /* a music entry: its folder after a tab */
                 name_of(g_tracks[g_f[f].first + k], nm, sizeof nm);
-                if (f == g_music) folder_of(g_tracks[g_f[f].first + k], dir, sizeof dir);   /* a music entry: its folder after a tab */
                 m += snprintf(a + m, sizeof a - (size_t)m, dir[0] ? "\n%s\t%s" : "\n%s", nm, dir);
+            }
+        }
+    } else if (!strncmp(c, "groups ", 7)) {          /* "groups K N" */
+        size_t kl = 0;
+        int kind = kind_of(c + 7, &kl), first = atoi(c + 7 + kl), ng = 0, mine = -1, n = g_f[g_music].n;
+        const int *o = kind >= 0 ? order(kind) : NULL;
+        char line[4200] = "";
+        int l = 0;
+        for (int i = 0; o && i < n;) {             /* runs of one value in the sorted folder */
+            int j = i;
+            while (j < n && !strcasecmp(mkey(o[j], kind), mkey(o[i], kind))) j++;
+            for (int k = i; k < j && g_fcur == g_music; k++) if (o[k] == g_f[g_music].pos) mine = ng;
+            if (ng >= first && ng < first + 8 && l < (int)sizeof line - 400) {
+                char nm[256];
+                name_of(g_tracks[g_f[g_music].first + o[i]], nm, sizeof nm);
+                l += snprintf(line + l, sizeof line - (size_t)l, "\n%s\t%d\t%s", mkey(o[i], kind), j - i, nm);
+            }
+            ng++;
+            i = j;
+        }
+        if (o) m = snprintf(a, sizeof a, "%d %d%s", ng, mine, line);
+    } else if (!strncmp(c, "glist ", 6)) {           /* "glist K N name" */
+        size_t kl = 0;
+        int kind = kind_of(c + 6, &kl), first = 0, at = 0;
+        if (kind >= 0 && sscanf(c + 6 + kl, " %d %n", &first, &at) == 1 && at) {
+            int n = group_members(kind, c + 6 + kl + at, g_scope), mine = -1;
+            for (int i = 0; i < n && g_fcur == g_music; i++) if (g_scope[i] == g_f[g_music].pos) mine = i;
+            m = snprintf(a, sizeof a, "%d %d", n, mine);
+            for (int i = first < 0 ? 0 : first; i < n && i < first + 8 && m < (int)sizeof a - 400; i++) {
+                char nm[256];
+                name_of(g_tracks[g_f[g_music].first + g_scope[i]], nm, sizeof nm);
+                m += snprintf(a + m, sizeof a - (size_t)m, "\n%d\t%s\t%s", g_scope[i], nm, g_mm[g_scope[i]].folder);
             }
         }
     }
     else if (!strncmp(c, "cats", 4)) {
         m = snprintf(a, sizeof a, "%d", g_fcur);
         for (int k = 0; k < g_music && m < (int)sizeof a - 80; k++) m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", g_f[k].name);
-    } else if (!strncmp(c, "music", 5)) {             /* where the MP3 files are: the folder's number and how many */
-        m = snprintf(a, sizeof a, "%d %d", g_music, g_f[g_music].n);
+    } else if (!strncmp(c, "music", 5)) {             /* where the MP3 files are: the folder's number, how many, how many local */
+        m = snprintf(a, sizeof a, "%d %d %d %d", g_music, g_f[g_music].n, g_nlocal[0], g_nlocal[1]);
     } else if (!strncmp(c, "names", 5)) {
         int first = atoi(c + 5);
         if (first < 0) first = 0;
@@ -576,7 +705,7 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     return C_NONE;
 }
 static int poll_cmd(void) {
-    char c[128];
+    char c[512];
     struct sockaddr_in from;
     socklen_t fl = sizeof from;
     ssize_t n;
@@ -759,9 +888,10 @@ static int net_op(const char *op, char *body, char *out, size_t cap) {
     if (!strcmp(op, "shares")) return netfs_shares(f[0], f[1], f[2], out, cap);
     if (!strcmp(op, "dirs")) return netfs_dirs(f[0], f[1], f[2], f[3], f[4], out, cap);
     if (!strcmp(op, "sources")) return netfs_sources(out, cap);
-    if (!strcmp(op, "add")) return netfs_add(f[0], f[1], f[2], out, cap);
+    if (!strcmp(op, "add")) return netfs_add(f[0], f[1], f[2], f[3], out, cap);   /* address, user, password, name */
     if (!strcmp(op, "del")) return netfs_del(atoi(f[0]), out, cap);
     if (!strcmp(op, "scan")) return netfs_scan(out, cap);
+    if (!strcmp(op, "progress")) return netfs_progress(out, cap);
     if (!strcmp(op, "jf_find")) return jf_find(out, cap);
     if (!strcmp(op, "jf_login")) return jf_login(f[0], f[1], f[2], out, cap);   /* server, user, password */
     if (!strcmp(op, "jf_qc_start")) return jf_qc_start(f[0], out, cap);         /* server */
@@ -803,6 +933,7 @@ int main(void) {
     }
     g_log = fopen(DATA "/vipradio.log", "w");
     L("vipradio " RADIO_VERSION);
+    g_seed = (unsigned)time(NULL) ^ (unsigned)getpid() << 16;
     opts_load();
     chmod(DATA, 0755);                            /* the system UI reads the pictures for its messages from here */
     chmod(DATA "/covers", 0755);
@@ -848,7 +979,7 @@ int main(void) {
             fails = 0;
             c = C_NEXT;
         }
-        if (f->n > 1) f->pos = c == C_PREV ? (f->pos + f->n - 1) % f->n : (f->pos + 1) % f->n;
+        if (f->n > 1) f->pos = step_pos(c == C_PREV);
         else if (c == C_NEXT || c == C_PREV) {      /* a station has one entry: next / previous change the station */
             int k = g_fcur;
             do k = (k + (c == C_PREV ? g_nf - 1 : 1)) % g_nf; while (k != g_fcur && !g_f[k].n);

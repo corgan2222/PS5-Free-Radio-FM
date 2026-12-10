@@ -154,9 +154,43 @@
   audio { width: 100%; margin-top: 10px; }
   .demo[hidden] { display: none; }
   .demo { text-align: center; font-size: 12px; color: var(--night); background: var(--sun); border-radius: 999px; padding: 4px 12px; display: inline-block; margin-top: 12px; font-weight: 700; }
+  .lab small { display: block; font-size: 12px; opacity: .8; }
+  /* the Music tab: three areas, each a block of its own */
+  .area { margin-top: 16px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, .04); }
+  .area:first-child { margin-top: 0; }
+  .ico { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .views { display: grid; grid-template-columns: repeat(5, 1fr); margin-bottom: 10px; }
+  .views label { padding: 7px 2px; font-size: 14px; text-align: center; }
+  .kinds { display: grid; grid-template-columns: repeat(4, 1fr); border-radius: 14px; margin-bottom: 4px; }
+  .kinds label { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 6px; font-size: 14px; }
+  @media (max-width: 620px) { .kinds { grid-template-columns: 1fr 1fr; } }
+  .crumb { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; min-width: 0; }
+  .crumb b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .crumb button { padding: 5px 12px; font-size: 14px; flex: none; }
+  .srcico { width: 40px; height: 40px; border-radius: 10px; background: var(--deep); display: grid; place-items: center; color: var(--teal); flex: none; }
+  .srcs li { gap: 12px; }
+  .srcs button { padding: 6px 12px; font-size: 14px; flex: none; }
+  .scan { margin-top: 12px; }
+  .scan .sub { display: flex; gap: 8px; justify-content: space-between; margin-bottom: 6px; }
+  .scan .sub span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .scan .sub span:last-child { flex: none; font-variant-numeric: tabular-nums; }
+  progress { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 6px; border: 0; border-radius: 3px; background: rgba(255, 255, 255, .18); overflow: hidden; }
+  progress::-webkit-progress-bar { background: rgba(255, 255, 255, .18); }
+  progress::-webkit-progress-value { background: var(--pink); }
+  progress::-moz-progress-bar { background: var(--pink); }
+  .form { margin-top: 12px; }
+  .form .add:first-child { margin-top: 0; }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-smb" viewBox="0 0 24 24"><path d="M3 4h6l2 2h10v9H3z"/><path d="M12 15v4M6.5 19h11"/><circle cx="5" cy="19" r="1.5"/><circle cx="19" cy="19" r="1.5"/></symbol>
+  <symbol id="i-web" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></symbol>
+  <symbol id="i-dlna" viewBox="0 0 24 24"><path d="M3 8V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><path d="M3 12a8 8 0 0 1 8 8M3 16a4 4 0 0 1 4 4"/><path d="M3 20h.01"/></symbol>
+  <symbol id="i-jellyfin" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="6"/><path d="M12 7.5l4.5 8h-9z"/></symbol>
+  <symbol id="i-ps5" viewBox="0 0 24 24"><path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><circle cx="11" cy="15.5" r="1.5"/><path d="M12.5 15.5V10l3 .8"/></symbol>
+  <symbol id="i-usb" viewBox="0 0 24 24"><path d="M8.5 3h7v6h-7z"/><path d="M6 9h12v5a6 6 0 0 1-12 0z"/><path d="M10.5 5.5v1M13.5 5.5v1"/></symbol>
+</svg>
 <div class="wrap">
   <header>
     <h1>Free Radio <span>FM</span></h1>
@@ -201,6 +235,11 @@
         <input type="radio" name="notify" id="n-on" value="on"><label for="n-on">On</label>
         <input type="radio" name="notify" id="n-off" value="off"><label for="n-off">Off</label>
       </span>
+      <span class="lab" id="l-shuf">Shuffle<small>SoundCloud and Music, not stations</small></span>
+      <span class="seg" role="radiogroup" aria-labelledby="l-shuf">
+        <input type="radio" name="shuffle" id="sh-on" value="on"><label for="sh-on">On</label>
+        <input type="radio" name="shuffle" id="sh-off" value="off"><label for="sh-off">Off</label>
+      </span>
     </div>
     <p class="note">You hear it in a vehicle with the radio on your station. Getting in ends a pause. On foot it plays once
       you open the menu or start something here.</p>
@@ -227,49 +266,85 @@
     <div class="msg" id="p-msg" role="status"></div>
     </div>
     <div id="c-music" role="tabpanel" aria-labelledby="tab-mu" hidden>
-    <ul class="tracks" id="music"></ul>
-    <div class="sub" id="m-count"></div>
-    <p class="note">MP3 files from <code>/data/gta6-free-radio-fm/music</code> on your PS5 and from a folder named
-      <code>music</code> on a USB drive, subfolders included. Network folders are added below.</p>
-    <div class="row"><button id="m-scan">Look for new files</button></div>
-    <h2 style="margin-top:22px">Network folders</h2>
-    <ul id="n-sources"></ul>
-    <div class="add">
-      <input type="text" id="n-user" placeholder="User (empty: guest)" aria-label="User name for the shared folder" autocomplete="off">
-      <input type="password" id="n-pass" placeholder="Password" aria-label="Password for the shared folder" autocomplete="off">
-      <input type="text" class="url" id="n-host" placeholder="Computer: its name or address, or search" aria-label="Computer with shared folders">
-    </div>
-    <div class="row"><button class="go" type="button" id="n-find">Search the network</button><button type="button" id="n-open">Open this computer</button></div>
-    <div class="sub" id="n-where" style="margin-top:12px"></div>
-    <ul id="n-list"></ul>
-    <div class="row"><button class="go" type="button" id="n-use" hidden>Use this folder</button></div>
-    <form class="add" id="n-web">
-      <input type="url" class="url" id="n-url" placeholder="Or a web folder: http://nas/music/" aria-label="Address of a web folder" required>
-      <button type="submit">Add web folder</button>
-    </form>
-    <div class="msg" id="n-msg" role="status"></div>
-    <h2 style="margin-top:22px">Jellyfin</h2>
-    <div class="add">
-      <input type="text" class="url" id="j-host" placeholder="Server: http://its-name-or-address:8096, or search" aria-label="Jellyfin server address" autocomplete="off">
-      <input type="text" id="j-user" placeholder="Jellyfin user name" aria-label="Jellyfin user name" autocomplete="off">
-      <input type="password" id="j-pass" placeholder="Password" aria-label="Jellyfin password" autocomplete="off">
-    </div>
-    <div class="row"><button type="button" id="j-find">Search</button><button class="go" type="button" id="j-login">Sign in</button><button type="button" id="j-qc">Quick Connect</button></div>
-    <ul id="j-list"></ul>
-    <div id="j-code" hidden>
-      <div style="font-size:44px; font-weight:700; letter-spacing:8px; margin-top:12px" id="j-num"></div>
-      <p class="note">Enter this code in Jellyfin under Quick Connect</p>
-      <div class="row"><button type="button" id="j-cancel">Cancel</button></div>
-    </div>
-    <div class="msg" id="j-msg" role="status"></div>
-    <h2 style="margin-top:22px">DLNA</h2>
-    <div class="row"><button class="go" type="button" id="d-find">Search the network</button></div>
-    <div class="sub" id="d-where" style="margin-top:12px"></div>
-    <ul id="d-list"></ul>
-    <div class="row"><button class="go" type="button" id="d-use" hidden>Use this folder</button></div>
-    <div class="msg" id="d-msg" role="status"></div>
-    <p class="note">User and password are kept on your PS5, in <code>/data/gta6-free-radio-fm/network.txt</code>. For Jellyfin
-      only a sign-in token is kept there, not your password.</p>
+    <section class="area" aria-labelledby="h-mine">
+      <h2 id="h-mine">Your music</h2>
+      <div class="seg views" role="radiogroup" aria-label="Show your music by">
+        <input type="radio" name="mview" id="mv-all" value="" checked><label for="mv-all">All</label>
+        <input type="radio" name="mview" id="mv-folder" value="folder"><label for="mv-folder">Folders</label>
+        <input type="radio" name="mview" id="mv-artist" value="artist"><label for="mv-artist">Artists</label>
+        <input type="radio" name="mview" id="mv-album" value="album"><label for="mv-album">Albums</label>
+        <input type="radio" name="mview" id="mv-genre" value="genre"><label for="mv-genre">Genres</label>
+      </div>
+      <input type="text" class="find" id="m-find" placeholder="Search your music" aria-label="Search your music">
+      <div class="crumb" id="m-crumb" hidden><button type="button" id="m-back">Back</button><b id="m-group"></b></div>
+      <ul class="tracks" id="music"></ul>
+      <div class="sub" id="m-count"></div>
+    </section>
+
+    <section class="area" aria-labelledby="h-src">
+      <h2 id="h-src">Sources</h2>
+      <ul class="srcs" id="n-sources"></ul>
+      <div class="row"><button type="button" id="m-scan">Look for new files</button></div>
+      <div class="scan" id="n-prog" hidden>
+        <div class="sub"><span id="n-ptext"></span><span id="n-pcount"></span></div>
+        <progress id="n-pbar" max="1" aria-label="Reading the sources"></progress>
+      </div>
+      <div class="msg" id="n-msg" role="status"></div>
+    </section>
+
+    <section class="area" aria-labelledby="h-add">
+      <h2 id="h-add">Add a source</h2>
+      <div class="seg kinds" role="radiogroup" aria-labelledby="h-add">
+        <input type="radio" name="akind" id="ak-smb" value="smb" checked><label for="ak-smb"><svg class="ico" aria-hidden="true"><use href="#i-smb"/></svg>Network share</label>
+        <input type="radio" name="akind" id="ak-web" value="web"><label for="ak-web"><svg class="ico" aria-hidden="true"><use href="#i-web"/></svg>Web folder</label>
+        <input type="radio" name="akind" id="ak-dlna" value="dlna"><label for="ak-dlna"><svg class="ico" aria-hidden="true"><use href="#i-dlna"/></svg>DLNA</label>
+        <input type="radio" name="akind" id="ak-jellyfin" value="jellyfin"><label for="ak-jellyfin"><svg class="ico" aria-hidden="true"><use href="#i-jellyfin"/></svg>Jellyfin</label>
+      </div>
+      <div class="form" id="a-smb">
+        <div class="add">
+          <input type="text" id="n-user" placeholder="User (empty: guest)" aria-label="User name for the shared folder" autocomplete="off">
+          <input type="password" id="n-pass" placeholder="Password" aria-label="Password for the shared folder" autocomplete="off">
+          <input type="text" class="url" id="n-host" placeholder="Computer: its name or address, or search" aria-label="Computer with shared folders">
+        </div>
+        <div class="row"><button class="go" type="button" id="n-find">Search the network</button><button type="button" id="n-open">Open this computer</button></div>
+        <div class="sub" id="n-where" style="margin-top:12px"></div>
+        <ul id="n-list"></ul>
+        <div class="row"><button class="go" type="button" id="n-use" hidden>Use this folder</button></div>
+        <div class="msg" id="b-msg" role="status"></div>
+      </div>
+      <div class="form" id="a-web" hidden>
+        <form class="add" id="n-web">
+          <input type="url" class="url" id="n-url" placeholder="http://nas/music/" aria-label="Address of a web folder" required>
+          <button class="go" type="submit">Add web folder</button>
+        </form>
+        <p class="note">A page that lists MP3 files and subfolders as links, as most web servers show a folder.</p>
+        <div class="msg" id="w-msg" role="status"></div>
+      </div>
+      <div class="form" id="a-dlna" hidden>
+        <div class="row"><button class="go" type="button" id="d-find">Search the network</button></div>
+        <div class="sub" id="d-where" style="margin-top:12px"></div>
+        <ul id="d-list"></ul>
+        <div class="row"><button class="go" type="button" id="d-use" hidden>Use this folder</button></div>
+        <div class="msg" id="d-msg" role="status"></div>
+      </div>
+      <div class="form" id="a-jellyfin" hidden>
+        <div class="add">
+          <input type="text" class="url" id="j-host" placeholder="Server: http://its-name-or-address:8096, or search" aria-label="Jellyfin server address" autocomplete="off">
+          <input type="text" id="j-user" placeholder="Jellyfin user name" aria-label="Jellyfin user name" autocomplete="off">
+          <input type="password" id="j-pass" placeholder="Password" aria-label="Jellyfin password" autocomplete="off">
+        </div>
+        <div class="row"><button type="button" id="j-find">Search</button><button class="go" type="button" id="j-login">Sign in</button><button type="button" id="j-qc">Quick Connect</button></div>
+        <ul id="j-list"></ul>
+        <div id="j-code" hidden>
+          <div style="font-size:44px; font-weight:700; letter-spacing:8px; margin-top:12px" id="j-num"></div>
+          <p class="note">Enter this code in Jellyfin under Quick Connect</p>
+          <div class="row"><button type="button" id="j-cancel">Cancel</button></div>
+        </div>
+        <div class="msg" id="j-msg" role="status"></div>
+      </div>
+      <p class="note">User and password are kept on your PS5, in <code>/data/gta6-free-radio-fm/network.txt</code>. For Jellyfin
+        only a sign-in token is kept there, not your password.</p>
+    </section>
     </div>
     <div id="c-stations" role="tabpanel" aria-labelledby="tab-st" hidden>
     <ul id="stations"></ul>
@@ -308,7 +383,7 @@
         <span class="k"><span class="kk"><kbd class="f x">✕</kbd></span>Play</span>
         <span class="k"><span class="kk"><kbd class="f t">△</kbd></span>Pause or resume</span>
         <span class="k"><span class="kk"><kbd class="f c">○</kbd></span>Close</span>
-        <span class="k"><span class="kk"><kbd class="f q">□</kbd></span>This page as a QR code</span>
+        <span class="k"><span class="kk"><kbd class="f q">□</kbd></span>This page as a QR code; in Music the next view</span>
         <span class="k"><span class="kk"><kbd>L1</kbd><kbd>R1</kbd></span>Other tab</span>
         <span class="k"><span class="kk"><kbd>L2</kbd><kbd>R2</kbd></span>Volume down, up</span>
         <span class="k"><span class="kk"><kbd>↑</kbd><kbd>↓</kbd></span>Select</span>
@@ -337,6 +412,7 @@ var demo = false;
 var SAMPLE = {
   version: "",
   now: "Sven Gordon - Grooveable", paused: false, vol: 35, mode: "custom", tracks: 600, folder: 0, pos: 2, elapsed: 1375, dur: 4980,
+  shuffle: true, music: 5, mtracks: 14, mlocal: [9, 3],
   stations: [
     { name: "Deutschlandfunk", genre: "Info", url: "https://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3" },
     { name: "Techno Livesets Radio", genre: "Techno", url: "https://hearthis.at/technolivesets/live/stream.mp3?s=Yjy" },
@@ -362,9 +438,34 @@ function clock(s) {
 var SAMPLE_TRACKS = ["JAWΞN @ MoodClub [30.11.2025]", "Amelie Lens - all night long (part 2)", "Sven Gordon - Grooveable",
   "Asem Shama - Sisyphos 26.8.2017", "Instytut Podcast #002 - Kaiserdisco", "Kollektiv Ost @ HIVE Zürich Nov 2016",
   "corgan - Fred the Cat - A2 Mukke"];
+/* name, folder, artist, album, genre: as /api/music sends them */
+var SAMPLE_MUSIC = [
+  ["Air - La Femme d'Argent", "Moon Safari", "Air", "Moon Safari", "Electronic"],
+  ["Air - Sexy Boy", "Moon Safari", "Air", "Moon Safari", "Electronic"],
+  ["Air - Kelly Watch the Stars", "Moon Safari", "Air", "Moon Safari", "Electronic"],
+  ["Daft Punk - One More Time", "Discovery", "Daft Punk", "Discovery", "House"],
+  ["Daft Punk - Aerodynamic", "Discovery", "Daft Punk", "Discovery", "House"],
+  ["Daft Punk - Digital Love", "Discovery", "Daft Punk", "Discovery", "House"],
+  ["Daft Punk - Revolution 909", "Homework", "Daft Punk", "Homework", "House"],
+  ["Miles Davis - So What", "Jazz", "Miles Davis", "Kind of Blue", "Jazz"],
+  ["Miles Davis - Freddie Freeloader", "Jazz", "Miles Davis", "Kind of Blue", "Jazz"],
+  ["John Coltrane - Blue Train", "Jazz", "John Coltrane", "Blue Train", "Jazz"],
+  ["Sven Gordon - Grooveable", "Mixes", "Sven Gordon", "", "Techno"],
+  ["Amelie Lens - Feel It", "Mixes", "Amelie Lens", "Feel It", "Techno"],
+  ["Track 01", "USB", "", "", ""],
+  ["Track 02", "USB", "", "", ""]];
+var SAMPLE_SOURCES = [
+  { kind: "smb", label: "Music/Albums on nas.example", user: "family" },
+  { kind: "web", label: "files.example/music", user: "" },
+  { kind: "dlna", label: "Living Room Server / Music / Albums", user: "" },
+  { kind: "jellyfin", label: "jellyfin.example:8096", user: "anna" }];
+var SAMPLE_PROGRESS = { running: true, source: "Living Room Server / Music / Albums", done: 2, of: 4, files: 1234, errors: [] };
 function load() {
   return api("/api/state").then(function (s) { if (s) state = s; }).catch(function () {
-    if (!demo) { demo = true; state = JSON.parse(JSON.stringify(SAMPLE)); tracks = SAMPLE_TRACKS; $("demo").hidden = false; }
+    if (demo) return;
+    demo = true; state = JSON.parse(JSON.stringify(SAMPLE)); tracks = SAMPLE_TRACKS; $("demo").hidden = false;
+    music = SAMPLE_MUSIC; state.folder = state.music; state.pos = 5; state.now = SAMPLE_MUSIC[5][0]; drawMusic();
+    drawSources(SAMPLE_SOURCES); showProgress(SAMPLE_PROGRESS);
   }).then(function () {
     if (demo || tracksFor === state.tracks) return;          /* the list again only when its length changed */
     return api("/api/tracks").then(function (t) {
@@ -382,30 +483,77 @@ function setTab(t) {
   $("c-tracks").hidden = t !== "sc"; $("c-stations").hidden = t !== "st"; $("c-music").hidden = t !== "mu";
   ["sc", "st", "mu"].forEach(function (k) { $("tab-" + k).setAttribute("aria-selected", k === t ? "true" : "false"); });
 }
-function drawMusic() {
-  var ul = $("music");
-  ul.textContent = "";
+/* Your music: all titles, or grouped by folder, artist, album or genre (the columns of /api/music). A title started
+   inside a group keeps next, previous and shuffle in that group (the player's play scope). */
+var MCOL = { folder: 1, artist: 2, album: 3, genre: 4 }, MNAMES = { folder: "folders", artist: "artists", album: "albums", genre: "genres" };
+var mview = "", mgroup = null;
+function mkey(m, kind) { return m[MCOL[kind]] || "Unknown"; }
+function lower(s) { return s.replace(/[A-Z]/g, function (c) { return c.toLowerCase(); }); }   /* as the player compares names */
+function groupsOf(kind) {
+  var at = {}, list = [];
   music.forEach(function (m, i) {
-    var name = m[0], dir = m[1];
-    var li = el("li"); li.tabIndex = 0; li.setAttribute("role", "button"); li.dataset.i = i;
-    var box = el("div", "artbox"), img = el("img", "art"); img.alt = ""; img.loading = "lazy";
-    if (!demo) { img.src = "/cover?m=" + i; img.onerror = function () { img.removeAttribute("src"); }; }
-    box.appendChild(img);
-    var nm = el("div", "name"); nm.appendChild(el("b", null, name)); nm.appendChild(el("small", "num", dir));
-    li.appendChild(box); li.appendChild(nm);
-    li.onclick = function () { state.folder = state.music; state.pos = i; markMusic(); cmd("goto " + state.music + " " + i); };
-    li.onkeydown = function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); li.onclick(); } };
-    ul.appendChild(li);
+    var k = mkey(m, kind), g = at[lower(k)];
+    if (!g) { g = at[lower(k)] = { name: k, items: [] }; list.push(g); }
+    g.items.push(i);
   });
-  if (!music.length) ul.appendChild(el("li", "sub", "No MP3 files yet."));
-  $("m-count").textContent = music.length ? music.length + " files" : "";
+  return list.sort(function (a, b) { return a.name.localeCompare(b.name); });
+}
+function musicRow(cover, title, second) {
+  var li = el("li"); li.tabIndex = 0; li.setAttribute("role", "button");
+  var box = el("div", "artbox"), img = el("img", "art"); img.alt = ""; img.loading = "lazy";
+  if (!demo) { img.src = "/cover?m=" + cover; img.onerror = function () { img.removeAttribute("src"); }; }
+  box.appendChild(img);
+  var nm = el("div", "name"); nm.appendChild(el("b", null, title)); nm.appendChild(el("small", "num", second));
+  var bars = el("span", "bars"); bars.setAttribute("aria-hidden", "true"); bars.appendChild(el("i")); bars.appendChild(el("i")); bars.appendChild(el("i"));
+  li.appendChild(box); li.appendChild(nm); li.appendChild(bars);
+  li.onkeydown = function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); li.onclick(); } };
+  return li;
+}
+function drawMusic() {
+  var ul = $("music"), q = $("m-find").value.trim().toLowerCase(), shown = 0, count;
+  ul.textContent = "";
+  $("m-crumb").hidden = !mview || mgroup === null;
+  if (mview && mgroup === null) {                             /* the groups, each with its number of titles */
+    var groups = groupsOf(mview);
+    groups.forEach(function (g) {
+      if (q && g.name.toLowerCase().indexOf(q) < 0) return;
+      shown++;
+      var li = musicRow(g.items[0], g.name, g.items.length + (g.items.length === 1 ? " title" : " titles"));
+      li.onclick = function () { mgroup = g.name; $("m-group").textContent = g.name; $("m-find").value = ""; drawMusic(); };
+      ul.appendChild(li);
+    });
+    count = (q ? shown + " of " : "") + groups.length + " " + MNAMES[mview];
+  } else {                                                    /* titles: all of them, or the open group's */
+    var g = mview ? groupsOf(mview).filter(function (x) { return lower(x.name) === lower(mgroup); })[0] : null;
+    var items = g ? g.items : mview ? [] : music.map(function (m, i) { return i; });
+    items.forEach(function (i) {
+      var m = music[i];
+      if (q && (m[0] + " " + m[2] + " " + m[3]).toLowerCase().indexOf(q) < 0) return;
+      shown++;
+      var li = musicRow(i, m[0], m[1]);
+      li.dataset.i = i;
+      li.onclick = function () {
+        state.folder = state.music; state.pos = i; markMusic();
+        cmd("goto " + state.music + " " + i + (g ? " " + mview + " " + g.name : ""));
+      };
+      ul.appendChild(li);
+    });
+    count = items.length ? (q ? shown + " of " : "") + items.length + (items.length === 1 ? " title" : " titles") + (g ? " in " + g.name : "") : "";
+  }
+  if (!shown) ul.appendChild(el("li", "sub", music.length ? "Nothing matches." : "No MP3 files yet. Add a source below, or put files on your PS5 or a USB drive."));
+  $("m-count").textContent = count;
   markMusic();
 }
 function markMusic() {
   Array.prototype.forEach.call($("music").children, function (li) {
-    li.classList.toggle("on", state.music > 0 && state.folder === state.music && String(state.pos) === li.dataset.i);
+    li.classList.toggle("on", state.music > 0 && state.folder === state.music && li.dataset.i !== undefined && String(state.pos) === li.dataset.i);
   });
 }
+Array.prototype.forEach.call(document.querySelectorAll("input[name=mview]"), function (r) {
+  r.onchange = function () { mview = r.value; mgroup = null; $("m-find").value = ""; drawMusic(); };
+});
+$("m-back").onclick = function () { mgroup = null; drawMusic(); };
+$("m-find").oninput = drawMusic;
 /* A station without a picture gets one: its initials on the colour of its genre. The same colour marks the genre. */
 function genreColor(g) {
   if (!g) return "#2de2e6";
@@ -488,6 +636,8 @@ function render() {
   fill("vol"); fill("fvol");
   $(state.foot === "play" ? "f-play" : "f-pause").checked = true;
   $(state.notify ? "n-on" : "n-off").checked = true;
+  $(state.shuffle ? "sh-on" : "sh-off").checked = true;
+  drawLocal();
   if (demo && !$("tracks").children.length) drawTracks();
   markTrack();
   var ul = $("stations"), sig = JSON.stringify(state.stations) + state.folder;
@@ -639,9 +789,13 @@ $("f-more").onclick = function () { browse(true); };
 $("tab-sc").onclick = function () { setTab("sc"); };
 $("tab-st").onclick = function () { setTab("st"); };
 $("tab-mu").onclick = function () { setTab("mu"); };
-/* Network folders: computers, their shares, the folders in a share. */
+/* Add a source: the switch shows one of the four forms. */
+Array.prototype.forEach.call(document.querySelectorAll("input[name=akind]"), function (r) {
+  r.onchange = function () { ["smb", "web", "dlna", "jellyfin"].forEach(function (k) { $("a-" + k).hidden = k !== r.value; }); };
+});
+/* Network shares: computers, their shares, the folders in a share. */
 var net = { host: "", share: "", path: [] };
-function netMsg(t) { $("n-msg").textContent = t || ""; }
+function netMsg(t) { $("b-msg").textContent = t || ""; }
 function netFail(e) { netMsg(e.message); }
 function netCred() { return $("n-user").value.trim() + "\n" + $("n-pass").value; }
 function netAt() { return "smb://" + [net.host, net.share].concat(net.path).join("/"); }
@@ -686,37 +840,86 @@ function netDir() {
     $("n-use").hidden = false;
   }).catch(netFail);
 }
-function netSources() {
-  api("/api/net/sources", "").then(function (s) {
-    var ul = $("n-sources");
-    ul.textContent = "";
-    (s || []).forEach(function (x, i) {
-      var li = el("li"), b = el("button", null, "Remove");
-      li.appendChild(el("span", null, x.url + (x.user ? " · " + x.user : "") + " "));
-      b.type = "button"; b.onclick = function () { api("/api/net/del", String(i)).then(netDone).catch(netFail); };
-      li.appendChild(b); ul.appendChild(li);
-    });
-  }).catch(function () {});
+/* Sources: the PS5's own folder and USB drives, then every added one with its kind's icon. */
+var KIND_TEXT = { smb: "Network share", web: "Web folder", dlna: "DLNA media server", jellyfin: "Jellyfin" };
+function icon(name) {
+  var NS = "http://www.w3.org/2000/svg", s = document.createElementNS(NS, "svg"), u = document.createElementNS(NS, "use");
+  s.setAttribute("class", "ico"); s.setAttribute("aria-hidden", "true"); u.setAttribute("href", "#i-" + name);
+  s.appendChild(u);
+  return s;
 }
-function netDone(r) {
-  if (!r) return;
-  netMsg(r.files + " MP3 files in your network folders" + (r.errors.length ? " · " + r.errors.join(" · ") : ""));
-  musicFor = -1; netSources();
-  return cmd("rescan");
+function srcRow(kind, label, second, remove) {
+  var li = el("li"), box = el("span", "srcico"), nm = el("div", "name");
+  box.appendChild(icon(kind));
+  nm.appendChild(el("b", null, label)); nm.appendChild(el("small", null, second));
+  li.appendChild(box); li.appendChild(nm);
+  if (remove) { var b = el("button", null, "Remove"); b.type = "button"; b.setAttribute("aria-label", "Remove " + label); b.onclick = remove; li.appendChild(b); }
+  return li;
+}
+function files(n) { return n === 1 ? "1 file" : n + " files"; }
+function drawLocal() {
+  var n = state.mlocal || [];
+  if ($("src-ps5")) $("src-ps5").textContent = "/data/gta6-free-radio-fm/music" + (n[0] != null ? " · " + files(n[0]) : "");
+  if ($("src-usb")) $("src-usb").textContent = "A folder named music on a USB drive" + (n[1] != null ? " · " + files(n[1]) : "");
+}
+function drawSources(list) {
+  var ul = $("n-sources");
+  ul.textContent = "";
+  ul.appendChild(srcRow("ps5", "PS5 folder", "")).querySelector("small").id = "src-ps5";
+  ul.appendChild(srcRow("usb", "USB", "")).querySelector("small").id = "src-usb";
+  list.forEach(function (x, i) {
+    ul.appendChild(srcRow(x.kind, x.label, KIND_TEXT[x.kind] + (x.user ? " · " + x.user : ""), function () {
+      srcMsg("Removing " + x.label + "...");
+      api("/api/net/del", String(i)).then(scanWatch).catch(srcFail);
+    }));
+  });
+  drawLocal();
+}
+function netSources() { return api("/api/net/sources", "").then(function (s) { if (s) drawSources(s); }).catch(function () {}); }
+function srcMsg(t) { $("n-msg").textContent = t || ""; }
+function srcFail(e) { srcMsg(e.message); }
+/* Reading the sources runs on the PS5 in the background: a bar while it runs, then the list again. */
+var scanTimer = null;
+function showProgress(p) {
+  $("n-prog").hidden = false;
+  $("n-ptext").textContent = "Reading " + (p.source || "the sources");
+  $("n-pcount").textContent = files(p.files) + " so far · " + Math.min(p.done + 1, p.of) + " of " + p.of;
+  $("n-pbar").max = p.of || 1; $("n-pbar").value = p.done;
+}
+function scanWatch(r, tell) {
+  if (r === null) return;                                     /* the preview without a PS5 */
+  clearTimeout(scanTimer);
+  showProgress({ source: "", files: 0, done: 0, of: 1 }); $("n-pbar").removeAttribute("value");   /* moving until the first answer */
+  srcMsg("");
+  (function poll() {
+    api("/api/net/progress", "").then(function (p) {
+      if (p.running) { showProgress(p); scanTimer = setTimeout(poll, 1000); return; }
+      $("n-prog").hidden = true;
+      var t = files(p.files) + " in your added sources" + (p.errors.length ? " · " + p.errors.join(" · ") : "");
+      srcMsg(t); if (tell) tell(t);
+      netSources();
+      cmd("rescan").then(function () { setTimeout(function () { musicFor = -1; load(); }, 2500); });   /* the player reads its list again */
+    }).catch(function () { scanTimer = setTimeout(poll, 2000); });
+  })();
 }
 $("n-find").onclick = netHosts;
 $("n-open").onclick = function () { var h = $("n-host").value.trim(); if (h) netShares(h); else netMsg("Type the computer's name or address first."); };
-$("n-use").onclick = function () { netMsg("Reading the folder..."); api("/api/net/add", netAt() + "\n" + netCred()).then(netDone).catch(netFail); };
-$("n-web").onsubmit = function (ev) { ev.preventDefault(); netMsg("Reading the folder..."); api("/api/net/add", $("n-url").value.trim() + "\n\n").then(netDone).catch(netFail); };
-$("m-scan").onclick = function () { netMsg("Looking..."); api("/api/net/scan", "").then(netDone).catch(netFail); if (demo) cmd("rescan"); };
-netSources();
+$("n-use").onclick = function () { netMsg(""); api("/api/net/add", netAt() + "\n" + netCred() + "\n").then(scanWatch).catch(netFail); };
+$("n-web").onsubmit = function (ev) {
+  ev.preventDefault(); $("w-msg").textContent = "";
+  api("/api/net/add", $("n-url").value.trim() + "\n\n\n").then(scanWatch).catch(function (e) { $("w-msg").textContent = e.message; });
+};
+$("m-scan").onclick = function () { api("/api/net/scan", "").then(scanWatch).catch(srcFail); };
+netSources().then(function () {                               /* a reading that runs already: its bar */
+  if (!demo) api("/api/net/progress", "").then(function (p) { if (p && p.running) scanWatch(p); }).catch(function () {});
+});
 /* Jellyfin: find a server, sign in with user name and password or with Quick Connect. */
 var jfPoll = null;
 function jfMsg(t) { $("j-msg").textContent = t || ""; }
 function jfFail(e) { jfMsg(e.message); }
 function jfHost() { var h = $("j-host").value.trim(); if (!h) jfMsg("Type the server's address first, or search."); return h; }
 function jfStop() { if (jfPoll) clearInterval(jfPoll); jfPoll = null; $("j-code").hidden = true; }
-function jfAdded(r) { jfStop(); $("j-pass").value = ""; netDone(r); jfMsg($("n-msg").textContent); }
+function jfAdded(r) { jfStop(); $("j-pass").value = ""; jfMsg("Signed in. Your library is being read, see Sources."); scanWatch(r); }
 $("j-find").onclick = function () {
   jfMsg("Searching the network...");
   api("/api/net/jf_find", "").then(function (s) {
@@ -731,7 +934,7 @@ $("j-login").onclick = function () {
   var h = jfHost();
   if (!h) return;
   if (!$("j-user").value.trim()) { jfMsg("Type your Jellyfin user name."); return; }
-  jfStop(); jfMsg("Signing in and reading the library...");
+  jfStop(); jfMsg("Signing in...");
   api("/api/net/jf_login", h + "\n" + $("j-user").value.trim() + "\n" + $("j-pass").value).then(jfAdded).catch(jfFail);
 };
 $("j-qc").onclick = function () {
@@ -783,9 +986,10 @@ function dlDir() {
     $("d-use").hidden = false;
   }).catch(dlFail);
 }
-$("d-use").onclick = function () {
-  dlMsg("Reading the folder...");
-  api("/api/net/add", "dlna+" + dl.control + "#" + encodeURIComponent(dlId()) + "\n\n").then(function (r) { netDone(r); dlMsg($("n-msg").textContent); }).catch(dlFail);
+$("d-use").onclick = function () {                           /* named as the page shows it: server / folder */
+  var name = [dl.name].concat(dl.path.map(function (p) { return p.title; })).join(" / ").replace(/[\t\r\n]/g, " ");
+  dlMsg("");
+  api("/api/net/add", "dlna+" + dl.control + "#" + encodeURIComponent(dlId()) + "\n\n\n" + name).then(scanWatch).catch(dlFail);
 };
 $("f-country").onchange = function () { find.q = $("f-q").value.trim(); find.country = $("f-country").value; browse(false); };
 $("addprofile").onsubmit = function (ev) {
@@ -805,6 +1009,7 @@ $("vol").oninput = function () { fill("vol"); };
 $("fvol").oninput = function () { fill("fvol"); };
 Array.prototype.forEach.call(document.querySelectorAll("input[name=foot]"), function (r) { r.onchange = function () { state.foot = r.value; cmd("foot " + r.value); }; });
 Array.prototype.forEach.call(document.querySelectorAll("input[name=notify]"), function (r) { r.onchange = function () { state.notify = r.value === "on"; cmd("notify " + r.value); }; });
+Array.prototype.forEach.call(document.querySelectorAll("input[name=shuffle]"), function (r) { r.onchange = function () { state.shuffle = r.value === "on"; cmd("shuffle " + r.value); }; });
 load();
 setInterval(function () { if (!demo) load(); }, 4000);
 </script>

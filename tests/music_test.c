@@ -12,6 +12,12 @@ static void touch(const char *dir, const char *name) {
     fclose(f);
 }
 
+static int fake_tags(const char *addr, char *artist, char *album, char *genre, size_t cap) {
+    if (!strstr(addr, "x.mp3")) return 0;
+    snprintf(artist, cap, "Tagged"); snprintf(album, cap, "A"); snprintf(genre, cap, "Jazz");
+    return 1;
+}
+
 int main(void) {
     char data[200], m[300], sub[400], nm[64], *out[8];
     snprintf(data, sizeof data, "/tmp/music-test-%ld", (long)getpid());
@@ -34,6 +40,21 @@ int main(void) {
     music_entry_name("Station One=http://radio.test/x.mp3", nm, sizeof nm); assert(!strcmp(nm, "Station One"));
     music_entry_name("Artist - Title\x1f" "Album\x1f" "215=http://jelly.test:8096/Audio/1/stream.mp3?api_key=k", nm, sizeof nm);
     assert(!strcmp(nm, "Artist - Title"));                                     /* a media server's entry: its first part */
+
+    /* the meta of an entry: from a media server's entry (old and new form), from the tags of a file */
+    struct music_meta mm;
+    music_meta_of("A - T\x1f" "Alb\x1f" "61\x1f" "A\x1f" "Alb\x1f" "Pop=http://x.test/a.mp3?k=1", &mm, fake_tags);
+    assert(!strcmp(mm.folder, "Alb") && !strcmp(mm.artist, "A") && !strcmp(mm.album, "Alb") && !strcmp(mm.genre, "Pop"));
+    music_entry_field("A - T\x1f" "Alb\x1f" "61\x1f" "A\x1f" "Alb\x1f" "Pop=http://x.test/a.mp3", MUSIC_F_SECS, nm, sizeof nm);
+    assert(!strcmp(nm, "61"));
+    music_meta_of("Old\x1f" "Folder\x1f" "7=http://x.test/a=b.mp3", &mm, fake_tags);
+    assert(!strcmp(mm.folder, "Folder") && !mm.artist[0] && !mm.album[0] && !mm.genre[0]);
+    music_meta_of("http://nas/music/My%20Album/x.mp3", &mm, fake_tags);
+    assert(!strcmp(mm.folder, "My Album") && !strcmp(mm.artist, "Tagged") && !strcmp(mm.genre, "Jazz"));
+    music_meta_of("/data/music/Loose/y.mp3", &mm, NULL);
+    assert(!strcmp(mm.folder, "Loose") && !mm.artist[0]);
+    music_entry_field("/data/music/y.mp3", MUSIC_F_ARTIST, nm, sizeof nm);
+    assert(!nm[0]);                                                            /* a file has no parts */
     puts("ok");
     return 0;
 }

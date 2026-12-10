@@ -30,11 +30,17 @@
 #define NF_DEPTH 5                       /* folders below a source */
 #define NF_PAGE 262144                   /* a web folder's page */
 
-struct nf_src { char url[400], user[64], pass[128]; };   /* a Jellyfin sign-in is 65 signs */
+struct nf_src { char url[400], user[64], pass[128], name[128]; };   /* a Jellyfin sign-in is 65 signs */
 static struct nf_src g_src[NF_SRC];
 static int g_nsrc;
 static char g_dir[200];
-static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;   /* the sources and a running scan */
+/* Each held only for moments: a scan works on a copy of the sources, so the player can open a file meanwhile. */
+static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;   /* the sources */
+static pthread_mutex_t g_pmx = PTHREAD_MUTEX_INITIALIZER;  /* the scan's progress */
+static pthread_mutex_t g_tmx = PTHREAD_MUTEX_INITIALIZER;  /* the tags */
+
+/* How far the scan is. `files` is written by the scan thread alone; the page reads it while the scan runs. */
+static struct { int running, done, of, files, nerr; char source[200], errors[4096]; } g_prog;
 
 long (*netfs_http_get)(const char *url, char *out, size_t cap);
 long (*netfs_http_bytes)(const char *url, char *out, size_t cap, size_t *len, int tag_only);
@@ -124,15 +130,115 @@ static void plain(char *out, size_t cap, const char *s) {
     snprintf(out, cap, "%s", s ? s : "");
     for (char *c = out; *c; c++) if ((unsigned char)*c < ' ') *c = ' ';
 }
-char *netfs_entry(const char *artist, const char *title, const char *folder, long secs, const char *url) {
-    char e[2048], a[200], t[200], f[120];
+char *netfs_entry(const char *artist, const char *title, const char *folder, long secs, const char *album,
+                  const char *genre, const char *url) {
+    char e[2048], a[200], t[200], f[120], al[128], g[64];
     if (strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) return NULL;
     for (const char *c = url; *c; c++) if ((unsigned char)*c <= ' ') return NULL;
     plain(a, sizeof a, artist);
     plain(t, sizeof t, title);
     plain(f, sizeof f, folder);
-    int k = snprintf(e, sizeof e, "%s%s%s%c%s%c%ld=%s", a, a[0] ? " - " : "", t, MUSIC_SEP, f, MUSIC_SEP, secs > 0 ? secs : 0, url);
+    plain(al, sizeof al, album);
+    plain(g, sizeof g, genre);
+    int k = snprintf(e, sizeof e, "%s%s%s%c%s%c%ld%c%s%c%s%c%s=%s", a, a[0] ? " - " : "", t, MUSIC_SEP, f, MUSIC_SEP, secs > 0 ? secs : 0,
+                     MUSIC_SEP, a, MUSIC_SEP, al, MUSIC_SEP, g, url);
     return k > 0 && k < (int)sizeof e ? strdup(e) : NULL;    /* a cut address plays nothing */
+}
+
+// ---------------- tags: <data>/tags.cache ----------------
+#define NF_TAGS 8192                     /* addresses the table holds; at three quarters it starts again empty */
+static char *g_tag[NF_TAGS];             /* "address\tartist\talbum\tgenre", open addressing by the address */
+static int g_ntag, g_tag_dirty;
+static int tag_slot(const char *addr) {
+    size_t l = strlen(addr);
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < l; i++) h = (h ^ (unsigned char)addr[i]) * 16777619u;
+    for (int k = 0; k < NF_TAGS; k++) {
+        int s = (int)((h + (uint32_t)k) % NF_TAGS);
+        if (!g_tag[s] || (!strncmp(g_tag[s], addr, l) && g_tag[s][l] == '\t')) return s;
+    }
+    return -1;
+}
+/* Field k (1 artist, 2 album, 3 genre) of a table line into out. */
+static void tag_field(const char *line, int k, char *out, size_t cap) {
+    for (int i = 0; i < k && line; i++) if ((line = strchr(line, '\t'))) line++;
+    snprintf(out, cap, "%.*s", line ? (int)strcspn(line, "\t") : 0, line ? line : "");
+}
+static void tag_add_locked(const char *line) {
+    char addr[1400];
+    snprintf(addr, sizeof addr, "%.*s", (int)strcspn(line, "\t"), line);
+    if (!addr[0] || !strchr(line, '\t')) return;
+    if (g_ntag >= NF_TAGS * 3 / 4) {     /* ponytail: emptied when full; files are then read once more */
+        for (int i = 0; i < NF_TAGS; i++) { free(g_tag[i]); g_tag[i] = NULL; }
+        g_ntag = 0;
+    }
+    int s = tag_slot(addr);
+    char *copy = s >= 0 ? strdup(line) : NULL;
+    if (!copy) return;
+    if (!g_tag[s]) g_ntag++;
+    free(g_tag[s]);
+    g_tag[s] = copy;
+}
+int netfs_tags_get(const char *addr, char *artist, char *album, char *genre, size_t cap) {
+    pthread_mutex_lock(&g_tmx);
+    int s = tag_slot(addr), have = s >= 0 && g_tag[s];
+    if (have) {
+        if (artist) tag_field(g_tag[s], 1, artist, cap);
+        if (album) tag_field(g_tag[s], 2, album, cap);
+        if (genre) tag_field(g_tag[s], 3, genre, cap);
+    }
+    pthread_mutex_unlock(&g_tmx);
+    return have;
+}
+void netfs_tags_put(const char *addr, const char *artist, const char *album, const char *genre) {
+    char line[1400], a[128], b[128], g[128];
+    if (strpbrk(addr, "\t\r\n")) return;
+    plain(a, sizeof a, artist);
+    plain(b, sizeof b, album);
+    plain(g, sizeof g, genre);
+    if (snprintf(line, sizeof line, "%s\t%s\t%s\t%s", addr, a, b, g) >= (int)sizeof line) return;
+    pthread_mutex_lock(&g_tmx);
+    tag_add_locked(line);
+    g_tag_dirty = 1;
+    pthread_mutex_unlock(&g_tmx);
+}
+void netfs_tags_save(void) {
+    char p[300], tmp[320];
+    pthread_mutex_lock(&g_tmx);
+    if (g_tag_dirty) {
+        snprintf(p, sizeof p, "%s/tags.cache", g_dir);
+        snprintf(tmp, sizeof tmp, "%s.tmp", p);
+        FILE *f = fopen(tmp, "w");
+        for (int i = 0; f && i < NF_TAGS; i++) if (g_tag[i]) fprintf(f, "%s\n", g_tag[i]);
+        if (f && !fclose(f) && !rename(tmp, p)) g_tag_dirty = 0;
+    }
+    pthread_mutex_unlock(&g_tmx);
+}
+static void tags_load(void) {
+    char p[300], l[1400];
+    snprintf(p, sizeof p, "%s/tags.cache", g_dir);
+    FILE *f = fopen(p, "r");
+    pthread_mutex_lock(&g_tmx);
+    for (int i = 0; i < NF_TAGS; i++) { free(g_tag[i]); g_tag[i] = NULL; }
+    g_ntag = g_tag_dirty = 0;
+    while (f && fgets(l, sizeof l, f)) { l[strcspn(l, "\r\n")] = 0; tag_add_locked(l); }
+    pthread_mutex_unlock(&g_tmx);
+    if (f) fclose(f);
+}
+/* What a file still needs: bit 1 its picture, bit 2 its tags. */
+static int file_needs(const char *url) { return (art_missing(url) ? 1 : 0) | (netfs_tags_get(url, NULL, NULL, NULL, 0) ? 0 : 2); }
+/* A file's tag, read for what it needs: the picture into mcovers/, the tags into the table. Returns 1 when it gave a
+   picture; without one the caller may take the folder's. */
+static int file_tag_use(const char *url, int needs, const uint8_t *tag, size_t n) {
+    const uint8_t *img;
+    size_t len = 0;
+    if (needs & 2) {
+        char a[128], b[128], g[128];
+        id3_tags(tag, n, a, b, g, sizeof a);
+        netfs_tags_put(url, a, b, g);
+    }
+    if ((needs & 1) && tag && id3_picture(tag, n, &img, &len)) { art_write(url, img, len); return 1; }
+    return 0;
 }
 
 // ---------------- the sources ----------------
@@ -149,38 +255,72 @@ static void src_save(void) {
     snprintf(p, sizeof p, "%s/network.txt", g_dir);
     FILE *f = fopen(p, "w");
     if (!f) return;
-    for (int i = 0; i < g_nsrc; i++) fprintf(f, "%s\t%s\t%s\n", g_src[i].url, g_src[i].user, g_src[i].pass);
+    for (int i = 0; i < g_nsrc; i++)
+        fprintf(f, "%s\t%s\t%s%s%s\n", g_src[i].url, g_src[i].user, g_src[i].pass, g_src[i].name[0] ? "\t" : "", g_src[i].name);
     fclose(f);
     chmod(p, 0600);                      /* it holds passwords */
 }
 void netfs_init(const char *data_dir) {
-    char p[300], l[700];
+    char p[300], l[900];
     snprintf(g_dir, sizeof g_dir, "%s", data_dir);
     snprintf(p, sizeof p, "%s/network.txt", g_dir);
     FILE *f = fopen(p, "r");
+    pthread_mutex_lock(&g_mx);
     g_nsrc = 0;
     while (f && g_nsrc < NF_SRC && fgets(l, sizeof l, f)) {
         l[strcspn(l, "\r\n")] = 0;
-        char *u = strchr(l, '\t'), *pw = u ? strchr(u + 1, '\t') : NULL;
-        if (u) *u++ = 0;
-        if (pw) *pw++ = 0;
+        char *part[4] = { l, NULL, NULL, NULL };
+        for (int k = 1; k < 4 && part[k - 1]; k++) if ((part[k] = strchr(part[k - 1], '\t'))) *part[k]++ = 0;
         if (!src_kind(l)) continue;
         snprintf(g_src[g_nsrc].url, sizeof g_src[0].url, "%s", l);
-        snprintf(g_src[g_nsrc].user, sizeof g_src[0].user, "%s", u ? u : "");
-        snprintf(g_src[g_nsrc].pass, sizeof g_src[0].pass, "%s", pw ? pw : "");
+        snprintf(g_src[g_nsrc].user, sizeof g_src[0].user, "%s", part[1] ? part[1] : "");
+        snprintf(g_src[g_nsrc].pass, sizeof g_src[0].pass, "%s", part[2] ? part[2] : "");
+        snprintf(g_src[g_nsrc].name, sizeof g_src[0].name, "%s", part[3] ? part[3] : "");
         g_nsrc++;
     }
+    pthread_mutex_unlock(&g_mx);
     if (f) fclose(f);
+    tags_load();
+}
+/* The host of an address "scheme://host[:port]/...". */
+static void url_host(const char *u, char *out, size_t cap) {
+    const char *h = strstr(u, "://");
+    h = h ? h + 3 : u;
+    snprintf(out, cap, "%.*s", (int)strcspn(h, "/?#"), h);
+}
+/* What a person reads for a source, see netfs_sources. */
+static void src_label(const struct nf_src *s, char *out, size_t cap) {
+    char host[128], share[128], path[512];
+    int kind = src_kind(s->url);
+    if (s->name[0]) snprintf(out, cap, "%s", s->name);
+    else if (kind == K_SMB && !smb_split(s->url, host, sizeof host, share, sizeof share, path, sizeof path))
+        snprintf(out, cap, "%s%s%s on %s", share, path[0] ? "/" : "", path, host);
+    else if (kind == K_WEB) {
+        const char *h = strstr(s->url, "://") + 3;
+        size_t o = 0;
+        for (const char *r = h; *r && o + 1 < cap; r++) {   /* %20 read as a blank */
+            unsigned v;
+            if (r[0] == '%' && r[1] && r[2] && sscanf(r + 1, "%2x", &v) == 1 && v >= ' ') { out[o++] = (char)v; r += 2; }
+            else out[o++] = *r;
+        }
+        while (o > 1 && out[o - 1] == '/') o--;
+        out[o] = 0;
+    } else url_host(kind == K_JELLYFIN ? s->url + 9 : kind == K_DLNA ? s->url + 5 : s->url, out, cap);
 }
 int netfs_sources(char *out, size_t cap) {
+    static const char *const kinds[] = { "", "smb", "web", "jellyfin", "dlna" };
     size_t o = 0;
+    char label[400];
     pthread_mutex_lock(&g_mx);
     out[o++] = '[';
-    for (int i = 0; i < g_nsrc && o + 600 < cap; i++) {
+    for (int i = 0; i < g_nsrc && o + 1400 < cap; i++) {
+        src_label(&g_src[i], label, sizeof label);
         o += (size_t)snprintf(out + o, cap - o, "%s{\"url\":", i ? "," : "");
         o = jstr(out, o, cap, g_src[i].url);
         o += (size_t)snprintf(out + o, cap - o, ",\"user\":");
         o = jstr(out, o, cap, g_src[i].user);
+        o += (size_t)snprintf(out + o, cap - o, ",\"kind\":\"%s\",\"label\":", kinds[src_kind(g_src[i].url)]);
+        o = jstr(out, o, cap, label);
         out[o++] = '}';
     }
     out[o++] = ']';
@@ -307,12 +447,11 @@ static void smb_walk(struct smb2_context *c, const char *base, const char *path,
     int asked = 0;
     for (int i = 0; i < nmine; i++) {
         const char *url = out[mine[i]], *file = url + strlen(base) + 1;
-        const uint8_t *img;
-        size_t tn = 0, len = 0;
-        if (!art_missing(url)) continue;
+        size_t tn = 0;
+        int needs = file_needs(url);
+        if (!needs) continue;
         uint8_t *tag = smb_slurp(c, file, 1, &tn);
-        if (tag && id3_picture(tag, tn, &img, &len)) art_write(url, img, len);
-        else {
+        if (!file_tag_use(url, needs, tag, tn) && (needs & 1)) {
             if (art[0] && !asked++) folder = smb_slurp(c, art, 0, &flen);
             if (folder) art_write(url, folder, flen);
         }
@@ -368,11 +507,12 @@ static void http_walk(const char *base, int depth, char **out, int *n, char *err
     size_t flen = 0;
     int asked = 0;
     for (int i = 0; buf && i < nmine; i++) {
-        const uint8_t *img;
-        size_t tn = 0, len = 0;
-        if (!art_missing(out[mine[i]])) continue;
-        netfs_http_bytes(out[mine[i]], buf, ART_MAX, &tn, 1);
-        if (id3_picture((const uint8_t *)buf, tn, &img, &len)) { art_write(out[mine[i]], img, len); continue; }
+        size_t tn = 0;
+        int needs = file_needs(out[mine[i]]);
+        if (!needs) continue;
+        long st = netfs_http_bytes(out[mine[i]], buf, ART_MAX, &tn, 1);
+        if (st != 200 && st != 206) continue;                   /* not reached: asked again next time */
+        if (file_tag_use(out[mine[i]], needs, (const uint8_t *)buf, tn) || !(needs & 1)) continue;
         if (art[0] && !asked++ && (folder = malloc(ART_MAX)) && (netfs_http_bytes(art, folder, ART_MAX, &flen, 0) != 200 || !flen || flen == ART_MAX)) { free(folder); folder = NULL; }
         if (folder) art_write(out[mine[i]], (const uint8_t *)folder, flen);
     }
@@ -386,59 +526,111 @@ static const char *entry_addr(const char *e) {
     const char *u = strchr(e, MUSIC_SEP) ? strstr(e, "=http") : NULL;
     return u ? u + 1 : e;
 }
-static int scan_locked(char *out, size_t cap) {
+/* The scan itself, in its own thread, on a copy of the sources. */
+static void *scan_thread(void *arg) {
     static char *files[NF_FILES];
-    int n = 0, nerr = 0;
+    static struct nf_src src[NF_SRC];
+    int ns, *n = &g_prog.files;           /* the walks count into the progress: what the page shows as found so far */
     char pics[300];
+    (void)arg;
+    pthread_mutex_lock(&g_mx);
+    ns = g_nsrc;
+    memcpy(src, g_src, sizeof src);
+    pthread_mutex_unlock(&g_mx);
     snprintf(pics, sizeof pics, "%s/mcovers", g_dir);
     mkdir(pics, 0755);
-    size_t o = (size_t)snprintf(out, cap, "{\"errors\":[");
-    for (int i = 0; i < g_nsrc; i++) {
+    for (int i = 0; i < ns; i++) {
         char err[400] = "", host[128], share[128], path[512], base[300];
-        int before = n, kind = src_kind(g_src[i].url);
+        int before = *n, kind = src_kind(src[i].url);
+        pthread_mutex_lock(&g_pmx);
+        src_label(&src[i], g_prog.source, sizeof g_prog.source);
+        g_prog.done = i;
+        pthread_mutex_unlock(&g_pmx);
         if (kind == K_SMB) {
-            if (smb_split(g_src[i].url, host, sizeof host, share, sizeof share, path, sizeof path)) continue;
-            struct smb2_context *c = smb_connect(host, share, g_src[i].user, g_src[i].pass, err, sizeof err);
-            if (c) { snprintf(base, sizeof base, "smb://%s/%s", host, share); smb_walk(c, base, path, 0, files, &n); smb_done(c); }
+            if (smb_split(src[i].url, host, sizeof host, share, sizeof share, path, sizeof path)) continue;
+            struct smb2_context *c = smb_connect(host, share, src[i].user, src[i].pass, err, sizeof err);
+            if (c) { snprintf(base, sizeof base, "smb://%s/%s", host, share); smb_walk(c, base, path, 0, files, n); smb_done(c); }
         } else if (kind == K_JELLYFIN) {
-            jf_scan(g_src[i].url + 9, g_src[i].pass, files, &n, NF_FILES, err, sizeof err);
+            jf_scan(src[i].url + 9, src[i].pass, files, n, NF_FILES, err, sizeof err);
         } else if (kind == K_DLNA) {
-            dlna_scan(g_src[i].url + 5, files, &n, NF_FILES, err, sizeof err);
+            dlna_scan(src[i].url + 5, files, n, NF_FILES, err, sizeof err);
         } else {
             char b[420];
-            snprintf(b, sizeof b, "%s%s", g_src[i].url, g_src[i].url[strlen(g_src[i].url) - 1] == '/' ? "" : "/");
-            http_walk(b, 0, files, &n, err, sizeof err);
+            snprintf(b, sizeof b, "%s%s", src[i].url, src[i].url[strlen(src[i].url) - 1] == '/' ? "" : "/");
+            http_walk(b, 0, files, n, err, sizeof err);
         }
         /* each source in its own order, one after the other; a media server's order (artist, album, track) stays */
-        if (kind == K_SMB || kind == K_WEB) qsort(files + before, (size_t)(n - before), sizeof *files, cmp);
-        for (int k = before; k < n; k++) {                   /* a folder inside a folder that is a source too: each file once */
+        if (kind == K_SMB || kind == K_WEB) qsort(files + before, (size_t)(*n - before), sizeof *files, cmp);
+        for (int k = before; k < *n; k++) {                  /* a folder inside a folder that is a source too: each file once */
             int dup = 0;
             for (int j = 0; j < before && !dup; j++) dup = !strcmp(entry_addr(files[j]), entry_addr(files[k]));
-            if (dup) { free(files[k]); memmove(files + k, files + k + 1, (size_t)(n - k - 1) * sizeof *files); n--; k--; }
+            if (dup) { free(files[k]); memmove(files + k, files + k + 1, (size_t)(*n - k - 1) * sizeof *files); (*n)--; k--; }
         }
-        if (err[0] && o + 500 < cap) { if (nerr++) out[o++] = ','; o = jstr(out, o, cap, err); }
+        pthread_mutex_lock(&g_pmx);
+        size_t o = strlen(g_prog.errors);
+        if (err[0] && o + 500 < sizeof g_prog.errors) { if (g_prog.nerr++) g_prog.errors[o++] = ','; jstr(g_prog.errors, o, sizeof g_prog.errors, err); }
+        pthread_mutex_unlock(&g_pmx);
     }
     char p[300], tmp[320];
     snprintf(p, sizeof p, "%s/network.list", g_dir);
     snprintf(tmp, sizeof tmp, "%s.tmp", p);
     FILE *f = fopen(tmp, "w");
-    for (int i = 0; i < n; i++) { if (f) fprintf(f, "%s\n", files[i]); free(files[i]); }
+    for (int i = 0; i < *n; i++) { if (f) fprintf(f, "%s\n", files[i]); free(files[i]); }
     if (f) { fclose(f); rename(tmp, p); }
-    o += (size_t)snprintf(out + o, cap - o, "],\"files\":%d}", n);
-    return (int)o;
+    netfs_tags_save();
+    pthread_mutex_lock(&g_pmx);
+    g_prog.done = ns;
+    g_prog.running = 0;
+    pthread_mutex_unlock(&g_pmx);
+    return NULL;
 }
-int netfs_scan(char *out, size_t cap) {
-    pthread_mutex_lock(&g_mx);
-    int r = scan_locked(out, cap);
-    pthread_mutex_unlock(&g_mx);
+/* Starts a scan unless one runs. Called with nothing held. */
+static int scan_start(char *out, size_t cap) {
+    pthread_t t;
+    pthread_mutex_lock(&g_pmx);
+    int busy = g_prog.running;
+    if (!busy) {
+        pthread_mutex_lock(&g_mx);
+        g_prog.of = g_nsrc;
+        pthread_mutex_unlock(&g_mx);
+        g_prog.running = 1;
+        g_prog.done = g_prog.files = g_prog.nerr = 0;
+        g_prog.source[0] = g_prog.errors[0] = 0;
+        if (pthread_create(&t, NULL, scan_thread, NULL)) { g_prog.running = 0; busy = -1; }
+        else pthread_detach(t);
+    }
+    pthread_mutex_unlock(&g_pmx);
+    if (busy > 0) return fail(out, cap, "The sources are being read right now. Wait until that is done");
+    if (busy < 0) return fail(out, cap, "The PS5 could not start reading the sources");
+    return snprintf(out, cap, "{\"started\":true}");
+}
+static int scan_running(void) {
+    pthread_mutex_lock(&g_pmx);
+    int r = g_prog.running;
+    pthread_mutex_unlock(&g_pmx);
     return r;
 }
-int netfs_add(const char *url, const char *user, const char *pass, char *out, size_t cap) {
+int netfs_progress(char *out, size_t cap) {
+    pthread_mutex_lock(&g_pmx);
+    int files = __atomic_load_n(&g_prog.files, __ATOMIC_RELAXED);   /* the scan thread counts without the lock */
+    size_t o = (size_t)snprintf(out, cap, "{\"running\":%s", g_prog.running ? "true" : "false");
+    if (g_prog.running) {
+        o += (size_t)snprintf(out + o, cap - o, ",\"source\":");
+        o = jstr(out, o, cap, g_prog.source);
+        o += (size_t)snprintf(out + o, cap - o, ",\"done\":%d,\"of\":%d", g_prog.done, g_prog.of);
+    }
+    o += (size_t)snprintf(out + o, cap - o, ",\"files\":%d,\"errors\":[%s]}", files, g_prog.errors);
+    pthread_mutex_unlock(&g_pmx);
+    return o < cap ? (int)o : fail(out, cap, "too long");
+}
+int netfs_scan(char *out, size_t cap) { return scan_start(out, cap); }
+int netfs_add(const char *url, const char *user, const char *pass, const char *name, char *out, size_t cap) {
     char host[128], share[128], path[512];
     int smb = src_kind(url) == K_SMB;
     if (!src_kind(url)) return fail(out, cap, "The address must start with smb://, http:// or https://");
     if (smb && smb_split(url, host, sizeof host, share, sizeof share, path, sizeof path)) return fail(out, cap, "An SMB address needs a computer and a share: smb://computer/share/folder");
     if (strlen(url) >= sizeof g_src[0].url || strpbrk(url, "\t\r\n") || strpbrk(user, "\t\r\n") || strpbrk(pass, "\t\r\n")) return fail(out, cap, "The address is too long or holds a tab");
+    if (scan_running()) return fail(out, cap, "The sources are being read right now. Wait until that is done");
     pthread_mutex_lock(&g_mx);
     int at = -1;
     for (int i = 0; i < g_nsrc; i++) if (!strcmp(g_src[i].url, url)) at = i;   /* the same folder again: new user and password */
@@ -447,21 +639,21 @@ int netfs_add(const char *url, const char *user, const char *pass, char *out, si
     snprintf(g_src[at].url, sizeof g_src[0].url, "%s", url);
     snprintf(g_src[at].user, sizeof g_src[0].user, "%s", user);
     snprintf(g_src[at].pass, sizeof g_src[0].pass, "%s", pass);
+    plain(g_src[at].name, sizeof g_src[0].name, name);
     src_save();
-    int r = scan_locked(out, cap);
     pthread_mutex_unlock(&g_mx);
-    return r;
+    return scan_start(out, cap);
 }
 int netfs_del(int k, char *out, size_t cap) {
+    if (scan_running()) return fail(out, cap, "The sources are being read right now. Wait until that is done");
     pthread_mutex_lock(&g_mx);
     if (k >= 0 && k < g_nsrc) {
         memmove(&g_src[k], &g_src[k + 1], (size_t)(g_nsrc - k - 1) * sizeof g_src[0]);
         g_nsrc--;
         src_save();
     }
-    int r = scan_locked(out, cap);
     pthread_mutex_unlock(&g_mx);
-    return r;
+    return scan_start(out, cap);
 }
 
 // ---------------- who is there: port 445 in this /24, with the NetBIOS name where one is told ----------------

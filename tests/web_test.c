@@ -14,7 +14,7 @@
 #include "web.h"
 #include "radio_version.h"
 
-static char g_last_cmd[64];
+static char g_last_cmd[300];
 
 /* The player's side of the control port: answers status and mode, remembers the rest. */
 static void *fake_player(void *arg) {
@@ -28,7 +28,7 @@ static void *fake_player(void *arg) {
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
     assert(bind(s, (struct sockaddr *)&a, sizeof a) == 0);
     for (;;) {
-        char c[128];
+        char c[400];
         socklen_t fl = sizeof from;
         ssize_t n = recvfrom(s, c, sizeof c - 1, 0, (struct sockaddr *)&from, &fl);
         if (n <= 0) continue;
@@ -37,7 +37,8 @@ static void *fake_player(void *arg) {
         if (!strcmp(c, "status")) r = "playing 3/607 vol 35 He said \"hi\" \\ there";
         else if (!strcmp(c, "mode")) r = "custom";
         else if (!strcmp(c, "time")) r = "75 3600 0 1";
-        else if (!strcmp(c, "opts")) r = "play 0 55";
+        else if (!strcmp(c, "opts")) r = "play 0 55 1";
+        else if (!strcmp(c, "music")) r = "4 10 7 2";
         else snprintf(g_last_cmd, sizeof g_last_cmd, "%s", c);
         if (r) sendto(s, r, strlen(r), 0, (struct sockaddr *)&from, fl);
     }
@@ -129,7 +130,8 @@ int main(int argc, char **argv) {
     assert(strstr(out, "{\"version\":\"0."));
     assert(strstr(out, "\"now\":\"He said \\\"hi\\\" \\\\ there\""));           /* quotes and backslash escaped */
     assert(strstr(out, "\"paused\":false,\"vol\":35,\"mode\":\"custom\""));
-    assert(strstr(out, "\"elapsed\":75,\"dur\":3600,\"audible\":false,\"offline\":true,\"foot\":\"play\",\"notify\":false,\"fvol\":55"));
+    assert(strstr(out, "\"elapsed\":75,\"dur\":3600,\"audible\":false,\"offline\":true,\"foot\":\"play\",\"notify\":false,\"fvol\":55,\"shuffle\":true"));
+    assert(strstr(out, "\"music\":4,\"mtracks\":10,\"mlocal\":[7,2]"));
     assert(strstr(out, "{\"name\":\"DLF\",\"genre\":\"Info\",\"url\":\"https://example.org/a.mp3\"}"));
     assert(strstr(out, "{\"name\":\"Plain\",\"genre\":\"\",\"url\":\"http://example.org/b\"}"));
     assert(!strstr(out, "broken"));
@@ -172,6 +174,19 @@ int main(int argc, char **argv) {
     usleep(100000);
     assert(!strcmp(g_last_cmd, "vol 50"));
     assert(http(port, "POST", "/api/cmd", "stop", out, sizeof out) == 400);            /* not on the list */
+    assert(http(port, "POST", "/api/cmd", "shuffle on", out, sizeof out) == 200);
+    assert(http(port, "POST", "/api/cmd", "goto 4 12 album A Rather Long Album Name (Deluxe Edition, Remastered)", out, sizeof out) == 200);
+    usleep(100000);
+    assert(!strcmp(g_last_cmd, "goto 4 12 album A Rather Long Album Name (Deluxe Edition, Remastered)"));
+
+    /* the music list: five columns, and a line of an older player with two */
+    snprintf(p, sizeof p, "%s/music.list", dir);
+    f = fopen(p, "w");
+    fputs("One\tRock\tBand\tFirst \"LP\"\tRock\nOld\tFolder\n", f);
+    fclose(f);
+    assert(http(port, "GET", "/api/music", "", out, sizeof out) == 200);
+    assert(strstr(out, "[[\"One\",\"Rock\",\"Band\",\"First \\\"LP\\\"\",\"Rock\"],[\"Old\",\"Folder\",\"\",\"\",\"\"]]"));
+    snprintf(p, sizeof p, "%s/stations.txt", dir);
     assert(http(port, "GET", "/../etc/passwd", "", out, sizeof out) == 404);
 
     assert(http(port, "POST", "/api/soundcloud", "https://soundcloud.com/someone\nhttps://evil.example/x\n", out, sizeof out) == 200);

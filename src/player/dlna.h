@@ -21,7 +21,7 @@ int dlna_desc(const char *xml, const char *url, char *name, size_t ncap, char *c
 struct dlna_obj {
     int item;                                                 /* 1 an item, 0 a container */
     int secs;                                                 /* an item's length, 0 when unknown */
-    char id[256], title[256], album[256], artist[256], art[512];
+    char id[256], title[256], album[256], artist[256], genre[128], art[512];
     char res[1024];                                           /* an item's MP3 address, "" when it has none */
 };
 /* The next container or item of a DIDL-Lite text from *p on. Returns 0 when there is none. */

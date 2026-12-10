@@ -2,10 +2,12 @@
 // One thread, one request at a time, HTTP/1.0 style answers. Everything it changes goes through files in the data
 // folder or through the player's own control port (UDP 127.0.0.1:9181), so it shares no state with the player.
 //   GET  /                the page (<dir>/web/index.html)
-//   GET  /api/state       {"version","audible" (somebody hears it),"now","paused","vol","mode","folder","pos","tracks","stations":[{name,genre,url}],"profiles":[...]}
-//   GET  /api/music       [["Name","Folder"], ...]: the MP3 files of the music folders, in the player's order
-//   POST /api/net/<op>    the network browser: hosts | shares | dirs | sources | add | del | scan | jf_find | jf_login | jf_qc_start | jf_qc_poll |
-//                         dlna_find | dlna_dirs, input as lines
+//   GET  /api/state       {"version","audible" (somebody hears it),"now","paused","vol","mode","folder","pos","tracks","shuffle",
+//                         "music" (the music folder's number),"mtracks","mlocal":[on the PS5, on USB],"stations":[{name,genre,url}],"profiles":[...]}
+//   GET  /api/music       [["Name","Folder","Artist","Album","Genre"], ...]: the music folder, in the player's order ("" where
+//                         unknown; music.h)
+//   POST /api/net/<op>    the network browser: hosts | shares | dirs | sources | add | del | scan | progress | jf_find | jf_login |
+//                         jf_qc_start | jf_qc_poll | dlna_find | dlna_dirs, input as lines (netfs.h)
 //   GET  /api/tracks      ["Artist - Title", ...]: the SoundCloud list, in order
 //   GET  /api/dates       ["2025-11-30", ...]: the day each of them was published, "" where unknown
 //   GET  /cover?n=N       the picture of SoundCloud track N (covers/<name>.jpg)
@@ -18,7 +20,8 @@
 //                         picture (the page draws one where a station has none)
 //   POST /api/soundcloud  body = soundcloud.txt, one profile address per line
 //   POST /api/sync        lists the SoundCloud profiles again (in the background)
-//   POST /api/cmd         body = one control command (next, prev, pause, resume, vol N, mode x, play N, cat N)
+//   POST /api/cmd         body = one control command (next, prev, pause, resume, vol N, mode x, play N, cat N, goto F N [K name],
+//                         shuffle on|off, ...: cmd_allowed)
 // No login: it listens on the LAN like the control port does.
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -35,7 +38,7 @@
 #include "web.h"
 
 #define BODY_MAX 65536
-#define OUT_MAX (512 * 1024)
+#define OUT_MAX (1536 * 1024)          /* the music list: up to 4096 lines of five columns */
 #define CTL_PORT RADIO_CTL_PORT
 
 static char g_dir[128];
@@ -103,15 +106,15 @@ static size_t state_json(char *out, size_t cap) {
     }
     if (ctl("cats", cats, sizeof cats) > 0) folder = atoi(cats);
     char mu[32] = "";
-    int music = -1, mtracks = 0;
-    if (ctl("music", mu, sizeof mu) > 0) sscanf(mu, "%d %d", &music, &mtracks);
+    int music = -1, mtracks = 0, local[2] = { 0, 0 };
+    if (ctl("music", mu, sizeof mu) > 0) sscanf(mu, "%d %d %d %d", &music, &mtracks, &local[0], &local[1]);
     ctl("mode", mode, sizeof mode);
     char tm[48] = "";
     int elapsed = 0, dur = 0, audible = 1, offline = 0;
     if (ctl("time", tm, sizeof tm) > 0) sscanf(tm, "%d %d %d %d", &elapsed, &dur, &audible, &offline);
     char op[32] = "", foot[8] = "pause";
-    int notify = 1, fvol = 40;
-    if (ctl("opts", op, sizeof op) > 0) sscanf(op, "%7s %d %d", foot, &notify, &fvol);
+    int notify = 1, fvol = 40, shuffle = 0;
+    if (ctl("opts", op, sizeof op) > 0) sscanf(op, "%7s %d %d %d", foot, &notify, &fvol, &shuffle);
     snprintf(path, sizeof path, "%s/soundcloud.list", g_dir);
     FILE *f = fopen(path, "r");
     if (f) { while (fgets(line, sizeof line, f)) tracks++; fclose(f); }
@@ -120,9 +123,9 @@ static size_t state_json(char *out, size_t cap) {
     o = web_json_str(out, o, cap, now);
     o += (size_t)snprintf(out + o, cap - o, ",\"paused\":%s,\"vol\":%d,\"mode\":", paused ? "true" : "false", vol);
     o = web_json_str(out, o, cap, !strncmp(mode, "custom", 6) ? "custom" : "always");
-    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"elapsed\":%d,\"dur\":%d,\"audible\":%s,\"offline\":%s,\"foot\":\"%s\",\"notify\":%s,\"fvol\":%d,\"music\":%d,\"mtracks\":%d,\"stations\":[",
+    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"elapsed\":%d,\"dur\":%d,\"audible\":%s,\"offline\":%s,\"foot\":\"%s\",\"notify\":%s,\"fvol\":%d,\"shuffle\":%s,\"music\":%d,\"mtracks\":%d,\"mlocal\":[%d,%d],\"stations\":[",
                           folder, pos - 1, tracks, elapsed, dur, audible ? "true" : "false", offline ? "true" : "false", !strcmp(foot, "play") ? "play" : "pause",
-                          notify ? "true" : "false", fvol, music, mtracks);
+                          notify ? "true" : "false", fvol, shuffle ? "true" : "false", music, mtracks, local[0], local[1]);
     snprintf(path, sizeof path, "%s/stations.txt", g_dir);
     int n = 0;
     if ((f = fopen(path, "r"))) {
@@ -155,10 +158,9 @@ static size_t state_json(char *out, size_t cap) {
     return o;
 }
 
-/* Line n of soundcloud.list, its name (the part before "=http") in `name`. Returns 1 when there is one. */
-/* Line n of music.list in `name`. Returns 1 when there is one. */
+/* Line n of music.list, its name, in `name`. Returns 1 when there is one. */
 static int music_entry(int n, char *name, size_t cap) {
-    char path[256], line[300];
+    char path[256], line[1024];
     int found = 0;
     snprintf(path, sizeof path, "%s/music.list", g_dir);
     FILE *f = fopen(path, "r");
@@ -172,6 +174,7 @@ static int music_entry(int n, char *name, size_t cap) {
     if (f) fclose(f);
     return found;
 }
+/* Line n of soundcloud.list, its name (the part before "=http") in `name`. Returns 1 when there is one. */
 static int track_name(int n, char *name, size_t cap) {
     char path[256], line[768];
     snprintf(path, sizeof path, "%s/soundcloud.list", g_dir);
@@ -187,9 +190,9 @@ static int track_name(int n, char *name, size_t cap) {
     return found;
 }
 
-/* The music files' names, in the player's order. */
+/* The music folder's names and meta, in the player's order. */
 static size_t music_json(char *out, size_t cap) {
-    char path[256], line[300];
+    char path[256], line[1024];
     size_t o = 0;
     int n = 0;
     snprintf(path, sizeof path, "%s/music.list", g_dir);      /* the player writes it whenever it reads its folders */
@@ -197,13 +200,13 @@ static size_t music_json(char *out, size_t cap) {
     out[o++] = '[';
     while (f && fgets(line, sizeof line, f) && o + 800 < cap) {
         line[strcspn(line, "\r\n")] = 0;
-        char *dir = strchr(line, '\t');                      /* a line: the name, a tab, the folder */
-        if (dir) *dir++ = 0;
+        char *col[5] = { line, NULL, NULL, NULL, NULL };    /* name, folder, artist, album, genre */
+        for (int k = 1; k < 5 && col[k - 1]; k++) if ((col[k] = strchr(col[k - 1], '\t'))) *col[k]++ = 0;
         if (n++) out[o++] = ',';
-        out[o++] = '[';
-        o = web_json_str(out, o, cap, line);
-        out[o++] = ',';
-        o = web_json_str(out, o, cap, dir ? dir : "");
+        for (int k = 0; k < 5; k++) {
+            out[o++] = k ? ',' : '[';
+            o = web_json_str(out, o, cap, col[k] ? col[k] : "");
+        }
         out[o++] = ']';
     }
     if (f) fclose(f);
@@ -322,9 +325,10 @@ static int unbase64(const char *in, unsigned char *out, size_t cap) {
 }
 
 static int cmd_allowed(const char *c) {
-    static const char *const ok[] = { "next", "prev", "pause", "resume", "vol ", "mode ", "play ", "cat ", "goto ", "rescan", "foot ", "notify ", "fvol ", NULL };
+    static const char *const ok[] = { "next", "prev", "pause", "resume", "vol ", "mode ", "play ", "cat ", "goto ", "rescan", "foot ", "notify ", "fvol ",
+                                      "shuffle ", NULL };
     for (int i = 0; ok[i]; i++)
-        if (!strncmp(c, ok[i], strlen(ok[i]))) return strlen(c) < 40;
+        if (!strncmp(c, ok[i], strlen(ok[i]))) return strlen(c) < 300;   /* goto may name a group */
     return 0;
 }
 

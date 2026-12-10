@@ -59,7 +59,7 @@ static int jf_signed_in(const char *server, const char *answer, char *out, size_
     for (char *c = name; *c; c++) if ((unsigned char)*c < ' ') *c = ' ';
     snprintf(pass, sizeof pass, "%s:%s", uid, tok);
     snprintf(url, sizeof url, "jellyfin+%s", server);
-    return netfs_add(url, name, pass, out, cap);
+    return netfs_add(url, name, pass, "", out, cap);
 }
 
 int jf_login(const char *srv, const char *user, const char *password, char *out, size_t cap) {
@@ -174,7 +174,7 @@ int jf_find(char *out, size_t cap) {
 }
 
 void jf_scan(const char *src, const char *pass, char **files, int *n, int max, char *err, size_t ecap) {
-    char server[300], uid[64], tok[100], path[600], url[800], id[64], album_id[64], last[64] = "", name[200], artist[200], album[200];
+    char server[300], uid[64], tok[100], path[600], url[800], id[64], album_id[64], last[64] = "", name[200], artist[200], album[200], genre[64];
     const char *colon = strchr(pass, ':');
     if (jf_server(src, server, sizeof server) || !colon || colon == pass || (size_t)(colon - pass) >= sizeof uid || strlen(colon + 1) >= sizeof tok) {
         snprintf(err, ecap, "Jellyfin at %s: sign in again", src);
@@ -186,7 +186,7 @@ void jf_scan(const char *src, const char *pass, char **files, int *n, int max, c
     size_t plen = 0;
     for (long long start = 0, total = 1; buf && pic && start < total && *n < max;) {
         snprintf(path, sizeof path, "/Users/%s/Items?IncludeItemTypes=Audio&Recursive=true&SortBy=AlbumArtist,Album,ParentIndexNumber,IndexNumber,SortName"
-                 "&Fields=&EnableUserData=false&EnableImages=false&StartIndex=%lld&Limit=%d", uid, start, JF_PAGE);
+                 "&Fields=Genres&EnableUserData=false&EnableImages=false&StartIndex=%lld&Limit=%d", uid, start, JF_PAGE);
         long st = jf_req(server, tok, path, NULL, buf, JF_BUF);
         if (st < 0) { snprintf(err, ecap, "Jellyfin at %s cannot be reached from the PS5", server); break; }
         if (st == 401) { snprintf(err, ecap, "Jellyfin at %s no longer accepts the sign-in: sign in again", server); break; }
@@ -199,9 +199,11 @@ void jf_scan(const char *src, const char *pass, char **files, int *n, int max, c
             js_get_str(it, "Album", album, sizeof album);
             js_get_str(it, "AlbumId", album_id, sizeof album_id);
             if (!js_get_str(it, "AlbumArtist", artist, sizeof artist) || !artist[0]) js_str(js_first(js_get(it, "Artists")), artist, sizeof artist);
+            js_str(js_first(js_get(it, "Genres")), genre, sizeof genre);
             if (!id[0] || strspn(id, "0123456789abcdefABCDEF-") != strlen(id)) continue;
             snprintf(url, sizeof url, "%s/Audio/%s/stream.mp3?api_key=%s&audioCodec=mp3&audioBitRate=320000", server, id, tok);
-            char *e = netfs_entry(artist, name[0] ? name : id, album[0] ? album : artist, (long)(js_num(js_get(it, "RunTimeTicks"), 0) / 10000000), url);
+            char *e = netfs_entry(artist, name[0] ? name : id, album[0] ? album : artist, (long)(js_num(js_get(it, "RunTimeTicks"), 0) / 10000000),
+                                  album, genre, url);
             if (!e) continue;
             files[(*n)++] = e;
             if (!netfs_art_missing(e)) continue;

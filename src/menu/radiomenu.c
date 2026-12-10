@@ -26,11 +26,14 @@
 //   square: the web page's address and a QR code for it (square or circle: back to the list)
 //   up on the first entry: the tab row (left / right switch, down back to the list)
 //   Stations: square twice removes the marked station. Browse: the first row picks the country.
+//   Music: square the next view, All, Folders, Artists, Albums, Genres (groups, list, glist and goto with a group);
+//   in a grouped view cross opens a group and plays in it, circle goes back to the groups.
 //   /data/gta6-free-radio-fm/radiomenu.log     one line per step
 //
 // Host preview:  cc -DHOST -Isrc/third_party -Isrc/player -o menu src/menu/radiomenu.c -lm && ./menu <covers dir> out.ppm
 //   (prints a hash of the menu's tiles). The card alone:  ./menu toast <dir with sample-cover.png> <out dir>
-//   writes toast-track.ppm, toast-station.ppm, toast-long.ppm and toast-on-bg.ppm.
+//   writes toast-track.ppm, toast-station.ppm, toast-long.ppm and toast-on-bg.ppm. The Music tab by groups:
+//   ./menu music <covers dir> <out dir>  writes music-albums.png (the groups) and music-album.png (one group open).
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -239,7 +242,13 @@ typedef struct {
     char names[ROWS][256]; int nnames, first, total, cur;   /* the page of the list that is loaded */
     char sub[ROWS][48];                                     /* a station's genre */
     int sel;                                                /* selected track, index in the list */
+    int mview, mgsel;                                       /* Music: 0 all, 1..4 by MVIEWS; the group's row to go back to */
+    char mgroup[128];                                       /* Music: the open group, "" for the list of groups */
+    char pkey[ROWS][256];                                   /* Music: each row's picture (a group shows its first entry's) */
+    int idx[ROWS];                                          /* Music in a group: each row's entry in the music folder */
 } view;
+/* The views of the Music tab; the player calls their kinds folder, artist, album, genre (MKINDS, vipradio.c). */
+static const char *const MVIEWS[5] = { "All", "Folders", "Artists", "Albums", "Genres" };
 static view g_v;
 static pic g_now_pic, g_row_pic[ROWS];
 
@@ -382,7 +391,7 @@ static void draw(void) {
         int idx = g_v.first + i, y = LIST_Y + i * ROW_H, sel = idx == g_v.sel && !g_v.onrow, playing = idx == g_v.cur;
         if (sel) { rrect(14, y, W - 28, ROW_H - 6, 14, HOT, 70); rrect(14, y + 10, 5, ROW_H - 26, 2, PINK, 255); }
         if (g_v.tab == 2 && g_v.bview && g_v.rkey[i][0]) pic_load(&g_row_pic[i], g_cache, g_v.rkey[i], 58);   /* its logo, once the player has it */
-        else pic_load(&g_row_pic[i], g_v.tab == 3 ? g_mcovers : g_v.tab ? g_icons : g_covers, g_v.names[i], 58);
+        else pic_load(&g_row_pic[i], g_v.tab == 3 ? g_mcovers : g_v.tab ? g_icons : g_covers, g_v.tab == 3 ? g_v.pkey[i] : g_v.names[i], 58);
         rgb tile = playing ? HOT : DEEP;                    /* in Browse: the genre's colour (the first row there is no genre) */
         if (g_v.tab == 2) tile = g_v.bview ? genre_rgb(g_v.rgenre[i]) : idx > 1 ? genre_rgb(g_v.names[i]) : idx ? SUN : TEAL;
         pic_draw(&g_row_pic[i], 30, y + 6, 58, 9, tile);
@@ -401,7 +410,12 @@ static void draw(void) {
         if (g_v.tab == 2) none = g_v.bstate == 0 ? "Asking the directory..." : g_v.bstate == 2 ? "The directory does not answer" : "No more stations here";
         text(none, 34, LIST_Y + 20, 22, DIM, 255);
     }
-    if (g_v.bmsg[0]) {                                      /* what the last add, listen or removal said, right of the title */
+    if (g_v.tab == 3 && g_v.mview) {                        /* Music by groups: the view, and the open group */
+        char w[200];
+        snprintf(w, sizeof w, "%s%s%s", MVIEWS[g_v.mview], g_v.mgroup[0] ? ": " : "", g_v.mgroup);
+        fit(w, 16, 236, t, sizeof t);
+        text(t, W - 28 - (int)text_width(t, 16), 76, 16, SUN, 255);
+    } else if (g_v.bmsg[0]) {                               /* what the last add, listen or removal said, right of the title */
         fit(g_v.bmsg, 16, 236, t, sizeof t);
         text(t, W - 28 - (int)text_width(t, 16), 76, 16, SUN, 255);
     }
@@ -416,14 +430,17 @@ static void draw(void) {
     rrect(24, H - 84, W - 48, 2, 1, PINK, 120);             /* the keys, in two rows */
     x = 22;
     int stations = g_v.tab == 2 && g_v.bview && !g_v.web;   /* a page of the directory: other things on three keys */
-    key_face(K_CROSS, stations ? "Add" : g_v.tab == 2 ? "Open" : "Play", &x, H - 76);
+    int music = g_v.tab == 3 && !g_v.web, groups = music && g_v.mview && !g_v.mgroup[0];
+    char view_key[32];
+    snprintf(view_key, sizeof view_key, "View: %s", MVIEWS[g_v.mview]);
+    key_face(K_CROSS, stations ? "Add" : g_v.tab == 2 || groups ? "Open" : "Play", &x, H - 76);
     key_face(K_TRIANGLE, "Pause", &x, H - 76);
-    key_face(K_CIRCLE, stations ? "Back" : "Close", &x, H - 76);
+    key_face(K_CIRCLE, stations || (music && g_v.mgroup[0]) ? "Back" : "Close", &x, H - 76);
     key_name("L1 R1", "Tab", &x, H - 76);
     x = 22;
     key_name("L2 R2", "Volume", &x, H - 42);
     key_name("< >", "Page", &x, H - 42);
-    key_face(K_SQUARE, stations ? "Listen" : g_v.tab == 1 && !g_v.web ? "Remove" : "Phone", &x, H - 42);
+    key_face(K_SQUARE, stations ? "Listen" : g_v.tab == 1 && !g_v.web ? "Remove" : music ? view_key : "Phone", &x, H - 42);
 }
 
 /* The now-playing card into the canvas's top TOAST_W x TOAST_H. The card keeps to the strip's lower 100 pixels: a
@@ -469,6 +486,59 @@ static void to_tiles(uint32_t *col, uint8_t *alpha, uint32_t w, uint32_t h) {
             col[i] = v;
             alpha[i] = (uint8_t)(v >> 24);
         }
+}
+
+/* A PNG of the w x h pixels at the canvas's top left, without compression; with `grey`, over a mid-grey "game" (the
+   host preview), else opaque as drawn. */
+static uint32_t crc_of(const unsigned char *p, size_t n) {
+    uint32_t c = ~0u;
+    while (n--) { c ^= *p++; for (int k = 0; k < 8; k++) c = c >> 1 ^ (0xEDB88320u & (0u - (c & 1))); }
+    return ~c;
+}
+static size_t png_chunk(unsigned char *o, const char *type, const unsigned char *d, uint32_t n) {
+    o[0] = (unsigned char)(n >> 24); o[1] = (unsigned char)(n >> 16); o[2] = (unsigned char)(n >> 8); o[3] = (unsigned char)n;
+    memcpy(o + 4, type, 4);
+    if (n && d != o + 8) memcpy(o + 8, d, n);              /* the data may already stand in place */
+    uint32_t c = crc_of(o + 4, n + 4);
+    o[8 + n] = (unsigned char)(c >> 24); o[9 + n] = (unsigned char)(c >> 16); o[10 + n] = (unsigned char)(c >> 8); o[11 + n] = (unsigned char)c;
+    return n + 12;
+}
+static int png_write(const char *path, int w, int h, int grey) {
+    size_t rawn = (size_t)h * ((size_t)w * 4 + 1), blocks = rawn / 65535 + 1, zcap = rawn + blocks * 5 + 6;
+    unsigned char *raw = malloc(rawn), *png = malloc(zcap + 64), *z = png ? png + 41 : NULL;   /* the IDAT data in place */
+    const unsigned char head[13] = { 0, 0, (unsigned char)(w >> 8), (unsigned char)w, 0, 0, (unsigned char)(h >> 8), (unsigned char)h, 8, 6, 0, 0, 0 };
+    uint32_t a = 1, b = 0;
+    size_t zn = 0, o = 8;
+    int ok = 0;
+    if (!raw || !png) { free(raw); free(png); return 0; }
+    for (int y = 0; y < h; y++) {
+        unsigned char *row = raw + (size_t)y * ((size_t)w * 4 + 1);
+        row[0] = 0;                                          /* filter: none */
+        for (int x = 0; x < w; x++) {
+            uint32_t v = g_canvas[y * W + x], ia = grey ? 255 - (v >> 24) : 0;
+            row[1 + x * 4] = (unsigned char)((v & 0xFF) + 96 * ia / 255); row[2 + x * 4] = (unsigned char)(((v >> 8) & 0xFF) + 110 * ia / 255);
+            row[3 + x * 4] = (unsigned char)(((v >> 16) & 0xFF) + 120 * ia / 255); row[4 + x * 4] = 255;
+        }
+    }
+    z[zn++] = 0x78; z[zn++] = 0x01;                          /* zlib, then stored blocks of at most 65535 bytes */
+    for (size_t at = 0; at < rawn; at += 65535) {
+        size_t k = rawn - at > 65535 ? 65535 : rawn - at;
+        z[zn++] = at + k >= rawn;
+        z[zn++] = (unsigned char)k; z[zn++] = (unsigned char)(k >> 8); z[zn++] = (unsigned char)~k; z[zn++] = (unsigned char)(~k >> 8);
+        memcpy(z + zn, raw + at, k);
+        zn += k;
+    }
+    for (size_t i = 0; i < rawn; i++) { a = (a + raw[i]) % 65521; b = (b + a) % 65521; }
+    z[zn++] = (unsigned char)(b >> 8); z[zn++] = (unsigned char)b; z[zn++] = (unsigned char)(a >> 8); z[zn++] = (unsigned char)a;
+    memcpy(png, "\x89PNG\r\n\x1a\n", 8);
+    o += png_chunk(png + o, "IHDR", head, sizeof head);    /* 8 + 25 = 33 bytes: IDAT's data starts at 33 + 8 = 41 */
+    o += png_chunk(png + o, "IDAT", z, (uint32_t)zn);
+    o += png_chunk(png + o, "IEND", NULL, 0);
+    FILE *f = fopen(path, "wb");
+    if (f) { ok = fwrite(png, 1, o, f) == o; fclose(f); }
+    free(raw);
+    free(png);
+    return ok;
 }
 
 #ifdef HOST
@@ -524,9 +594,48 @@ static int toast_preview(const char *covers, const char *out) {
     return 0;
 }
 
+/* The Music tab by albums, then one album open; pictures from `covers` by the first entry's name. */
+static int music_preview(const char *covers, const char *out) {
+    static const struct { const char *album, *first; int n; } al[] = {
+        { "Blue Train", "John Coltrane - Blue Train", 5 }, { "Discovery", "Daft Punk - One More Time", 14 },
+        { "Grooveable", "Sven Gordon - Grooveable", 1 }, { "Homework", "Daft Punk - Revolution 909", 16 },
+        { "Kind of Blue", "Miles Davis - So What", 5 }, { "Moon Safari", "Air - La Femme d'Argent", 10 },
+        { "Random Access Memories", "Daft Punk - Give Life Back to Music", 13 }, { "Unknown", "Track 01", 7 },
+    };
+    static const char *const songs[] = { "One More Time", "Aerodynamic", "Digital Love", "Harder, Better, Faster, Stronger",
+                                         "Crescendolls", "Nightvision", "Superheroes", "High Life" };
+    char p[600];
+    snprintf(g_mcovers, sizeof g_mcovers, "%s", covers);
+    snprintf(g_v.now, sizeof g_v.now, "Daft Punk - Digital Love");
+    g_v.vol = 35; g_v.elapsed = 61; g_v.dur = 298; g_v.audible = 1; g_v.mus = 4; g_v.cat = 4; g_v.ncat = 4;
+    g_v.tab = 3; g_v.mview = 3; g_v.total = 23; g_v.first = 0; g_v.cur = 1; g_v.sel = 1; g_v.nnames = ROWS;
+    for (int i = 0; i < ROWS; i++) {
+        snprintf(g_v.names[i], 256, "%s", al[i].album);
+        snprintf(g_v.sub[i], 48, "%d title%s", al[i].n, al[i].n == 1 ? "" : "s");
+        snprintf(g_v.pkey[i], 256, "%s", al[i].first);
+    }
+    draw();
+    snprintf(p, sizeof p, "%s/music-albums.png", out);
+    if (!png_write(p, W, H, 1)) return 4;
+    snprintf(g_v.mgroup, sizeof g_v.mgroup, "Discovery");
+    g_v.total = 14; g_v.cur = 2; g_v.sel = 3;
+    for (int i = 0; i < ROWS; i++) {
+        snprintf(g_v.names[i], 256, "Daft Punk - %s", songs[i]);
+        snprintf(g_v.sub[i], 48, "Discovery");
+        snprintf(g_v.pkey[i], 256, "%s", g_v.names[i]);
+        g_v.idx[i] = 40 + i;
+    }
+    draw();
+    snprintf(p, sizeof p, "%s/music-album.png", out);
+    if (!png_write(p, W, H, 1)) return 4;
+    puts("ok");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 3 || !stbtt_InitFont(&g_font, g_font_roboto, 0)) return 2;
     if (!strcmp(argv[1], "toast")) return argc < 4 ? 2 : toast_preview(argv[2], argv[3]);
+    if (!strcmp(argv[1], "music")) return argc < 4 ? 2 : music_preview(argv[2], argv[3]);
     snprintf(g_covers, sizeof g_covers, "%s", argv[1]);
     snprintf(g_v.now, sizeof g_v.now, "Sven Gordon - Grooveable");
     g_v.vol = 35; g_v.elapsed = 1375; g_v.dur = 4980; g_v.audible = 1;
@@ -615,6 +724,7 @@ int main(int argc, char **argv) {
 #define TX0 25u   /* the panel's first tile column of 30: right edge, one tile free */
 #define TY0 4u    /* and its first tile row of 17 */
 _Static_assert(W * H * 5 == FM_BUF_BYTES && W * H * 4 == FM_COL_BYTES, "the picture fills one buffer of the bridge");
+static const char *const MKINDS[5] = { "", "folder", "artist", "album", "genre" };   /* by MVIEWS */
 
 static pid_t g_pid = -1;
 static FILE *g_log;
@@ -706,54 +816,6 @@ static void load_genres(char g[16][48]) {
 static int g_addwatch;                  /* 1 an add is under way, 2 it went through */
 static char g_addname[64], g_addgenre[24];
 
-/* A PNG of the 128 x 128 pixels at the canvas's top left, without compression. */
-static uint32_t crc_of(const unsigned char *p, size_t n) {
-    uint32_t c = ~0u;
-    while (n--) { c ^= *p++; for (int k = 0; k < 8; k++) c = c >> 1 ^ (0xEDB88320u & (0u - (c & 1))); }
-    return ~c;
-}
-static size_t png_chunk(unsigned char *o, const char *type, const unsigned char *d, uint32_t n) {
-    o[0] = (unsigned char)(n >> 24); o[1] = (unsigned char)(n >> 16); o[2] = (unsigned char)(n >> 8); o[3] = (unsigned char)n;
-    memcpy(o + 4, type, 4);
-    if (n) memcpy(o + 8, d, n);
-    uint32_t c = crc_of(o + 4, n + 4);
-    o[8 + n] = (unsigned char)(c >> 24); o[9 + n] = (unsigned char)(c >> 16); o[10 + n] = (unsigned char)(c >> 8); o[11 + n] = (unsigned char)c;
-    return n + 12;
-}
-static int png_write(const char *path) {
-    enum { SIDE = 128, RAW = SIDE * (SIDE * 4 + 1) };
-    static unsigned char raw[RAW], z[RAW + 64], png[RAW + 256];
-    static const unsigned char head[13] = { 0, 0, 0, SIDE, 0, 0, 0, SIDE, 8, 6, 0, 0, 0 };   /* 8 bits, RGBA */
-    uint32_t a = 1, b = 0;
-    size_t zn = 0, o = 8;
-    for (int y = 0; y < SIDE; y++) {
-        unsigned char *row = raw + y * (SIDE * 4 + 1);
-        row[0] = 0;                                          /* filter: none */
-        for (int x = 0; x < SIDE; x++) {
-            uint32_t v = g_canvas[y * W + x];
-            row[1 + x * 4] = (unsigned char)v; row[2 + x * 4] = (unsigned char)(v >> 8); row[3 + x * 4] = (unsigned char)(v >> 16); row[4 + x * 4] = 255;
-        }
-    }
-    z[zn++] = 0x78; z[zn++] = 0x01;                          /* zlib, then stored blocks of at most 65535 bytes */
-    for (size_t at = 0; at < RAW; at += 65535) {
-        size_t k = RAW - at > 65535 ? 65535 : RAW - at;
-        z[zn++] = at + k >= RAW;
-        z[zn++] = (unsigned char)k; z[zn++] = (unsigned char)(k >> 8); z[zn++] = (unsigned char)~k; z[zn++] = (unsigned char)(~k >> 8);
-        memcpy(z + zn, raw + at, k);
-        zn += k;
-    }
-    for (size_t i = 0; i < RAW; i++) { a = (a + raw[i]) % 65521; b = (b + a) % 65521; }
-    z[zn++] = (unsigned char)(b >> 8); z[zn++] = (unsigned char)b; z[zn++] = (unsigned char)(a >> 8); z[zn++] = (unsigned char)a;
-    memcpy(png, "\x89PNG\r\n\x1a\n", 8);
-    o += png_chunk(png + o, "IHDR", head, sizeof head);
-    o += png_chunk(png + o, "IDAT", z, (uint32_t)zn);
-    o += png_chunk(png + o, "IEND", NULL, 0);
-    FILE *f = fopen(path, "wb");
-    if (!f) return 0;
-    int ok = fwrite(png, 1, o, f) == o;
-    fclose(f);
-    return ok;
-}
 /* A station that got no picture gets one: its initials on its genre's colour, as the web page makes them. */
 static void make_icon(const char *name, const char *genre) {
     static const char *const ext[] = { ".png", ".jpg" };
@@ -773,13 +835,13 @@ static void make_icon(const char *name, const char *genre) {
     rrect(0, 0, 128, 128, 0, genre_rgb(genre), 255);
     text(ini, (128 - (int)text_width(ini, 62)) / 2, 30, 62, NIGHT, 255);
     snprintf(path, sizeof path, "%s/%s.png", g_icons, safe);
-    say(png_write(path) ? "made a picture for %s" : "could not write a picture for %s", name);
+    say(png_write(path, 128, 128, 0) ? "made a picture for %s" : "could not write a picture for %s", name);
 }
 
 /* What plays, from the player: status, time, cats, music into the view. Returns the playing entry's number in its
    folder (from 1), 0 when status found no answer; with stop, nothing more is asked then. */
 static int poll_now(int stop) {
-    char r[2400];
+    char r[4200];
     int cur = 0;
     if (player("status", r, sizeof r) > 0) {
         char st[16] = ""; int vol = 0, off = 0, total = 0;
@@ -813,7 +875,7 @@ static int poll_now(int stop) {
 /* Fills the view from the player. Returns 1 when something on screen changed. */
 static int refresh(int force_list) {
     static view old;
-    char r[2400];
+    char r[4200];
     poll_now(0);
     if (player("volstep 0", r, sizeof r) > 0) sscanf(r, "%d %d", &g_v.volfoot, &g_v.vol);
     (void)force_list;
@@ -884,6 +946,34 @@ static int refresh(int force_list) {
             snprintf(g_v.names[g_v.nnames], 256, "%s", g_v.cats[k + 1]);
             snprintf(g_v.sub[g_v.nnames], 48, "%s", genre[k]);
         }
+    } else if (g_v.tab == 3 && g_v.mview && g_v.mus >= 0) {   /* Music by groups: the groups, or the entries of one */
+        char c[300];
+        int total = 0, cur = -1, n = 0;
+        if (g_v.mgroup[0]) snprintf(c, sizeof c, "glist %s %d %s", MKINDS[g_v.mview], first, g_v.mgroup);
+        else snprintf(c, sizeof c, "groups %s %d", MKINDS[g_v.mview], first);
+        if (player(c, r, sizeof r) > 0) {
+            char *nl = strchr(r, '\n');
+            sscanf(r, "%d %d", &total, &cur);
+            for (char *line = nl ? nl + 1 : NULL; line && *line && n < ROWS; line = nl ? nl + 1 : NULL, n++) {
+                char *f[3] = { line, NULL, NULL };            /* groups: name, entries, first entry; glist: index, name, folder */
+                if ((nl = strchr(line, '\n'))) *nl = 0;
+                for (int k = 1; k < 3 && f[k - 1]; k++) if ((f[k] = strchr(f[k - 1], '\t'))) *f[k]++ = 0;
+                if (g_v.mgroup[0]) {
+                    g_v.idx[n] = atoi(f[0]);
+                    snprintf(g_v.names[n], 256, "%s", f[1] ? f[1] : "");
+                    snprintf(g_v.sub[n], 48, "%s", f[2] ? f[2] : "");
+                    snprintf(g_v.pkey[n], 256, "%s", g_v.names[n]);
+                } else {
+                    int k = f[1] ? atoi(f[1]) : 0;
+                    g_v.idx[n] = -1;
+                    snprintf(g_v.names[n], 256, "%s", f[0]);
+                    snprintf(g_v.sub[n], 48, "%d title%s", k, k == 1 ? "" : "s");
+                    snprintf(g_v.pkey[n], 256, "%s", f[2] ? f[2] : "");
+                }
+            }
+            g_v.total = total; g_v.cur = cur; g_v.first = first; g_v.nnames = n;
+        } else g_v.total = g_v.nnames = 0;
+        if (g_v.sel >= g_v.total) g_v.sel = g_v.total ? g_v.total - 1 : 0;
     } else {                                                /* the SoundCloud tracks or the music files, whatever plays */
         char c[40];
         snprintf(c, sizeof c, "list %d %d", g_v.tab == 3 ? g_v.mus : 0, first);
@@ -899,6 +989,7 @@ static int refresh(int force_list) {
                 g_v.sub[g_v.nnames][0] = 0;
                 char *tab = strchr(g_v.names[g_v.nnames], '\t');   /* a music entry: its folder after a tab */
                 if (tab) { *tab = 0; snprintf(g_v.sub[g_v.nnames], 48, "%s", tab + 1); }
+                snprintf(g_v.pkey[g_v.nnames], 256, "%s", g_v.names[g_v.nnames]);
             }
         }
         if (g_v.sel >= g_v.total) g_v.sel = g_v.total ? g_v.total - 1 : 0;
@@ -1201,11 +1292,23 @@ int main(void) {
             }
             else if (g_thr < 0) want = 0;
         } else if (open) {
-            char c[40];
+            char c[300];
             if (g_v.web) {                                   /* the address panel: square or circle goes back, nothing else acts */
                 if (edge & (B_SQUARE | B_CIRCLE)) { g_v.web = 0; dirty = 1; }
                 edge = 0;
-            } else if ((edge & B_SQUARE) && !(g_v.tab == 2 && g_v.bview) && g_v.tab != 1) { g_v.web = 1; dirty = 1; edge = 0; }
+            } else if ((edge & B_SQUARE) && !(g_v.tab == 2 && g_v.bview) && g_v.tab != 1 && g_v.tab != 3) { g_v.web = 1; dirty = 1; edge = 0; }
+            if (g_v.tab == 3 && !g_v.web) {                  /* Music: square the next view, circle out of a group */
+                if (edge & B_SQUARE) {
+                    g_v.mview = (g_v.mview + 1) % 5; g_v.mgroup[0] = 0; g_v.sel = 0; g_v.nnames = 0;
+                    refresh(1); g_v.sel = g_v.cur > 0 ? g_v.cur : 0;
+                    dirty = 1; poll_at = 0;
+                }
+                if ((edge & B_CIRCLE) && g_v.mgroup[0] && !g_v.onrow) {
+                    g_v.mgroup[0] = 0; g_v.sel = g_v.mgsel; g_v.nnames = 0;
+                    dirty = 1; poll_at = 0; edge &= ~B_CIRCLE;
+                }
+                edge &= ~B_SQUARE;
+            }
             if (g_v.tab == 1 && !g_v.onrow && !g_v.web && (edge & B_SQUARE)) {   /* Stations: square, and once more, removes the marked one */
                 static int armed = -1;
                 static uint64_t armed_at;
@@ -1290,7 +1393,21 @@ int main(void) {
             if (edge & B_RIGHT) { g_v.sel = g_v.sel + ROWS < g_v.total ? g_v.sel + ROWS : g_v.total - 1; dirty = 1; }
             if (edge & B_LEFT) { g_v.sel = g_v.sel >= ROWS ? g_v.sel - ROWS : 0; dirty = 1; }
             if (g_v.sel < 0) g_v.sel = 0;
-            if ((edge & B_CROSS) && g_v.total > 0) {         /* a station is a folder of its own, a track an entry of the first */
+            int at = g_v.sel - g_v.first, here = at >= 0 && at < g_v.nnames;
+            if ((edge & B_CROSS) && g_v.tab == 3 && g_v.mview && here) {   /* Music by groups: open a group, or play in it */
+                if (!g_v.mgroup[0]) {
+                    snprintf(g_v.mgroup, sizeof g_v.mgroup, "%s", g_v.names[at]);
+                    g_v.mgsel = g_v.sel; g_v.sel = 0; g_v.nnames = 0;
+                    refresh(1); g_v.sel = g_v.cur > 0 ? g_v.cur : 0;
+                    dirty = 1;
+                } else {
+                    snprintf(c, sizeof c, "goto %d %d %s %s", g_v.mus, g_v.idx[at], MKINDS[g_v.mview], g_v.mgroup);
+                    player(c, NULL, 0);
+                }
+                poll_at = 0;
+                edge &= ~B_CROSS;
+            }
+            if ((edge & B_CROSS) && g_v.total > 0 && !(g_v.tab == 3 && g_v.mview)) {   /* a station is a folder of its own, a track an entry of the first */
                 if (g_v.tab == 1) snprintf(c, sizeof c, "cat %d", g_v.sel + 1);
                 else snprintf(c, sizeof c, "goto %d %d", g_v.tab == 3 ? g_v.mus : 0, g_v.sel);
                 player(c, NULL, 0);
