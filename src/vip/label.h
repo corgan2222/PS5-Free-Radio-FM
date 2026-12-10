@@ -31,6 +31,6 @@ static void wheel_text(char out[WHEEL_CAP], const char *label, int sources) {
     snprintf(l, sources > 1 ? 57 : 78, "%s", label[0] ? label : "Custom");
     for (char *p = l; *p; p++) tildes += *p == '~';
     if (tildes & 1) *strrchr(l, '~') = 0;                 /* cut inside "~n~": the line break goes, not half of it */
-    snprintf(out, WHEEL_CAP, sources > 1 ? "%s~n~~INPUT_SCRIPT_LT~ ~INPUT_SCRIPT_RT~ Skip  ~INPUT_SCRIPT_LS~ Source"
+    snprintf(out, WHEEL_CAP, sources > 1 ? "%s~n~~INPUT_SCRIPT_LT~ ~INPUT_SCRIPT_RT~ Skip  ~INPUT_SCRIPT_RS~ Source"
                                          : "%s~n~~INPUT_SCRIPT_LT~ ~INPUT_SCRIPT_RT~ Skip", l);
 }

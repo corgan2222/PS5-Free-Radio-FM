@@ -21,7 +21,7 @@ int main(void) {
     wheel_text(w, l, 1);                                             /* the longest label still ends with the hint */
     assert(strlen(w) == 77 + 43 && !strcmp(w + 77, "~n~~INPUT_SCRIPT_LT~ ~INPUT_SCRIPT_RT~ Skip"));
     wheel_text(w, l, 3);                                             /* with the source hint: shorter label, still inside the buffer */
-    assert(strlen(w) < WHEEL_CAP && strstr(w, "~INPUT_SCRIPT_LS~ Source") && !strncmp(w, l, 56));
+    assert(strlen(w) < WHEEL_CAP && strstr(w, "~INPUT_SCRIPT_RS~ Source") && !strncmp(w, l, 56));
     wheel_text(w, "012345678901234567890123456789012345678901234567890123~n~x", 3);   /* the cut falls inside the line break: all of it goes */
     assert(!strncmp(w, "012345678901234567890123456789012345678901234567890123~n~~INPUT", 54 + 9) && strlen(w) < WHEEL_CAP);
     wheel_text(w, "0123456789012345678901234567890123456789012345678901234~n~x", 3);

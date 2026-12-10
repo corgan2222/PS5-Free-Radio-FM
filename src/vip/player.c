@@ -119,8 +119,8 @@ static char *g_tracks[MAX_TRACKS];
 static int g_nt;
 static struct music_meta g_mm[MAX_TRACKS];   /* entry k of the music folder: its folder, artist, album, genre */
 static int g_nlocal[2];                 /* music files on the PS5, on USB drives */
-static int g_ord_ok[5];                 /* g_ord[kind] holds the music folder sorted by that kind's value */
-static int g_ord[5][MAX_TRACKS];
+static int g_ord_ok[6];                 /* g_ord[kind] holds the music folder sorted by that kind's value */
+static int g_ord[6][MAX_TRACKS];
 static int g_hist_folder = -1;          /* what played before, for prev while shuffling; positions in this folder */
 
 static void name_of(const char *e, char *out, size_t cap);
@@ -350,10 +350,10 @@ static void music_list_write(void) {
 }
 
 // ---------------- groups of the music folder: folder, artist, album, genre ----------------
-static const char *const KINDS[5] = { "folder", "artist", "album", "genre", "playlist" };
+static const char *const KINDS[6] = { "folder", "artist", "album", "genre", "playlist", "source" };
 /* "folder artist ..." at s: the kind's number and its length in *len, -1 when s names none. */
 static int kind_of(const char *s, size_t *len) {
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 6; i++) {
         size_t l = strlen(KINDS[i]);
         if (!strncmp(s, KINDS[i], l) && (s[l] == ' ' || !s[l])) { *len = l; return i; }
     }
@@ -362,6 +362,7 @@ static int kind_of(const char *s, size_t *len) {
 /* Entry k's value for a kind: its group's name. */
 static const char *mkey(int k, int kind) {
     const struct music_meta *m = &g_mm[k];
+    if (kind == 5) return source_of(k);
     const char *v = kind == 0 ? m->folder : kind == 1 ? m->artist : kind == 2 ? m->album : kind == 3 ? m->genre : m->playlist;
     return v[0] || kind == 4 ? v : "Unknown";     /* an entry in no playlist is in no group of that kind */
 }
@@ -416,18 +417,43 @@ static int step_pos(int back) {
     return at < 0 ? g_scope[0] : g_scope[(at + (back ? n - 1 : 1)) % n];
 }
 static int is_live(int f) { return f > 0 && f != g_music; }
-/* The three sources of the wheel: SoundCloud (0), the stations (1), the music folder (2). */
+/* The sources the wheel steps through: SoundCloud, the stations, then each kind of music source that has entries. */
+static const char *const WHEEL_SRC[9] = { "SoundCloud", "Stations", "PS5", "USB", "Net", "Web", "DLNA", "Jellyfin", "M3U" };
 static int g_station_last = 1;          /* the station to come back to */
-static int source_of_folder(int f) { return f == 0 ? 0 : f == g_music ? 2 : 1; }
-static int source_folder(int s) { return s == 0 ? 0 : s == 2 ? g_music : g_station_last >= 1 && g_station_last < g_music ? g_station_last : 1; }
-static int source_has(int s) { return s == 1 ? g_music > 1 : g_f[source_folder(s)].n > 0; }
-static int sources_count(void) { return source_has(0) + source_has(1) + source_has(2); }
-/* The folder of the next source that has entries; the present folder when there is no other. */
+static int g_want_folder;
+static char g_want_src[16];             /* with g_want_folder: the music source to stay in, "" for none */
+static const char *source_of(int k);
+static int music_first_of(const char *src) {
+    for (int k = 0; k < g_f[g_music].n; k++) if (!strcmp(source_of(k), src)) return k;
+    return -1;
+}
+static int wheel_src_has(int s) { return s == 0 ? g_f[0].n > 0 : s == 1 ? g_music > 1 : music_first_of(WHEEL_SRC[s]) >= 0; }
+static int sources_count(void) { int n = 0; for (int s = 0; s < 9; s++) n += wheel_src_has(s); return n; }
+/* What plays belongs to which of them. */
+static int wheel_src_now(void) {
+    if (g_fcur != g_music) return g_fcur ? 1 : 0;
+    const char *src = g_f[g_music].n ? source_of(g_f[g_music].pos) : "";
+    for (int s = 2; s < 9; s++) if (!strcmp(WHEEL_SRC[s], src)) return s;
+    return 2;
+}
+/* The name the wheel shows above the title: a station's own, else the source's. */
+static const char *wheel_src_name(void) {
+    static const char *const shown[9] = { "SoundCloud", "", "PS5", "USB", "Network", "Web folder", "DLNA", "Jellyfin", "Playlist" };
+    int s = wheel_src_now();
+    return s == 1 ? g_f[g_fcur].name : shown[s];
+}
+/* Asks for the next source that has entries (g_want_folder, g_want_src). Returns 0 when there is no other. */
 static int next_source(void) {
-    int s = source_of_folder(g_fcur);
-    if (s == 1) g_station_last = g_fcur;
-    for (int i = 1; i <= 2; i++) if (source_has((s + i) % 3)) return source_folder((s + i) % 3);
-    return g_fcur;
+    int now = wheel_src_now();
+    if (now == 1) g_station_last = g_fcur;
+    for (int i = 1; i < 9; i++) {
+        int s = (now + i) % 9;
+        if (!wheel_src_has(s)) continue;
+        g_want_folder = s == 0 ? 0 : s == 1 ? (g_station_last >= 1 && g_station_last < g_music && g_f[g_station_last].n ? g_station_last : 1) : g_music;
+        snprintf(g_want_src, sizeof g_want_src, "%s", s >= 2 ? WHEEL_SRC[s] : "");
+        return 1;
+    }
+    return 0;
 }   /* a station; the other folders hold tracks */
 
 // ---------------- the game: the ring the hook reads ----------------
@@ -800,8 +826,7 @@ static int poll_cmd(void) {
         if (ev == PAD_PAUSE) { g_paused = !g_paused; L("pad: %s", g_paused ? "pause" : "resume"); return C_NONE; }
         if (ev == PAD_NEXT) { L("pad: next"); return C_NEXT; }
         if (ev == PAD_PREV) { L("pad: previous"); return C_PREV; }
-        int k = next_source();                        /* L3: the next source that has entries */
-        if (k != g_fcur) { g_want_folder = k; L("pad: source %d (%s)", k, g_f[k].name); return C_FOLDER; }
+        if (next_source()) { L("pad: source %s", g_want_src[0] ? g_want_src : g_f[g_want_folder].name); return C_FOLDER; }   /* R3 */
     }
     while (r == C_NONE && g_ctl >= 0 && (n = recvfrom(g_ctl, c, sizeof c - 1, MSG_DONTWAIT, (struct sockaddr *)&from, &fl)) > 0) {
         c[n] = 0;
@@ -918,7 +943,7 @@ static int play(const char *entry, int live) {
     name_of(entry, name, sizeof name);
     snprintf(g_title, sizeof g_title, "%s", name);
     set_pic(name);
-    wheel_label(g_label, sizeof g_label, g_f[g_fcur].name, live ? "" : name);
+    wheel_label(g_label, sizeof g_label, wheel_src_name(), live ? "" : name);
     put_label();
     const char *key = strstr(url_of(entry), "api_key=");   /* a sign-in token stays out of the log */
     L("open %.*s", key ? (int)(key - url_of(entry)) : (int)strlen(url_of(entry)), url_of(entry));
@@ -972,7 +997,7 @@ static int play(const char *entry, int live) {
             if (t && t[0] && strcmp(t, shown)) {
                 snprintf(shown, sizeof shown, "%s", t);
                 snprintf(g_title, sizeof g_title, "%s", strcmp(t, name) ? t : name);
-                wheel_label(g_label, sizeof g_label, g_f[g_fcur].name, strcmp(t, name) ? t : "");
+                wheel_label(g_label, sizeof g_label, wheel_src_name(), strcmp(t, name) ? t : "");
                 put_label();
                 g_note_pending = 1;
             }
@@ -1137,7 +1162,17 @@ int main(void) {
         if (pv) { g_preview[0] = 0; if (c == C_NONE) continue; }   /* it ended or did not open: back to what played before */
         if (c == C_STOP) break;
         if (c == C_RELOAD) { load_list(); continue; }
-        if (c == C_FOLDER && g_want_folder >= 0) { g_fcur = g_want_folder; g_want_folder = -1; continue; }
+        if (c == C_FOLDER && g_want_folder >= 0) {
+            g_fcur = g_want_folder;
+            g_want_folder = -1;
+            if (g_fcur == g_music && g_want_src[0]) {   /* a music source: next and previous stay in it */
+                g_scope_kind = 5;
+                snprintf(g_scope_name, sizeof g_scope_name, "%s", g_want_src);
+                if (strcmp(source_of(g_f[g_music].pos), g_want_src)) g_f[g_music].pos = music_first_of(g_want_src);
+                g_want_src[0] = 0;
+            }
+            continue;
+        }
         if (c == C_PLAY && g_want_play >= 0) { f->pos = g_want_play; g_want_play = -1; continue; }
         if (!g_open_failed || c != C_NONE) fails = 0;
         if (c == C_NONE && f->n == 1) {             /* a station's stream ended or failed: the same station again, */
