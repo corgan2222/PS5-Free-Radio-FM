@@ -15,7 +15,8 @@
 // <data>/stations.txt).
 //
 //   L1 + R1 + right open / close    up / down an entry    left / right a page     L1 / R1 the other tab
-//   cross play    triangle (or square) pause / resume    L2 / R2 volume down / up    circle close
+//   cross play    triangle pause / resume    L2 / R2 volume down / up    circle close
+//   square: the web page's address and a QR code for it (square or circle: back to the list)
 //   up on the first row of a page: the tab row (left / right switch, down back to the list)
 //   /data/gta6-fm/radiomenu.log     one line per step
 //
@@ -37,6 +38,7 @@
 #include "stb_image.h"
 #include "../player/font_roboto.h"
 #include "../player/radio_version.h"
+#include "qr3.h"
 
 #define W 512
 #define H 1024
@@ -209,6 +211,7 @@ typedef struct {
     char now[200]; int paused, vol, volfoot, elapsed, dur;   /* vol: the one that counts now; volfoot: it is the on-foot one */
     char cats[16][48]; int ncat, cat;
     int onrow, tab;                                         /* the tab row has the keys; 0 = SoundCloud, 1 = stations */
+    int web; char addr[64];                                 /* the address panel is up; the web page's address */
     char names[ROWS][256]; int nnames, first, total, cur;   /* the page of the list that is loaded */
     char sub[ROWS][48];                                     /* a station's genre */
     int sel;                                                /* selected track, index in the list */
@@ -232,14 +235,15 @@ static void line(int x0, int y0, int x1, int y1, rgb c) {
         px(x, y, c, 255); px(x + 1, y, c, 255); px(x, y + 1, c, 255); px(x + 1, y + 1, c, 255);
     }
 }
-enum { K_CROSS, K_CIRCLE, K_TRIANGLE };
+enum { K_CROSS, K_CIRCLE, K_TRIANGLE, K_SQUARE };
 static void key_face(int kind, const char *what, int *x, int y) {
-    static const rgb col[3] = { { 124, 178, 232 }, { 255, 102, 102 }, { 64, 226, 160 } }, plate = { 62, 46, 98 };
+    static const rgb col[4] = { { 124, 178, 232 }, { 255, 102, 102 }, { 64, 226, 160 }, { 255, 105, 248 } }, plate = { 62, 46, 98 };
     int cx = *x + 14, cy = y + 14;
     rgb c = col[kind];
     rrect(*x, y, 28, 28, 14, plate, 255);
     if (kind == K_CROSS) { line(cx - 6, cy - 6, cx + 5, cy + 5, c); line(cx - 6, cy + 5, cx + 5, cy - 6, c); }
     if (kind == K_CIRCLE) { rrect(cx - 8, cy - 8, 16, 16, 8, c, 255); rrect(cx - 6, cy - 6, 12, 12, 6, plate, 255); }
+    if (kind == K_SQUARE) { rrect(cx - 7, cy - 7, 14, 14, 2, c, 255); rrect(cx - 5, cy - 5, 10, 10, 1, plate, 255); }
     if (kind == K_TRIANGLE) { line(cx - 1, cy - 8, cx - 8, cy + 5, c); line(cx - 1, cy - 8, cx + 6, cy + 5, c); line(cx - 8, cy + 5, cx + 6, cy + 5, c); }
     *x = text(what, *x + 34, y + 5, 17, INK, 255) + 14;
 }
@@ -247,6 +251,23 @@ static void key_name(const char *key, const char *what, int *x, int y) {
     static const rgb plate = { 214, 214, 226 };
     chip(key, *x, y, 16, plate, 255, NIGHT, x);
     *x = text(what, *x - 2, y + 5, 17, INK, 255) + 14;
+}
+
+/* The address panel: where the web page is, as text and as a QR code a phone's camera reads. */
+static void web_panel(void) {
+    static unsigned char m[QR3_SIZE][QR3_SIZE];
+    static const rgb white = { 255, 255, 255 }, black = { 0, 0, 0 };
+    const int cell = 10, side = (QR3_SIZE + 8) * cell, x0 = (W - side) / 2, y0 = 336;   /* four empty modules around */
+    const char *head = "Open the web page on your phone", *hint = "The phone must be in the same network as the PS5";
+    text(head, (W - (int)text_width(head, 22)) / 2, 286, 22, TEAL, 255);
+    rrect(x0, y0, side, side, 16, white, 255);
+    if (g_v.addr[0] && !qr3(g_v.addr, m))
+        for (int y = 0; y < QR3_SIZE; y++)
+            for (int x = 0; x < QR3_SIZE; x++)
+                if (m[y][x]) rrect(x0 + (x + 4) * cell, y0 + (y + 4) * cell, cell, cell, 0, black, 255);
+    const char *a = g_v.addr[0] ? g_v.addr : "No network address found";
+    text(a, (W - (int)text_width(a, 28)) / 2, y0 + side + 26, 28, INK, 255);
+    text(hint, (W - (int)text_width(hint, 16)) / 2, y0 + side + 70, 16, DIM, 255);
 }
 
 static void draw(void) {
@@ -287,6 +308,7 @@ static void draw(void) {
     snprintf(t, sizeof t, g_v.volfoot ? "Vol on foot %d" : "Vol %d", g_v.vol);
     text(t, W - 34 - (int)text_width(t, 17), 230, 17, DIM, 255);
 
+    if (g_v.web) web_panel(); else {
     /* categories */
     static const char *const tabs[2] = { "SoundCloud", "Stations" };
     x = 24;
@@ -311,8 +333,10 @@ static void draw(void) {
     if (!g_v.nnames) text(g_v.total ? "Loading..." : g_v.tab && g_v.ncat ? "No stations yet: add them on the web page" : "The radio player is not running",
                           34, LIST_Y + 20, 22, DIM, 255);
 
+    }
+
     /* footer */
-    if (g_v.total > 0) {                                    /* where in the list, beside the tabs */
+    if (g_v.total > 0 && !g_v.web) {                                    /* where in the list, beside the tabs */
         snprintf(t, sizeof t, "%d / %d", g_v.sel + 1, g_v.total);
         text(t, W - 28 - (int)text_width(t, 17), 284, 17, SUN, 255);
     }
@@ -325,7 +349,7 @@ static void draw(void) {
     x = 22;
     key_name("L2 R2", "Volume", &x, H - 42);
     key_name("< >", "Page", &x, H - 42);
-    key_name("L1+R1+>", "Menu", &x, H - 42);
+    key_face(K_SQUARE, "Phone", &x, H - 42);
 }
 
 // ---------------- tile order ----------------
@@ -369,6 +393,8 @@ int main(int argc, char **argv) {
     if (!g_v.nnames) { snprintf(g_v.names[0], 256, "Sven Gordon - Grooveable"); g_v.nnames = 1; }
     g_v.first = 0; g_v.total = 600; g_v.cur = 2; g_v.sel = 3;
     if (g_v.nnames > 2) snprintf(g_v.now, sizeof g_v.now, "%s", g_v.names[2]);
+    snprintf(g_v.addr, sizeof g_v.addr, "http://192.168.1.50:9180");
+    g_v.web = argc > 5;                                     /* any sixth argument: the address panel */
     if (argc > 4) {                                         /* any fifth argument: the stations tab */
         const char *genre[] = { "Info", "Synth", "" };
         g_v.tab = 1; g_v.cat = 2; g_v.total = 3; g_v.cur = 1; g_v.sel = 0; g_v.nnames = 3; g_v.dur = 0;
@@ -754,7 +780,20 @@ int main(void) {
         }
         if (want && !open) {                                 /* opens once the copy thread runs */
             if (thread_step()) {
-                open = 1; dirty = 1; g_v.onrow = 0;
+                open = 1; dirty = 1; g_v.onrow = 0; g_v.web = 0;
+                {   /* this PS5's address: what a socket towards the outside would send from; nothing is sent */
+                    struct sockaddr_in to, me;
+                    socklen_t ml = sizeof me;
+                    int s = socket(AF_INET, SOCK_DGRAM, 0);
+                    memset(&to, 0, sizeof to);
+                    to.sin_family = AF_INET; to.sin_port = htons(9); to.sin_addr.s_addr = htonl(0xC0000201u);   /* 192.0.2.1 */
+                    g_v.addr[0] = 0;
+                    if (s >= 0 && !connect(s, (struct sockaddr *)&to, sizeof to) && !getsockname(s, (struct sockaddr *)&me, &ml) && me.sin_addr.s_addr) {
+                        char ip[32];
+                        if (inet_ntop(AF_INET, &me.sin_addr, ip, sizeof ip)) snprintf(g_v.addr, sizeof g_v.addr, "http://%s:9180", ip);
+                    }
+                    if (s >= 0) close(s);
+                }
                 player("direct", NULL, 0);                  /* on foot: the player goes on through the PS5's own audio output */
                 refresh(1); g_v.tab = g_v.cat > 0; g_v.sel = 0;   /* the tab of what plays, its entry marked */
                 refresh(1); g_v.sel = g_v.cur > 0 ? g_v.cur : 0; refresh(1);
@@ -763,6 +802,10 @@ int main(void) {
             else if (g_thr < 0) want = 0;
         } else if (open) {
             char c[40];
+            if (g_v.web) {                                   /* the address panel: square or circle goes back, nothing else acts */
+                if (edge & (B_SQUARE | B_CIRCLE)) { g_v.web = 0; dirty = 1; }
+                edge = 0;
+            } else if (edge & B_SQUARE) { g_v.web = 1; dirty = 1; edge = 0; }
             if (edge & B_CIRCLE) { open = want = 0; dirty = 1; }
             if (edge & (B_L2 | B_R2)) {                      /* the volume that counts where the player stands */
                 char r[64];
@@ -794,7 +837,7 @@ int main(void) {
                 player(c, NULL, 0);
                 poll_at = 0;
             }
-            if (edge & (B_TRIANGLE | B_SQUARE)) { player(g_v.paused ? "resume" : "pause", NULL, 0); poll_at = 0; }
+            if (edge & B_TRIANGLE) { player(g_v.paused ? "resume" : "pause", NULL, 0); poll_at = 0; }
             if (dirty || now - poll_at > 1500) { poll_at = now; if (refresh(0)) dirty = 1; }
         }
 
