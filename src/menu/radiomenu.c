@@ -31,7 +31,7 @@
 //   in a grouped view cross opens a group and plays in it, circle goes back to the groups.
 //   /data/gta6-free-radio-fm/radiomenu.log     one line per step
 //
-// Host preview:  cc -DHOST -Isrc/third_party -Isrc/player -o menu src/menu/radiomenu.c -lm && ./menu <covers dir> out.ppm
+// Host preview:  make preview  (builds build/menu-preview), then  build/menu-preview <covers dir> out.ppm
 //   (prints a hash of the menu's tiles). The card alone:  ./menu toast <dir with sample-cover.png> <out dir>
 //   writes toast-track.ppm, toast-station.ppm, toast-long.ppm and toast-on-bg.ppm. The Music tab by groups:
 //   ./menu music <covers dir> <out dir>  writes music-albums.png (the groups) and music-album.png (one group open).
@@ -50,7 +50,7 @@
 #define STBI_NO_STDIO
 #define STB_IMAGE_STATIC
 #include "stb_image.h"
-#include "../player/font_roboto.h"
+#include "roboto_ttf.h"             /* build/, made by tools/embed.py from assets/Roboto-Medium.ttf */
 #include "../player/radio_version.h"
 #include "qr3.h"
 #include "../vip/vip_genres.h"
@@ -665,7 +665,7 @@ static int music_preview(const char *covers, const char *out) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 3 || !stbtt_InitFont(&g_font, g_font_roboto, 0)) return 2;
+    if (argc < 3 || !stbtt_InitFont(&g_font, g_roboto_ttf, 0)) return 2;
     if (!strcmp(argv[1], "toast")) return argc < 4 ? 2 : toast_preview(argv[2], argv[3]);
     if (!strcmp(argv[1], "music")) return argc < 4 ? 2 : music_preview(argv[2], argv[3]);
     snprintf(g_covers, sizeof g_covers, "%s", argv[1]);
@@ -1270,7 +1270,7 @@ static int toast_step(uint64_t now, uint8_t *pic, struct mvfg_bridge *b, uint64_
 
 int main(void) {
     g_log = fopen(RADIO_DATA "/radiomenu.log", "w");
-    if (!stbtt_InitFont(&g_font, g_font_roboto, 0)) { say("font failed"); return 1; }
+    if (!stbtt_InitFont(&g_font, g_roboto_ttf, 0)) { say("font failed"); return 1; }
     tile_init();
     static uint8_t pic[MVFG_BUF_BYTES];
     struct mvfg_bridge b;
