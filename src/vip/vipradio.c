@@ -57,11 +57,10 @@
 #include <unistd.h>
 #include <ps5/kernel.h>
 #include <ps5/mdbg.h>
-#define DR_MP3_IMPLEMENTATION
-#include "../third_party/dr_mp3.h"
-#include "../player/resample.h"
+#include "../player/resampler.h"
 #include "../player/soundcloud.h"
-#include "../player/stream.h"
+#include "../player/audio_stream.h"
+#include "../player/mvfg_bridge.h"
 #include "../player/radio_version.h"
 #include "../player/web.h"
 #include "vip_dir.h"
@@ -832,7 +831,7 @@ static int deliver(const int16_t *out, int k, int live) {
 
 static int play(const char *entry, int live) {
     unsigned rate = 0, ch = 0;
-    char stitle[256] = "", name[256];
+    char name[256];
     name_of(entry, name, sizeof name);
     snprintf(g_title, sizeof g_title, "%s", name);
     set_pic(name);
@@ -842,16 +841,16 @@ static int play(const char *entry, int live) {
     L("open %.*s", key ? (int)(key - url_of(entry)) : (int)strlen(url_of(entry)), url_of(entry));
     g_played = 0;
     g_dur_s = 0;
-    vr_stream *s = vr_stream_open(url_of(entry), &rate, &ch, stitle, sizeof stitle);
+    as_stream *s = as_open(url_of(entry), &rate, &ch);
     g_open_failed = !s;
     if (!s) {
-        L("cannot open: %s", vr_stream_error());
+        L("cannot open: %s", as_error());
         static int fails;
         static double asked;
         if (++fails >= 2 && now_s() - asked > 60) {   /* is it this address, or the internet? One plain request tells */
             static char b[600];
             asked = now_s();
-            long st = vr_http_get("https://1.1.1.1/cdn-cgi/trace", b, sizeof b);
+            long st = http_get("https://1.1.1.1/cdn-cgi/trace", b, sizeof b);
             g_offline = st != 200;
             if (g_offline) L("net: no internet access (the probe answered %ld)", st);
             fails = 0;
@@ -859,9 +858,9 @@ static int play(const char *entry, int live) {
         for (int i = 0; i < 30; i++) { int c = poll_cmd(); if (c) return c; usleep(100000); }   /* not a busy loop on a dead address */
         return C_NONE;
     }
-    rs_t rs;
-    if (rs_open(&rs, rate, CHUNK)) { L("cannot resample %u Hz", rate); vr_stream_close(s); return C_NONE; }
-    g_dur_s = live ? 0 : (int)(vr_stream_duration_ms(s) / 1000);
+    struct resampler rs;
+    if (resampler_open(&rs, rate)) { L("cannot resample %u Hz", rate); as_close(s); return C_NONE; }
+    g_dur_s = live ? 0 : (int)(as_length_ms(s) / 1000);
     if (!live && !g_dur_s) g_dur_s = secs_of(entry);   /* a server's stream that sends no length: the length it listed */
     L("playing %s (%u Hz, %u ch, %d s)", name, rate, ch, g_dur_s);
     g_offline = 0;
@@ -872,16 +871,16 @@ static int play(const char *entry, int live) {
     int k = 0, end = 0, cmd = C_NONE;
     ri_flush();
     while (!end && !cmd) {
-        long got = vr_stream_read(s, in, CHUNK);
-        if (got > 0) rs_push(&rs, in, got, ch); else { rs_flush(&rs); end = 1; }
-        for (int n; !cmd && (n = rs_pull(&rs, outf + 2 * k, PKT - k)) > 0;) {
+        long got = as_read(s, in, CHUNK);
+        if (got > 0) resampler_write(&rs, in, (size_t)got, ch); else { resampler_finish(&rs); end = 1; }
+        for (int n; !cmd && (n = (int)resampler_read(&rs, outf + 2 * k, PKT - k)) > 0;) {
             if ((k += n) < PKT) continue;
             for (int j = 0; j < PKT * 2; j++) { float v = outf[j]; out[j] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
             cmd = deliver(out, PKT, live);
             k = 0;
         }
         if (live) {                               /* a station: the song its stream names */
-            const char *t = vr_stream_title(s);
+            const char *t = as_title(s);
             if (t && t[0] && strcmp(t, shown)) {
                 snprintf(shown, sizeof shown, "%s", t);
                 snprintf(g_title, sizeof g_title, "%s", strcmp(t, name) ? t : name);
@@ -891,8 +890,8 @@ static int play(const char *entry, int live) {
             }
         }
     }
-    rs_close(&rs);
-    vr_stream_close(s);
+    resampler_close(&rs);
+    as_close(s);
     return cmd;                                   /* C_NONE: it ended by itself */
 }
 
@@ -906,8 +905,8 @@ static int fetch_icon(const char *station, const char *url) {
     if (!station[0] || strlen(station) > 120 || station[0] == '.') return -1;
     file_name(name, sizeof name, station);
     if (strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) return -1;
-    long st = vr_http_fetch(&keep, url, buf, sizeof buf, &len);
-    vr_http_done(&keep);
+    long st = http_fetch(&keep, url, buf, sizeof buf, &len);
+    http_keep_close(&keep);
     const unsigned char *b = (const unsigned char *)buf;
     int png = len > 8 && !memcmp(b, "\x89PNG", 4), jpg = len > 3 && b[0] == 0xFF && b[1] == 0xD8;
     if (st != 200 || (!png && !jpg)) { L("icon for %s: not stored (status %ld, %zu bytes, %s)", name, st, len, png || jpg ? "ok" : "neither PNG nor JPEG"); return -1; }
@@ -924,9 +923,9 @@ static int fetch_icon(const char *station, const char *url) {
 /* For the web page: does this address play? Opens it beside what is playing and closes it again. */
 static int check_station(const char *url, char *why, size_t cap) {
     unsigned rate = 0, ch = 0;
-    vr_stream *s = vr_stream_open(url, &rate, &ch, NULL, 0);
-    if (!s) { snprintf(why, cap, "%s", vr_stream_error()); L("check %s: %s", url, why); return -1; }
-    vr_stream_close(s);
+    as_stream *s = as_open(url, &rate, &ch);
+    if (!s) { snprintf(why, cap, "%s", as_error()); L("check %s: %s", url, why); return -1; }
+    as_close(s);
     return 0;
 }
 
@@ -978,12 +977,12 @@ static void *sync_thread(void *arg) {
 int main(void) {
     mkdir(DATA, 0777);
     mkdir(DATA "/music", 0755);
-    netfs_http_get = vr_http_get;
-    netfs_http_bytes = vr_http_bytes;
-    netfs_http_req = vr_http_req;
+    netfs_http_get = http_get;
+    netfs_http_bytes = http_head_bytes;
+    netfs_http_req = http_request;
     netfs_art_store = vip_pic_store;
     netfs_init(DATA);
-    mkdir("/data/gta6-fm", 0777);                 /* ps5-mvfg builds its fm_bridge only when this folder exists */
+    mkdir(MVFG_RADIO_DIR, 0777);                  /* the frame-generation mod sets up its block only when this exists */
     struct sockaddr_in a;
     memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;

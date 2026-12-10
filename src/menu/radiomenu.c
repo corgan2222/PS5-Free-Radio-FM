@@ -1,4 +1,5 @@
-// radiomenu: the radio's in-game menu, drawn into the picture of a frame-generation mod through its fm_bridge.
+// radiomenu: the radio's in-game menu, drawn into the picture of a frame-generation mod through the block the mod
+// shares with the radio (src/player/mvfg_bridge.h).
 //
 // The mod (ps5-mvfg with the bridge, see its native/m3b3/fmradio.inc) keeps a block in the game's memory with two
 // picture buffers and the pad's buttons. This payload draws a 512 x 1024 picture (premultiplied RGBA8, in the display
@@ -13,7 +14,7 @@
 // While the menu is closed, the payload asks the player once a second what plays. When a title starts that is heard
 // and differs from the last one shown, a small card (TOAST_*: 4 x 1 tiles at the top centre) shows it for seven
 // seconds, fades out in three steps, and the layer is switched off as when the menu closes. The card leaves the game
-// all its buttons (fm_menu_open 0); opening the menu takes the layer over at once.
+// all its buttons (menu_open 0); opening the menu takes the layer over at once.
 //
 // The menu talks to the radio player over its control port (UDP 127.0.0.1:9181): status, time, cats, list F <first>,
 // goto F N, cat N, pause, resume, and for the third tab find, found, add, added, try. Three tabs: the SoundCloud tracks (pictures from <data>/covers/<name>.jpg, as the
@@ -30,7 +31,7 @@
 //   in a grouped view cross opens a group and plays in it, circle goes back to the groups.
 //   /data/gta6-free-radio-fm/radiomenu.log     one line per step
 //
-// Host preview:  cc -DHOST -Isrc/third_party -Isrc/player -o menu src/menu/radiomenu.c -lm && ./menu <covers dir> out.ppm
+// Host preview:  make preview  (builds build/menu-preview), then  build/menu-preview <covers dir> out.ppm
 //   (prints a hash of the menu's tiles). The card alone:  ./menu toast <dir with sample-cover.png> <out dir>
 //   writes toast-track.ppm, toast-station.ppm, toast-long.ppm and toast-on-bg.ppm. The Music tab by groups:
 //   ./menu music <covers dir> <out dir>  writes music-albums.png (the groups) and music-album.png (one group open).
@@ -49,7 +50,7 @@
 #define STBI_NO_STDIO
 #define STB_IMAGE_STATIC
 #include "stb_image.h"
-#include "../player/font_roboto.h"
+#include "roboto_ttf.h"             /* build/, made by tools/embed.py from assets/Roboto-Medium.ttf */
 #include "../player/radio_version.h"
 #include "qr3.h"
 #include "../vip/vip_genres.h"
@@ -664,7 +665,7 @@ static int music_preview(const char *covers, const char *out) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 3 || !stbtt_InitFont(&g_font, g_font_roboto, 0)) return 2;
+    if (argc < 3 || !stbtt_InitFont(&g_font, g_roboto_ttf, 0)) return 2;
     if (!strcmp(argv[1], "toast")) return argc < 4 ? 2 : toast_preview(argv[2], argv[3]);
     if (!strcmp(argv[1], "music")) return argc < 4 ? 2 : music_preview(argv[2], argv[3]);
     snprintf(g_covers, sizeof g_covers, "%s", argv[1]);
@@ -735,7 +736,7 @@ int main(int argc, char **argv) {
 #include <unistd.h>
 #include <ps5/kernel.h>
 #include <ps5/mdbg.h>
-#include "../player/fm_bridge.h"
+#include "../player/mvfg_bridge.h"
 #include "rm_block.h"
 #include "rm_cave.h"
 
@@ -756,7 +757,7 @@ int main(int argc, char **argv) {
 #define B_SQUARE 0x8000u
 #define TX0 25u   /* the panel's first tile column of 30: right edge, one tile free */
 #define TY0 4u    /* and its first tile row of 17 */
-_Static_assert(W * H * 5 == FM_BUF_BYTES && W * H * 4 == FM_COL_BYTES, "the picture fills one buffer of the bridge");
+_Static_assert(W * H * 5 == MVFG_BUF_BYTES && W * H * 4 == MVFG_COL_BYTES, "the picture fills one buffer of the bridge");
 static const char *const MKINDS[6] = { "", "folder", "artist", "album", "genre", "playlist" };   /* by MVIEWS */
 
 static pid_t g_pid = -1;
@@ -1082,7 +1083,7 @@ static int thread_step(void) {
     if (g_thr < 0 || now < g_thr_retry || !rd(RB, &g_rb, sizeof g_rb)) return 0;
     if (g_rb.magic == RB_MAGIC && g_rb.stage && g_rb.size) {       /* it runs, perhaps started by an earlier copy of this payload */
         site_back();
-        if (g_rb.size < FM_BUF_BYTES) THR_OFF("thread: only %llu bytes of staging, the menu needs %u: menu off", (unsigned long long)g_rb.size, (unsigned)FM_BUF_BYTES);
+        if (g_rb.size < MVFG_BUF_BYTES) THR_OFF("thread: only %llu bytes of staging, the menu needs %u: menu off", (unsigned long long)g_rb.size, (unsigned)MVFG_BUF_BYTES);
         g_thr = 2;
         say("thread: runs, staging %llx (%llu bytes)", (unsigned long long)g_rb.stage, (unsigned long long)g_rb.size);
         return 1;
@@ -1173,20 +1174,20 @@ static int stage_copy(const uint8_t *src, size_t len, uint64_t dst) {
 }
 
 /* A tw x th tile picture into the buffer that is not shown, then the bridge points at it. `pic`: colours from 0,
-   alpha from FM_COL_BYTES, as in the bridge's buffers. A full-size picture goes in one copy, a smaller one in two:
+   alpha from MVFG_COL_BYTES, as in the bridge's buffers. A full-size picture goes in one copy, a smaller one in two:
    its colours, then its alpha. menu_open: 1 keeps the game's buttons from it. */
 static int show(const uint8_t *pic, uint32_t tx0, uint32_t ty0, uint32_t tw, uint32_t th, uint32_t menu_open,
-                struct fm_bridge *b, uint64_t bridge, uint64_t *seq) {
+                struct mvfg_bridge *b, uint64_t bridge, uint64_t *seq) {
     size_t texels = (size_t)tw * th * TILE_TEXELS, cb = texels * 4;
-    int back = b->fm_col_va == b->buf_va[0] ? 1 : 0;
-    if (cb == FM_COL_BYTES ? !stage_copy(pic, FM_BUF_BYTES, b->buf_va[back])
-                           : !stage_copy(pic, cb, b->buf_va[back]) || !stage_copy(pic + FM_COL_BYTES, texels, b->buf_va[back] + FM_COL_BYTES))
+    int back = b->col_va == b->buf_va[0] ? 1 : 0;
+    if (cb == MVFG_COL_BYTES ? !stage_copy(pic, MVFG_BUF_BYTES, b->buf_va[back])
+                           : !stage_copy(pic, cb, b->buf_va[back]) || !stage_copy(pic + MVFG_COL_BYTES, texels, b->buf_va[back] + MVFG_COL_BYTES))
         return 0;
-    b->fm_tx0 = tx0; b->fm_ty0 = ty0; b->fm_tw = tw; b->fm_th = th;
-    b->fm_col_va = b->buf_va[back]; b->fm_alpha_va = b->buf_va[back] + FM_COL_BYTES;
-    b->fm_alpha = 1.0f; b->fm_hdr = 0; b->fm_active = 1; b->fm_menu_open = menu_open; b->fm_magic = FM_LAYER_MAGIC; b->fm_seq = ++*seq;
-    size_t from = __builtin_offsetof(struct fm_bridge, fm_magic);
-    if (!wr(bridge + from, &b->fm_magic, sizeof *b - from)) { say("picture: bridge write failed"); return 0; }
+    b->tile_x = tx0; b->tile_y = ty0; b->tiles_w = tw; b->tiles_h = th;
+    b->col_va = b->buf_va[back]; b->alpha_va = b->buf_va[back] + MVFG_COL_BYTES;
+    b->alpha = 1.0f; b->hdr = 0; b->active = 1; b->menu_open = menu_open; b->layer_magic = MVFG_LAYER_MAGIC; b->seq = ++*seq;
+    size_t from = __builtin_offsetof(struct mvfg_bridge, layer_magic);
+    if (!wr(bridge + from, &b->layer_magic, sizeof *b - from)) { say("picture: bridge write failed"); return 0; }
     return 1;
 }
 
@@ -1238,18 +1239,18 @@ static void toast_poll(uint64_t now) {
 }
 
 /* The card at strength f (255 full) on screen. Premultiplied colours: every byte, alpha too, scales alike. */
-static int toast_show(unsigned f, uint8_t *pic, struct fm_bridge *b, uint64_t bridge, uint64_t *seq) {
+static int toast_show(unsigned f, uint8_t *pic, struct mvfg_bridge *b, uint64_t bridge, uint64_t *seq) {
     draw_toast(g_t.title, g_t.source, g_t.dir, g_t.name);
-    to_tiles((uint32_t *)pic, pic + FM_COL_BYTES, TOAST_W, TOAST_H);
+    to_tiles((uint32_t *)pic, pic + MVFG_COL_BYTES, TOAST_W, TOAST_H);
     for (size_t i = 0; f < 255 && i < (size_t)TOAST_W * TOAST_H * 5; i++) {
-        uint8_t *p = i < (size_t)TOAST_W * TOAST_H * 4 ? pic + i : pic + FM_COL_BYTES + (i - (size_t)TOAST_W * TOAST_H * 4);
+        uint8_t *p = i < (size_t)TOAST_W * TOAST_H * 4 ? pic + i : pic + MVFG_COL_BYTES + (i - (size_t)TOAST_W * TOAST_H * 4);
         *p = (uint8_t)((*p * f + 127) / 255);
     }
     return show(pic, TOAST_TX0, TOAST_TY0, TOAST_W / 128, TOAST_H / 128, 0, b, bridge, seq);
 }
 
 /* One pass while the menu is closed. Returns 1 when the layer must be switched off. */
-static int toast_step(uint64_t now, uint8_t *pic, struct fm_bridge *b, uint64_t bridge, uint64_t *seq) {
+static int toast_step(uint64_t now, uint8_t *pic, struct mvfg_bridge *b, uint64_t bridge, uint64_t *seq) {
     if (now >= g_t.poll_at) toast_poll(now);
     if (g_t.pending && g_thr < 0) g_t.pending = 0;          /* no copy thread in this game: no card */
     if (g_t.pending && thread_step()) {
@@ -1269,11 +1270,11 @@ static int toast_step(uint64_t now, uint8_t *pic, struct fm_bridge *b, uint64_t 
 
 int main(void) {
     g_log = fopen(RADIO_DATA "/radiomenu.log", "w");
-    if (!stbtt_InitFont(&g_font, g_font_roboto, 0)) { say("font failed"); return 1; }
+    if (!stbtt_InitFont(&g_font, g_roboto_ttf, 0)) { say("font failed"); return 1; }
     tile_init();
-    static uint8_t pic[FM_BUF_BYTES];
-    struct fm_bridge b;
-    uint64_t bridge = BASE + FM_BRIDGE_OFF, seq = 0, pid_at = 0, drawn_at = 0, poll_at = 0;
+    static uint8_t pic[MVFG_BUF_BYTES];
+    struct mvfg_bridge b;
+    uint64_t bridge = BASE + MVFG_BRIDGE_OFF, seq = 0, pid_at = 0, drawn_at = 0, poll_at = 0;
     uint32_t prev = 0;
     int open = 0, want = 0, have = 0, dirty = 0, fails = 0, repeat_at = 0, told = 0;
     { FILE *o = fopen(RADIO_DATA "/menu.pid", "w"); if (o) { fprintf(o, "%ld\n", (long)getpid()); fclose(o); } }
@@ -1292,10 +1293,10 @@ int main(void) {
         /* Without ps5-mvfg, or with a version whose bridge is not exactly the one this menu was built for, nothing is
            written and no key opens the menu: the keys themselves come through the bridge. */
         memset(&b, 0, sizeof b);
-        int fits = g_pid > 0 && rd(bridge, &b, sizeof b) && b.magic == FM_BRIDGE_MAGIC && b.buf_va[0] && b.buf_va[1] && b.buf_bytes == FM_BUF_BYTES;
+        int fits = g_pid > 0 && rd(bridge, &b, sizeof b) && b.magic == MVFG_BRIDGE_MAGIC && b.buf_va[0] && b.buf_va[1] && b.buf_bytes == MVFG_BUF_BYTES;
         if (fits) {                                          /* two buffers that do not overlap */
             uint64_t apart = b.buf_va[0] > b.buf_va[1] ? b.buf_va[0] - b.buf_va[1] : b.buf_va[1] - b.buf_va[0];
-            fits = apart >= FM_BUF_BYTES;
+            fits = apart >= MVFG_BUF_BYTES;
         }
         if (!fits) {
             if (have) say("bridge gone");
@@ -1305,7 +1306,7 @@ int main(void) {
             usleep(500000);
             continue;
         }
-        if (!have) { have = 1; seq = b.fm_seq; say("bridge found (buffers %llx, %llx)", (unsigned long long)b.buf_va[0], (unsigned long long)b.buf_va[1]); }
+        if (!have) { have = 1; seq = b.seq; say("bridge found (buffers %llx, %llx)", (unsigned long long)b.buf_va[0], (unsigned long long)b.buf_va[1]); }
 
         /* pad */
         uint32_t btn = b.pad_buttons, edge = btn & ~prev;
@@ -1314,7 +1315,7 @@ int main(void) {
         if (btn & (B_L1 | B_R1)) edge &= ~B_RIGHT;           /* part of the combo, not a page step */
         if (btn & (B_UP | B_DOWN)) { if (edge & (B_UP | B_DOWN)) repeat_at = (int)(now + 350); else if ((int)now > repeat_at) { edge |= btn & (B_UP | B_DOWN); repeat_at = (int)(now + 90); } }
         prev = btn;
-        if (combo && !was && !b.mvfg_menu_open) {
+        if (combo && !was && !b.mod_menu_open) {
             want = !(want || open);
             say(want ? "asked to open" : "close");
             if (!want && open) { open = 0; dirty = 1; }
@@ -1484,19 +1485,19 @@ int main(void) {
         /* picture */
         if (open && dirty) {
             draw();
-            to_tiles((uint32_t *)pic, pic + FM_COL_BYTES, W, H);
+            to_tiles((uint32_t *)pic, pic + MVFG_COL_BYTES, W, H);
             if (show(pic, TX0, TY0, W / 128, H / 128, 1, &b, bridge, &seq)) { drawn_at = now; fails = 0; }
             else if (++fails >= 3) { say("three pictures failed: menu closed"); open = want = 0; fails = 0; continue; }   /* dirty stays: the close below */
             dirty = 0;
         } else if (open && now - drawn_at > 300) {           /* still here: the mod gives the pad back after a second of silence */
-            b.fm_seq = ++seq;
-            wr(bridge + __builtin_offsetof(struct fm_bridge, fm_seq), &b.fm_seq, 8);
+            b.seq = ++seq;
+            wr(bridge + __builtin_offsetof(struct mvfg_bridge, seq), &b.seq, 8);
             drawn_at = now;
         } else if (!open && dirty) {
-            uint32_t off[2] = { 0, 0 };                      /* fm_active, fm_menu_open */
-            wr(bridge + __builtin_offsetof(struct fm_bridge, fm_active), off, 8);
-            b.fm_seq = ++seq;
-            wr(bridge + __builtin_offsetof(struct fm_bridge, fm_seq), &b.fm_seq, 8);
+            uint32_t off[2] = { 0, 0 };                      /* active, menu_open */
+            wr(bridge + __builtin_offsetof(struct mvfg_bridge, active), off, 8);
+            b.seq = ++seq;
+            wr(bridge + __builtin_offsetof(struct mvfg_bridge, seq), &b.seq, 8);
             dirty = 0;
         }
         usleep(open ? 16000 : 50000);

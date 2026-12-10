@@ -1,0 +1,9 @@
+Roboto-Medium.ttf
+
+Font: Roboto Medium, version 2.138
+Copyright 2011 Google Inc. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0. The full licence text is at
+https://www.apache.org/licenses/LICENSE-2.0
+
+The file is unchanged. The menu payload embeds it at build time (tools/embed.py).

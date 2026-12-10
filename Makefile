@@ -1,0 +1,112 @@
+# The radio's two PS5 payloads and its host tests.
+#
+#   make            both payloads (needs PS5_PAYLOAD_SDK)
+#   make test       the host tests (clang or cc, python3, objdump)
+#   make preview    the menu's host preview: build/menu-preview <covers dir> out.ppm
+#   make clean
+#
+# The generated cave headers (src/menu/rm_cave.h, src/vip/*_cave.h) are checked in; their scripts sit beside the caves.
+
+SDK     ?= $(PS5_PAYLOAD_SDK)
+CC      := $(SDK)/bin/prospero-clang
+CFLAGS  := -target x86_64-sie-ps5 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
+HOSTCC  ?= $(shell command -v clang 2>/dev/null || echo cc)
+HOSTCFLAGS := -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -fsanitize=address,undefined
+PYTHON  ?= python3
+
+PLAYER  := gta6-free-radio-fm-player.elf
+MENU    := gta6-free-radio-fm-menu.elf
+FONT_H  := build/roboto_ttf.h
+
+.PHONY: all test preview clean
+all: $(PLAYER) $(MENU)
+
+# libcurl with mbedTLS from the SDK; the CA roots come from src/player/cacert_pem.h
+NET_LIBS := -I$(SDK)/target/include $(SDK)/target/lib/libcurl.a $(SDK)/target/lib/libmbedtls.a \
+            $(SDK)/target/lib/libmbedx509.a $(SDK)/target/lib/libmbedcrypto.a -lSceNet
+
+# FAAD2 (GPL-2.0-or-later) decodes SoundCloud's AAC streams
+FAAD_DIR   := src/third_party/faad2
+FAAD_SRCS  := $(wildcard $(FAAD_DIR)/libfaad/*.c)
+FAAD_FLAGS := -w -DHAVE_INTTYPES_H=1 -DHAVE_MEMCPY=1 -DHAVE_STRING_H=1 -DHAVE_STRINGS_H=1 -DHAVE_LRINTF=1 \
+              -DPACKAGE_VERSION='"2.11.4"' -I$(FAAD_DIR)/include -I$(FAAD_DIR)/libfaad
+
+# libsmb2 (LGPL-2.1) for music on SMB shares, built once into objects
+SMB_DIR  := src/third_party/libsmb2
+SMB_INC  := -I$(SMB_DIR)/include -I$(SMB_DIR)/include/smb2
+SMB_SRCS := $(wildcard $(SMB_DIR)/lib/*.c)
+build/smb2/.done: $(SMB_SRCS) $(SMB_DIR)/config.h
+	mkdir -p build/smb2 && cd build/smb2 && $(CC) -target x86_64-sie-ps5 -O2 -w -DHAVE_CONFIG_H -I../../$(SMB_DIR) \
+		-I../../$(SMB_DIR)/include -I../../$(SMB_DIR)/include/smb2 -I../../$(SMB_DIR)/lib -c $(addprefix ../../,$(SMB_SRCS)) && touch .done
+
+PLAYER_SRCS := src/vip/vipradio.c src/vip/vip_game.c src/vip/vip_pad.c src/vip/vip_icon.c src/vip/vip_pic.c \
+               src/vip/vip_out.c src/vip/vip_dir.c src/player/audio_stream.c src/player/as_core.c \
+               src/player/resampler.c src/player/soundcloud.c src/player/hls_aac.c src/player/web.c \
+               src/player/netfs.c src/player/jellyfin.c src/player/dlna.c
+PLAYER_DEPS := $(wildcard src/player/*.h src/vip/*.h)
+
+$(PLAYER): build/smb2/.done $(PLAYER_SRCS) $(PLAYER_DEPS)
+	$(CC) $(CFLAGS) -Isrc/player -Isrc/third_party $(SMB_INC) -o $@ $(PLAYER_SRCS) build/smb2/*.o \
+		$(FAAD_FLAGS) $(FAAD_SRCS) $(NET_LIBS) -lkernel_sys -lpthread -lkernel
+
+$(FONT_H): assets/Roboto-Medium.ttf tools/embed.py
+	$(PYTHON) tools/embed.py $< $@ g_roboto_ttf
+
+MENU_DEPS := src/menu/qr3.h src/menu/rm_block.h src/menu/rm_cave.h src/vip/vip_genres.h src/player/radio_version.h \
+             src/player/mvfg_bridge.h $(FONT_H)
+
+$(MENU): src/menu/radiomenu.c $(MENU_DEPS)
+	$(CC) $(CFLAGS) -Isrc/third_party -Ibuild -o $@ src/menu/radiomenu.c -lkernel_sys -lkernel
+
+preview: build/menu-preview
+build/menu-preview: src/menu/radiomenu.c $(MENU_DEPS)
+	$(HOSTCC) -DHOST -O1 -Isrc/third_party -Isrc/player -Ibuild -o $@ src/menu/radiomenu.c -lm
+
+# ---- host tests ----
+
+T := build/test
+
+build/host-smb2/.done: $(SMB_SRCS) $(SMB_DIR)/config.h
+	mkdir -p build/host-smb2 && cd build/host-smb2 && $(HOSTCC) -O1 -w -DHAVE_CONFIG_H -I../../$(SMB_DIR) \
+		-I../../$(SMB_DIR)/include -I../../$(SMB_DIR)/include/smb2 -I../../$(SMB_DIR)/lib -c $(addprefix ../../,$(SMB_SRCS)) && touch .done
+
+TESTS := audio_stream resampler jsmin m3u music shuffle qr3 vip_dir vip_label vip_pic web netfs
+
+$(T)/audio_stream: tests/audio_stream_test.c src/player/as_core.c src/player/as_core.h
+	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ tests/audio_stream_test.c src/player/as_core.c -lpthread
+$(T)/resampler: tests/resampler_test.c src/player/resampler.c src/player/resampler.h
+	$(HOSTCC) $(HOSTCFLAGS) -O2 -Isrc/player -o $@ tests/resampler_test.c src/player/resampler.c -lm
+$(T)/jsmin $(T)/m3u $(T)/music $(T)/shuffle: $(T)/%: tests/%_test.c $(wildcard src/player/*.h)
+	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ $<
+$(T)/qr3: tests/qr3_test.c src/menu/qr3.h
+	$(HOSTCC) $(HOSTCFLAGS) -Isrc/menu -o $@ $<
+$(T)/vip_dir: tests/vip_dir_test.c src/vip/vip_dir.c src/vip/vip_dir.h
+	$(HOSTCC) $(HOSTCFLAGS) -DVIP_DIR_NO_NET -Isrc/vip -o $@ tests/vip_dir_test.c src/vip/vip_dir.c
+$(T)/vip_label: tests/vip_label_test.c src/vip/vip_label.h
+	$(HOSTCC) $(HOSTCFLAGS) -Isrc/vip -o $@ $<
+$(T)/vip_pic: tests/vip_pic_test.c src/vip/vip_pic.c src/vip/vip_pic.h
+	$(HOSTCC) $(HOSTCFLAGS) -Isrc/vip -o $@ tests/vip_pic_test.c src/vip/vip_pic.c
+$(T)/web: tests/web_test.c tests/sc_stub.c src/player/web.c src/player/web.h
+	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ tests/web_test.c src/player/web.c tests/sc_stub.c -lpthread
+$(T)/netfs: build/host-smb2/.done tests/netfs_test.c src/player/netfs.c src/player/jellyfin.c src/player/dlna.c
+	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player $(SMB_INC) -o $@ tests/netfs_test.c src/player/netfs.c src/player/jellyfin.c \
+		src/player/dlna.c build/host-smb2/*.o -lpthread
+
+$(addprefix $(T)/,$(TESTS)): | $(T)
+$(T):
+	mkdir -p $@
+
+test: $(addprefix $(T)/,$(TESTS)) build/menu-preview
+	@set -e; for t in audio_stream resampler jsmin m3u music shuffle vip_dir vip_label vip_pic netfs; do \
+		echo "== $$t"; ./$(T)/$$t > $(T)/$$t.log 2>&1 || { cat $(T)/$$t.log; exit 1; }; tail -n 1 $(T)/$$t.log; done
+	@echo "== web"; d=$$(mktemp -d); ./$(T)/web $$d > $(T)/web.log 2>&1 || { cat $(T)/web.log; exit 1; }; rm -rf $$d; tail -n 1 $(T)/web.log
+	@echo "== qr3"; if $(PYTHON) -c "import qrcode" 2>/dev/null; then $(PYTHON) tests/qr3_check.py $(T)/qr3; \
+		else ./$(T)/qr3 http://192.0.2.1:9180 > /dev/null && echo "built and ran; the comparison needs the qrcode package"; fi
+	@set -e; for c in icon_cave out_cave rm_cave; do echo "== $$c"; \
+		$(PYTHON) tests/$${c}_check.py > $(T)/$$c.log 2>&1 || { cat $(T)/$$c.log; exit 1; }; tail -n 1 $(T)/$$c.log; done
+	@echo "== menu preview"; d=$$(mktemp -d); ./build/menu-preview $$d $(T)/menu.ppm; rm -rf $$d
+	@echo "== foreign code"; if git rev-parse --git-dir > /dev/null 2>&1; then $(PYTHON) tools/check_no_foreign.py; \
+		else echo "skipped: no usable git repository here"; fi
+
+clean:
+	rm -rf build $(PLAYER) $(MENU)

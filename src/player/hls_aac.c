@@ -11,7 +11,7 @@
 #include <unistd.h>
 #include <neaacdec.h>
 #include "hls_aac.h"
-#include "stream.h"
+#include "audio_stream.h"
 
 #define LIST_MAX (8u << 20)
 #define SEG_MAX (8u << 20)
@@ -136,7 +136,7 @@ static void *hls_thread(void *arg) {
     const uint8_t *asc;
     unsigned long rate = 0;
     unsigned char ch = 0;
-    if (!h->map || vr_http_fetch(&h->http, h->map, (char *)h->buf, SEG_MAX, &n) != 200) goto out;
+    if (!h->map || http_fetch(&h->http, h->map, (char *)h->buf, SEG_MAX, &n) != 200) goto out;
     size_t alen = fmp4_asc(h->buf, n, &asc);
     if (!alen || NeAACDecInit2(h->dec, (unsigned char *)asc, (unsigned long)alen, &rate, &ch) < 0 || !rate || !ch) goto out;
     h->rate = (unsigned)rate;
@@ -144,8 +144,8 @@ static void *hls_thread(void *arg) {
     if (!(h->ring = malloc((size_t)RING_FRAMES * h->ch * sizeof(int16_t)))) goto out;
     h->ready = 1;
     for (int i = 0; i < h->nseg && h->alive; i++) {
-        long st = vr_http_fetch(&h->http, h->seg[i], (char *)h->buf, SEG_MAX, &n);
-        if (st != 200) st = vr_http_fetch(&h->http, h->seg[i], (char *)h->buf, SEG_MAX, &n);   /* once more */
+        long st = http_fetch(&h->http, h->seg[i], (char *)h->buf, SEG_MAX, &n);
+        if (st != 200) st = http_fetch(&h->http, h->seg[i], (char *)h->buf, SEG_MAX, &n);   /* once more */
         if (st != 200) break;
         if (fmp4_samples(h->buf, n, on_sample, h) < 0) break;
     }
@@ -165,7 +165,7 @@ void hls_close(hls_t *h) {
     pthread_mutex_unlock(&h->mx);
     if (h->started) pthread_join(h->thr, NULL);
     if (h->dec) NeAACDecClose(h->dec);
-    vr_http_done(&h->http);
+    http_keep_close(&h->http);
     pthread_mutex_destroy(&h->mx);
     pthread_cond_destroy(&h->cv);
     free(h->ring); free(h->buf); free(h->seg); free(h->list);
@@ -180,7 +180,7 @@ hls_t *hls_open(const char *m3u8, unsigned *rate, unsigned *ch) {
     h->list = malloc(LIST_MAX);
     h->buf = malloc(SEG_MAX);
     size_t n = 0;
-    if (!h->list || !h->buf || vr_http_fetch(&h->http, m3u8, h->list, LIST_MAX, &n) != 200 || strstr(h->list, "#EXT-X-KEY")) {
+    if (!h->list || !h->buf || http_fetch(&h->http, m3u8, h->list, LIST_MAX, &n) != 200 || strstr(h->list, "#EXT-X-KEY")) {
         hls_close(h);
         return NULL;
     }
