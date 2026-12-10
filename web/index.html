@@ -84,7 +84,7 @@
   .seg input { position: absolute; opacity: 0; }
   .seg label { border: 0; border-radius: 0; background: transparent; color: var(--dim); }
   .seg input:checked + label { background: var(--sun); color: var(--night); }
-  input[type=text], input[type=url], select {
+  input[type=text], input[type=url], input[type=password], select {
     font: inherit; color: var(--ink); background: rgba(255, 255, 255, .07); border: 1px solid var(--line);
     border-radius: 10px; padding: 9px 12px; min-width: 0;
   }
@@ -229,9 +229,26 @@
     <div id="c-music" role="tabpanel" aria-labelledby="tab-mu" hidden>
     <ul class="tracks" id="music"></ul>
     <div class="sub" id="m-count"></div>
-    <p class="note">MP3 files from <code>/data/free-radio-fm/music</code> on your PS5 and from a folder named
-      <code>music</code> on a USB drive, subfolders included.</p>
+    <p class="note">MP3 files from <code>/data/gta6-free-radio-fm/music</code> on your PS5 and from a folder named
+      <code>music</code> on a USB drive, subfolders included. Network folders are added below.</p>
     <div class="row"><button id="m-scan">Look for new files</button></div>
+    <h2 style="margin-top:22px">Network folders</h2>
+    <ul id="n-sources"></ul>
+    <div class="add">
+      <input type="text" id="n-user" placeholder="User (empty: guest)" aria-label="User name for the shared folder" autocomplete="off">
+      <input type="password" id="n-pass" placeholder="Password" aria-label="Password for the shared folder" autocomplete="off">
+      <input type="text" class="url" id="n-host" placeholder="Computer: its name or address, or search" aria-label="Computer with shared folders">
+    </div>
+    <div class="row"><button class="go" type="button" id="n-find">Search the network</button><button type="button" id="n-open">Open this computer</button></div>
+    <div class="sub" id="n-where" style="margin-top:12px"></div>
+    <ul id="n-list"></ul>
+    <div class="row"><button class="go" type="button" id="n-use" hidden>Use this folder</button></div>
+    <form class="add" id="n-web">
+      <input type="url" class="url" id="n-url" placeholder="Or a web folder: http://nas/music/" aria-label="Address of a web folder" required>
+      <button type="submit">Add web folder</button>
+    </form>
+    <div class="msg" id="n-msg" role="status"></div>
+    <p class="note">User and password are kept on your PS5, in <code>/data/gta6-free-radio-fm/network.txt</code>.</p>
     </div>
     <div id="c-stations" role="tabpanel" aria-labelledby="tab-st" hidden>
     <ul id="stations"></ul>
@@ -598,7 +615,77 @@ $("f-more").onclick = function () { browse(true); };
 $("tab-sc").onclick = function () { setTab("sc"); };
 $("tab-st").onclick = function () { setTab("st"); };
 $("tab-mu").onclick = function () { setTab("mu"); };
-$("m-scan").onclick = function () { musicFor = -1; cmd("rescan"); };
+/* Network folders: computers, their shares, the folders in a share. */
+var net = { host: "", share: "", path: [] };
+function netMsg(t) { $("n-msg").textContent = t || ""; }
+function netFail(e) { netMsg(e.message); }
+function netCred() { return $("n-user").value.trim() + "\n" + $("n-pass").value; }
+function netAt() { return "smb://" + [net.host, net.share].concat(net.path).join("/"); }
+function netRows(items, pick, empty) {
+  var ul = $("n-list");
+  ul.textContent = "";
+  items.forEach(function (it) {
+    var li = el("li"), b = el("button", null, it.label);
+    b.type = "button"; b.onclick = function () { pick(it); };
+    li.appendChild(b); ul.appendChild(li);
+  });
+  if (!items.length && empty) ul.appendChild(el("li", "sub", empty));
+}
+function netHosts() {
+  netMsg("Searching the network..."); $("n-use").hidden = true; $("n-where").textContent = "";
+  api("/api/net/hosts", "").then(function (h) {
+    netMsg("");
+    netRows((h || []).map(function (x) { return { label: x.name ? x.name + " (" + x.ip + ")" : x.ip, host: x.ip }; }),
+      function (it) { $("n-host").value = it.host; netShares(it.host); }, "No computer with shared folders answered. Type its name or address above.");
+  }).catch(netFail);
+}
+function netShares(host) {
+  net = { host: host, share: "", path: [] };
+  netMsg("Asking " + host + "..."); $("n-use").hidden = true;
+  api("/api/net/shares", host + "\n" + netCred()).then(function (s) {
+    netMsg(""); $("n-where").textContent = "smb://" + host;
+    netRows((s || []).sort().map(function (x) { return { label: x }; }), function (it) { net.share = it.label; net.path = []; netDir(); },
+      "This computer shows no shared folders to this user.");
+  }).catch(netFail);
+}
+function netDir() {
+  netMsg("Reading...");
+  api("/api/net/dirs", net.host + "\n" + net.share + "\n" + net.path.join("/") + "\n" + netCred()).then(function (d) {
+    if (!d) return;
+    netMsg(""); $("n-where").textContent = netAt() + " · " + d.files + " MP3 files right here";
+    var rows = d.dirs.sort(function (a, b) { return a.localeCompare(b); }).map(function (x) { return { label: x }; });
+    rows.unshift({ label: "..", up: true });
+    netRows(rows, function (it) {
+      if (!it.up) net.path.push(it.label); else if (net.path.length) net.path.pop(); else { netShares(net.host); return; }
+      netDir();
+    });
+    $("n-use").hidden = false;
+  }).catch(netFail);
+}
+function netSources() {
+  api("/api/net/sources", "").then(function (s) {
+    var ul = $("n-sources");
+    ul.textContent = "";
+    (s || []).forEach(function (x, i) {
+      var li = el("li"), b = el("button", null, "Remove");
+      li.appendChild(el("span", null, x.url + (x.user ? " · " + x.user : "") + " "));
+      b.type = "button"; b.onclick = function () { api("/api/net/del", String(i)).then(netDone).catch(netFail); };
+      li.appendChild(b); ul.appendChild(li);
+    });
+  }).catch(function () {});
+}
+function netDone(r) {
+  if (!r) return;
+  netMsg(r.files + " MP3 files in your network folders" + (r.errors.length ? " · " + r.errors.join(" · ") : ""));
+  musicFor = -1; netSources();
+  return cmd("rescan");
+}
+$("n-find").onclick = netHosts;
+$("n-open").onclick = function () { var h = $("n-host").value.trim(); if (h) netShares(h); else netMsg("Type the computer's name or address first."); };
+$("n-use").onclick = function () { netMsg("Reading the folder..."); api("/api/net/add", netAt() + "\n" + netCred()).then(netDone).catch(netFail); };
+$("n-web").onsubmit = function (ev) { ev.preventDefault(); netMsg("Reading the folder..."); api("/api/net/add", $("n-url").value.trim() + "\n\n").then(netDone).catch(netFail); };
+$("m-scan").onclick = function () { netMsg("Looking..."); api("/api/net/scan", "").then(netDone).catch(netFail); if (demo) cmd("rescan"); };
+netSources();
 $("f-country").onchange = function () { find.q = $("f-q").value.trim(); find.country = $("f-country").value; browse(false); };
 $("addprofile").onsubmit = function (ev) {
   ev.preventDefault();

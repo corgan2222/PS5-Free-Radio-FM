@@ -7,6 +7,9 @@ int web_start(const char *dir, int port);
 extern int (*web_check_station)(const char *url, char *why, size_t cap);
 /* Set by the player: stores the picture at `url` as the station's picture. Returns 0 when it is stored. */
 extern int (*web_fetch_icon)(const char *name, const char *url);
+/* Set by the player: the network browser. One operation (hosts, shares, dirs, sources, add, del, scan) with its lines
+   of input; writes JSON and returns its length, negative when the JSON is an error. */
+extern int (*web_net)(const char *op, char *body, char *out, size_t cap);
 /* Exposed for the host check. */
 size_t web_json_str(char *out, size_t o, size_t cap, const char *s);
 int web_split_station(char *line, char **name, char **genre, char **url);

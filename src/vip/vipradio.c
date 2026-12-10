@@ -62,6 +62,7 @@
 #include "vip_out.h"
 #include "vip_pic.h"
 #include "music.h"
+#include "netfs.h"
 
 #define DATA RADIO_DATA
 #define BASE 0x400000ULL
@@ -101,6 +102,9 @@ static int g_music;                     /* the folder of MP3 files: always the l
 static char *g_tracks[MAX_TRACKS];
 static int g_nt;
 
+static void name_of(const char *e, char *out, size_t cap);
+/* For the web page: the music folder's names, one per line, in this player's order. */
+static void music_list_write(void);
 static void add_entry(const char *line) { if (g_nt < MAX_TRACKS) g_tracks[g_nt++] = strdup(line); }
 static void load_list(void) {
     char l[768], path[256];
@@ -135,18 +139,38 @@ static void load_list(void) {
     g_f[g_music].n = music_scan(DATA, g_tracks + g_nt, MAX_TRACKS - g_nt);
     g_f[g_music].pos = music_pos;
     g_nt += g_f[g_music].n;
+    char e[1500];
+    f = fopen(DATA "/network.list", "r");         /* what the last scan of the network folders found */
+    while (f && g_nt < MAX_TRACKS && fgets(e, sizeof e, f)) { e[strcspn(e, "\r\n")] = 0; if (e[0]) { add_entry(e); g_f[g_music].n++; } }
+    if (f) fclose(f);
     if (was_music) g_fcur = g_music;
     for (int k = 0; k < g_nf; k++) if (g_f[k].pos >= g_f[k].n) g_f[k].pos = 0;
     if (g_fcur >= g_nf || !g_f[g_fcur].n) { g_fcur = 0; while (g_fcur < g_nf - 1 && !g_f[g_fcur].n) g_fcur++; }
     L("list: %d folders, %d entries (%d SoundCloud tracks, %d music files)", g_nf, g_nt, g_f[0].n, g_f[g_music].n);
+    music_list_write();
 }
 static const char *url_of(const char *e) { const char *u = strstr(e, "=http"); return u ? u + 1 : e; }
 static void name_of(const char *e, char *out, size_t cap) {
-    if (e[0] == '/') { music_name(e, out, cap); return; }
+    int web = !strncmp(e, "http", 4) && !strstr(e, "=http");   /* a bare address: a file of a web folder */
+    if (e[0] == '/' || !strncmp(e, "smb://", 6) || web) {
+        music_name(e, out, cap);
+        for (char *r = out, *w = out; web;) {             /* its name is written the way addresses are: %20 for a blank */
+            unsigned v;
+            if (r[0] == '%' && sscanf(r + 1, "%2x", &v) == 1 && r[1] && r[2]) { *w++ = (char)v; r += 3; }
+            else if (!(*w++ = *r++)) break;
+        }
+        return;
+    }
     const char *u = strstr(e, "=http");
     snprintf(out, cap, "%.*s", u ? (int)(u - e) : (int)strlen(e), e);
 }
 static int cur_index(void) { return g_f[g_fcur].first + g_f[g_fcur].pos; }
+static void music_list_write(void) {
+    char nm[256];
+    FILE *f = fopen(DATA "/music.list", "w");
+    for (int k = 0; f && k < g_f[g_music].n; k++) { name_of(g_tracks[g_f[g_music].first + k], nm, sizeof nm); fprintf(f, "%s\n", nm); }
+    if (f) fclose(f);
+}
 static int is_live(int f) { return f > 0 && f != g_music; }   /* a station; the other folders hold tracks */
 
 // ---------------- the game: VI-Patch's ring ----------------
@@ -630,6 +654,26 @@ static void remember(void) {
     opts_save();
 }
 
+/* For the web page's network browser: one operation, its lines of input in `body`, JSON out. */
+static int net_op(const char *op, char *body, char *out, size_t cap) {
+    char *f[5] = { "", "", "", "", "" };
+    int n = 0;
+    for (char *p = body; p && n < 5; n++) {
+        char *nl = strchr(p, '\n');
+        f[n] = p;
+        if (nl) { *nl = 0; if (nl > p && nl[-1] == '\r') nl[-1] = 0; }
+        p = nl ? nl + 1 : NULL;
+    }
+    if (!strcmp(op, "hosts")) return netfs_hosts(out, cap);
+    if (!strcmp(op, "shares")) return netfs_shares(f[0], f[1], f[2], out, cap);
+    if (!strcmp(op, "dirs")) return netfs_dirs(f[0], f[1], f[2], f[3], f[4], out, cap);
+    if (!strcmp(op, "sources")) return netfs_sources(out, cap);
+    if (!strcmp(op, "add")) return netfs_add(f[0], f[1], f[2], out, cap);
+    if (!strcmp(op, "del")) return netfs_del(atoi(f[0]), out, cap);
+    if (!strcmp(op, "scan")) return netfs_scan(out, cap);
+    return -snprintf(out, cap, "{\"error\":\"unknown operation\"}");
+}
+
 static void *sync_thread(void *arg) {
     (void)arg;
     int n = sc_sync(DATA);
@@ -640,6 +684,8 @@ static void *sync_thread(void *arg) {
 int main(void) {
     mkdir(DATA, 0777);
     mkdir(DATA "/music", 0755);
+    netfs_http_get = vr_http_get;
+    netfs_init(DATA);
     mkdir("/data/gta6-fm", 0777);                 /* ps5-mvfg builds its fm_bridge only when this folder exists */
     struct sockaddr_in a;
     memset(&a, 0, sizeof a);
@@ -679,6 +725,7 @@ int main(void) {
     { pthread_t t; if (!pthread_create(&t, NULL, sync_thread, NULL)) pthread_detach(t); }
     web_check_station = check_station;
     web_fetch_icon = fetch_icon;
+    web_net = net_op;
     if (web_start(DATA, 9180)) L("web: could not start"); else L("web: page on port 9180");
     if (!g_nt) { L("nothing to play: " DATA "/stations.txt and soundcloud.list are empty"); }
 

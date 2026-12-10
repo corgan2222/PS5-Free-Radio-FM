@@ -20,7 +20,7 @@
 //   square: the web page's address and a QR code for it (square or circle: back to the list)
 //   up on the first entry: the tab row (left / right switch, down back to the list)
 //   Stations: square twice removes the marked station. Browse: the first row picks the country.
-//   /data/free-radio-fm/radiomenu.log     one line per step
+//   /data/gta6-free-radio-fm/radiomenu.log     one line per step
 //
 // Host preview:  cc -DHOST -Isrc/third_party -o menu src/menu/radiomenu.c -lm && ./menu <covers dir> out.ppm
 #include <math.h>

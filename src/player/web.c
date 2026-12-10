@@ -4,6 +4,7 @@
 //   GET  /                the page (<dir>/web/index.html)
 //   GET  /api/state       {"version","audible" (somebody hears it),"now","paused","vol","mode","folder","pos","tracks","stations":[{name,genre,url}],"profiles":[...]}
 //   GET  /api/music       ["Name", ...]: the MP3 files of the music folders, in the player's order
+//   POST /api/net/<op>    the network browser: hosts | shares | dirs | sources | add | del | scan, input as lines
 //   GET  /api/tracks      ["Artist - Title", ...]: the SoundCloud list, in order
 //   GET  /api/dates       ["2025-11-30", ...]: the day each of them was published, "" where unknown
 //   GET  /cover?n=N       the picture of SoundCloud track N (covers/<name>.jpg)
@@ -29,7 +30,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "radio_version.h"
-#include "music.h"
 #include "soundcloud.h"
 #include "web.h"
 
@@ -40,6 +40,7 @@
 static char g_dir[128];
 int (*web_check_station)(const char *url, char *why, size_t cap);
 int (*web_fetch_icon)(const char *name, const char *url);
+int (*web_net)(const char *op, char *body, char *out, size_t cap);
 static volatile int g_syncing;
 
 static int ctl(const char *cmd, char *reply, size_t cap) {
@@ -171,16 +172,18 @@ static int track_name(int n, char *name, size_t cap) {
 
 /* The music files' names, in the player's order. */
 static size_t music_json(char *out, size_t cap) {
-    static char *files[MUSIC_MAX];
-    int n = music_scan(g_dir, files, MUSIC_MAX);
+    char path[256], line[300];
     size_t o = 0;
+    int n = 0;
+    snprintf(path, sizeof path, "%s/music.list", g_dir);      /* the player writes it whenever it reads its folders */
+    FILE *f = fopen(path, "r");
     out[o++] = '[';
-    for (int i = 0; i < n; i++) {
-        char nm[256];
-        music_name(files[i], nm, sizeof nm);
-        if (o + 800 < cap) { if (i) out[o++] = ','; o = web_json_str(out, o, cap, nm); }
-        free(files[i]);
+    while (f && fgets(line, sizeof line, f) && o + 800 < cap) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (n++) out[o++] = ',';
+        o = web_json_str(out, o, cap, line);
     }
+    if (f) fclose(f);
     out[o++] = ']';
     return o;
 }
@@ -359,6 +362,10 @@ static void serve(int c) {
         else reply(c, "404 Not Found", "text/plain", "page file missing", 17);
     } else if (!post && !strcmp(path, "/api/tracks")) {
         reply(c, "200 OK", "application/json", out, tracks_json(out, sizeof out));
+    } else if (post && !strncmp(path, "/api/net/", 9) && web_net) {
+        char none[1] = "";
+        int n = web_net(path + 9, body ? body : none, out, sizeof out);
+        reply(c, n < 0 ? "422 Unprocessable Content" : "200 OK", "application/json", out, (size_t)(n < 0 ? -n : n));
     } else if (!post && !strcmp(path, "/api/music")) {
         reply(c, "200 OK", "application/json", out, music_json(out, sizeof out));
     } else if (!post && !strcmp(path, "/api/dates")) {
