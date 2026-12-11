@@ -106,7 +106,7 @@ Every release contains these files:
 | File | Purpose |
 |---|---|
 | `gta6-free-radio-fm.elf` | The radio: player, menu and web page in one file |
-| `auto-mvfg120_custom_0.10.elf` | ps5-mvfg V0.10, for the menu and the overlay; starts before GTA VI |
+| `auto-mvfg120_custom_0.10.elf` | ps5-mvfg V0.10 with its auto-launcher, for the menu and the overlay; starts before GTA VI and stays ready for every game start |
 | `SHA256SUMS.txt` | The checksums of all files |
 
 For normal use you need `gta6-free-radio-fm.elf` and `auto-mvfg120_custom_0.10.elf`. The web page is built in; you copy nothing else to the PS5.
@@ -119,7 +119,7 @@ For normal use you need `gta6-free-radio-fm.elf` and `auto-mvfg120_custom_0.10.e
 1. Open Payload Manager NG in a browser at `http://<PS5-IP>:8084`.
 2. Pick the starter pack "GTAVI - Free Radio FM". It loads ps5-mvfg and the radio and creates the autoload group.
 3. Start the group, or let it load when the PS5 starts.
-4. Start GTA VI within about two minutes after ps5-mvfg.
+4. Start GTA VI whenever you like. ps5-mvfg waits for the game.
 
 Without the starter pack: install the radio and ps5-mvfg from the group "GTAVI" in the payload list. Then create a group under "Groups" in the "Autoload" tab, ps5-mvfg first, then the radio.
 
@@ -132,7 +132,7 @@ The original [PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-manager
 3. Open the "Autoload" tab. Add `auto-mvfg120_custom_0.10.elf` first, then `gta6-free-radio-fm.elf`.
 4. If ps5-mvfg needs time to start, put a pause between the two entries with "Add Delay".
 5. Restart the Payload Manager or the PS5. The list runs every time the Payload Manager starts.
-6. Start GTA VI within about two minutes after ps5-mvfg.
+6. Start GTA VI whenever you like. ps5-mvfg waits for the game.
 
 ### By hand
 
@@ -144,7 +144,7 @@ The original [PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-manager
    ```
 
    Replace `192.168.1.50` with the IP address of your PS5. Some versions of `nc` take `-N` instead of `-q 0`. Any other tool that sends payloads works the same way.
-2. Start GTA VI within about two minutes after ps5-mvfg.
+2. Start GTA VI whenever you like. ps5-mvfg waits for the game.
 
 ### First start
 

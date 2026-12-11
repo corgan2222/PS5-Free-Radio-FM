@@ -235,7 +235,7 @@ Das Radio prüft beim Start, ob es das Internet erreicht. Fehlt es, prüft es je
 - Für das Menü und die Karte „Läuft gerade“: [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) V0.10 oder neuer. ps5-mvfg stellt einen Speicherblock im Spiel bereit, in den das Radio eine Ebene zeichnet. Jedes Release dieses Projekts enthält neben `gta6-free-radio-fm.elf` einen Build von ps5-mvfg V0.10: `auto-mvfg120_custom_0.10.elf`.Starte ihn vor GTA VI. ps5-mvfg hat eigene Voraussetzungen, etwa `Lossless.dll` für eine seiner Arten der Bilderzeugung; siehe dessen README.
 - Ohne ps5-mvfg funktionieren der Sender im Senderrad, die Tasten im Senderrad und die Webseite. Menü und Einblendung fehlen dann.
 
-Reihenfolge: Starte ps5-mvfg, dann GTA VI innerhalb von etwa zwei Minuten. Das Radio darf vor oder nach dem Spiel starten. Es wartet auf das Spiel und findet ein neu gestartetes Spiel selbst. Läuft ps5-mvfg, wartet das Radio höchstens fünf Minuten, bis ps5-mvfg sein Modul geladen hat; beide nutzen dieselbe freie Stelle im Code.
+Reihenfolge: Starte ps5-mvfg, dann GTA VI. Der mitgelieferte Build ist der Auto-Starter von ps5-mvfg: Er bleibt laufen und wartet ohne Zeitgrenze auf jeden Spielstart. Ein ps5-mvfg ohne Auto-Starter wartet nur etwa zwei Minuten. Das Radio darf vor oder nach dem Spiel starten. Es wartet auf das Spiel und findet ein neu gestartetes Spiel selbst. Läuft ps5-mvfg, wartet das Radio höchstens fünf Minuten, bis ps5-mvfg sein Modul geladen hat; beide nutzen dieselbe freie Stelle im Code.
 
 
 ## Internet und nanoDNS

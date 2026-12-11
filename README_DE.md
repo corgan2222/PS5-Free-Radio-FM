@@ -106,7 +106,7 @@ Jedes Release enthält diese Dateien:
 | Datei | Wofür |
 |---|---|
 | `gta6-free-radio-fm.elf` | Das Radio: Player, Menü und Webseite in einer Datei |
-| `auto-mvfg120_custom_0.10.elf` | ps5-mvfg V0.10, für Menü und Einblendung; startet vor GTA VI |
+| `auto-mvfg120_custom_0.10.elf` | ps5-mvfg V0.10 mit Auto-Starter, für Menü und Einblendung; startet vor GTA VI und bleibt für jeden Spielstart bereit |
 | `SHA256SUMS.txt` | Die Prüfsummen aller Dateien |
 
 Für die normale Nutzung brauchst du `gta6-free-radio-fm.elf` und `auto-mvfg120_custom_0.10.elf`. Die Webseite ist eingebaut; mehr musst du nicht auf die PS5 kopieren.
@@ -119,7 +119,7 @@ Für die normale Nutzung brauchst du `gta6-free-radio-fm.elf` und `auto-mvfg120_
 1. Öffne Payload Manager NG im Browser unter `http://<PS5-IP>:8084`.
 2. Wähle das Starter-Paket „GTAVI - Free Radio FM“. Es lädt ps5-mvfg und das Radio und legt die Autoload-Gruppe an.
 3. Starte die Gruppe, oder lass sie beim Start der PS5 laden.
-4. Starte GTA VI innerhalb von etwa zwei Minuten nach ps5-mvfg.
+4. Starte GTA VI, wann du willst. ps5-mvfg wartet auf das Spiel.
 
 Ohne Starter-Paket: Installiere das Radio und ps5-mvfg aus der Gruppe „GTAVI“ der Payload-Liste und lege im Tab „Autoload“ unter „Gruppen“ eine Gruppe an, erst ps5-mvfg, dann das Radio.
 
@@ -132,7 +132,7 @@ Der ursprüngliche [PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-m
 3. Öffne den Tab „Autoload“. Trage zuerst `auto-mvfg120_custom_0.10.elf` ein, dann `gta6-free-radio-fm.elf`.
 4. Braucht ps5-mvfg Zeit zum Starten, setze mit „Add Delay“ eine Pause zwischen beide Einträge.
 5. Starte den Payload Manager neu oder die PS5. Die Liste läuft bei jedem Start des Payload Managers.
-6. Starte GTA VI innerhalb von etwa zwei Minuten nach ps5-mvfg.
+6. Starte GTA VI, wann du willst. ps5-mvfg wartet auf das Spiel.
 
 ### Von Hand
 
@@ -144,7 +144,7 @@ Der ursprüngliche [PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-m
    ```
 
    Ersetze `192.168.1.50` durch die IP-Adresse deiner PS5. Manche Ausgaben von `nc` kennen `-N` statt `-q 0`. Ein anderes Werkzeug zum Senden von Payloads geht genauso.
-2. Starte GTA VI innerhalb von etwa zwei Minuten nach ps5-mvfg.
+2. Starte GTA VI, wann du willst. ps5-mvfg wartet auf das Spiel.
 
 ### Erster Start
 
