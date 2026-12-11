@@ -12,7 +12,7 @@ Eigene Musik im Radio von GTA VI auf einer PS5 mit Jailbreak.
 </p>
 
 
-Demo der Webseite: <https://corgan2222.github.io/PS5-GTAVI-Free-Radio-FM/>. Sie läuft mit Beispieldaten, spielt nichts ab und steuert keine PS5.
+Demo der Webseite: <https://corgan2222.github.io/PS5-Free-Radio-FM/>. Sie läuft mit Beispieldaten, spielt nichts ab und steuert keine PS5.
 
 ## Was es ist
 
@@ -23,6 +23,8 @@ Die Musik kommt von SoundCloud, aus dem Internetradio, als MP3 von der PS5 oder 
 ## Funktionen
 
 ### Quellen
+
+Jede Quelle hat dabei einen Browser. Kein fummeln mit Text Dateien. Den größten Teil der Konfiguration erfolgt ingame oder über die Webseite.
 
 | Quelle | Was sie spielt |
 |---|---|
@@ -44,7 +46,7 @@ Zufallswiedergabe gilt für SoundCloud und Musik, nicht für Sender. Sie bleibt 
 
 ### Im Spiel
 
-Senderrad. Free Radio FM steht als eigener Sender im Senderrad, neben dem Sender von ps5-mvfg. Unter dem Namen stehen der Titel, die Quelle und Hinweise auf die Tasten. Das Bild zeigt das Cover des Titels oder das Logo des Senders. R3 im Senderrad wechselt die Quelle: SoundCloud, die Sender, jede Art von Musikquelle (PS5, USB, Netzwerk, Webordner, DLNA, Jellyfin, M3U) und die Favoriten. Es erscheinen nur Quellen, die etwas enthalten.
+Senderrad. Free Radio FM steht als eigener Sender im Senderrad des Spiels. Unter dem Namen stehen der Titel, die Quelle und Hinweise auf die Tasten. Das Bild zeigt das Cover des Titels oder das Logo des Senders. R3 im Senderrad wechselt die Quelle: SoundCloud, die Sender, jede Art von Musikquelle (PS5, USB, Netzwerk, Webordner, DLNA, Jellyfin, M3U) und die Favoriten. Es erscheinen nur Quellen, die etwas enthalten.
 
 Menü. L1 + R1 + rechts öffnet ein Menü über dem Spiel. Es hat die Tabs Favoriten (ein Stern), SoundCloud, Sender, Suchen und Musik.
 
@@ -127,7 +129,7 @@ Das Verzeichnis radio-browser.info fragt das Radio für das Menü selbst ab. Ant
 
 ### Internetprüfung
 
-Das Radio prüft beim Start, ob es das Internet erreicht. Fehlt es, prüft es jede Minute erneut. Wie die Prüfung läuft und was du tun kannst, steht im Abschnitt „Internet auf einer PS5 mit Jailbreak und nanoDNS“.
+Das Radio prüft beim Start, ob es das Internet erreicht. Fehlt es, prüft es jede Minute erneut. Mehr dazu im Abschnitt „Internet und nanoDNS“.
 
 ## Unterschiede zu GTA6-FM
 
@@ -141,17 +143,13 @@ Diese Codebasis begann im Dezember 2026 als Klon von GTA6-FM v3.0. Vor der erste
 | Neustart des Spiels | Läuft weiter und findet das neue Spiel | Endet mit dem Spiel, muss neu gesendet werden |
 | SceShellUI | Wird nicht angefasst | Injiziert hinein |
 | Menü zeichnen | Ein Kopier-Thread im Spiel kopiert das Bild | Schreibt das Bild über die Direct Map des Kernels |
-| Sender im Senderrad | Eigener Sender mit Titel und Bild, neben ps5-mvfg | Eigener Sender |
+| Sender im Senderrad | Eigener Sender mit Titel und Bild | Eigener Sender |
 | Einrichtung | Webseite auf Port 9180 in 20 Sprachen; Einstellungen auch im Menü | Dateien im Datenordner |
 | Netzwerkquellen | SoundCloud, HTTP- und HTTPS-Streams, SMB, Webordner, Jellyfin, DLNA | HTTP-Streams, M3U |
 | Bibliothek | Ansichten nach Ordner, Interpret, Album, Genre und M3U-Liste; Zufall innerhalb einer Gruppe | Ordner und Titel |
 | Dateiformate | MP3; AAC nur für die HLS-Streams von SoundCloud; Jellyfin wandelt andere Formate in MP3 | MP3, FLAC, WAV, OGG |
 | Favoriten | Ja | Ja |
 | Sprachen im Menü | 13 ||
-| Designs für das Overlay | Nein | Ja |
-| Frei belegbare Tasten | Nein | Ja |
-| Lautheitsausgleich | Nein | Ja |
-| Menü ohne ps5-mvfg | Nein | Textmenü |
 
 Beide Projekte teilen viele Ideen, und GTA6-FM kann einiges, was dieses Projekt nicht kann. Free Radio FM legt sein Gewicht auf Quellen im Netzwerk, auf die Einrichtung im Browser und darauf, Neustarts des Spiels zu überstehen. Nimm das Projekt, das zu deiner Art zu hören passt.
 
@@ -165,58 +163,13 @@ Beide Projekte teilen viele Ideen, und GTA6-FM kann einiges, was dieses Projekt 
 Reihenfolge: Starte ps5-mvfg, dann GTA VI innerhalb von etwa zwei Minuten. Das Radio darf vor oder nach dem Spiel starten. Es wartet auf das Spiel und findet ein neu gestartetes Spiel selbst. Läuft ps5-mvfg, wartet das Radio höchstens fünf Minuten, bis ps5-mvfg sein Modul geladen hat; beide nutzen dieselbe freie Stelle im Code.
 
 
-## Internet auf einer PS5 mit Jailbreak und nanoDNS
+## Internet und nanoDNS
 
-Eine PS5 mit Jailbreak soll Sonys Server nicht erreichen. Dafür läuft meist ein DNS-Blocker wie [nanoDNS](https://github.com/drakmor/nanoDNS) als Payload auf der PS5. Er beantwortet Namen von Sony mit einer leeren Adresse und reicht alle anderen Namen an öffentliche DNS-Server weiter.
+SoundCloud, Internetradio und das Senderverzeichnis brauchen Internet. Eine PS5 mit Jailbreak soll dabei Sonys Server nicht erreichen. Nimm dafür [nanoDNS](https://github.com/drakmor/nanoDNS): Es sperrt Sonys Namen und lässt alles andere durch.
 
-### Was das Radio vom Internet braucht
-
-Ohne Internet spielen Dateien auf der PS5 und auf USB. Quellen im Heimnetz, die du mit ihrer IP-Adresse eingetragen hast, spielen ebenfalls.
-
-Das Internet brauchen SoundCloud, das Senderverzeichnis, Internetradio und jeder Server, den du mit einem öffentlichen Namen eingetragen hast, auch ein Jellyfin-Server.
-
-Öffentliche Namen löst das Radio nicht über den DNS der PS5 auf. Es fragt per DNS über HTTPS bei `1.1.1.1`. Ein DNS-Blocker auf der PS5 hält das Radio deshalb nicht auf, solange `1.1.1.1` über HTTPS erreichbar ist.
-
-Namen aus dem Heimnetz gehen dagegen an den DNS der PS5. Dazu zählen Namen ohne Punkt, `localhost` und Namen, die auf `.local`, `.lan`, `.home`, `.internal`, `.localdomain` oder `.home.arpa` enden. Fragt die PS5 nanoDNS, kennt nanoDNS diese Namen nur, wenn du sie dort einträgst. Seine öffentlichen DNS-Server kennen sie nicht.
-
-### Wie das Radio fehlendes Internet meldet
-
-Die Prüfung hat zwei Schritte:
-
-1. Das Radio ruft `https://1.1.1.1/cdn-cgi/trace` auf. Diese Adresse braucht keinen Namen.
-2. Antwortet sie, fragt das Radio den DNS der PS5 nach `soundcloud.com` und `all.api.radio-browser.info`.
-
-Scheitert einer der beiden Schritte, gilt das Internet als fehlend:
-
-- Die PS5 zeigt einmal je Ausfall die Meldung „Free Radio FM: KEIN INTERNET“ mit „Prüfe nanoDNS auf deiner PS5“.
-- Das Menü zeigt „KEIN INTERNET“ und darunter „Prüfe nanoDNS auf deiner PS5“.
-- Die Webseite zeigt „Kein Internetzugang. Läuft nanoDNS auf deiner PS5, prüfe dessen Einstellungen.“
-- Das Log nennt den Grund: `net: no internet access` für Schritt 1, `net: addresses answer, names do not resolve` für Schritt 2.
-
-Fehlt das Internet, prüft das Radio jede Minute erneut, sonst alle zehn Minuten.
-
-
-### Was du tun kannst
-
-- Prüfe, ob die PS5 überhaupt online ist, etwa in den Netzwerkeinstellungen der PS5.
-- Prüfe, ob nanoDNS läuft. Fragt die PS5 ihre Namen bei nanoDNS und läuft es nicht, löst sie gar keinen Namen auf.
-- Sieh in die Einstellungen von nanoDNS, bei nanoDNS die Datei `/data/nanodns/nanodns.ini`. Ab Werk sperrt sie nur Namen unter `playstation.com`, `playstation.net` und `psndl.net`. Trifft ein Eintrag unter `[overrides]` auch einen der Namen aus der Tabelle unten, nimm ihn heraus oder trage den Namen unter `[exceptions]` ein.
-- Schalte den DNS-Blocker nicht ab, und nimm keine Einträge für Sonys Namen heraus. Das Radio braucht keinen Dienst von Sony.
-- Trage Server im Heimnetz mit ihrer IP-Adresse ein, etwa `smb://192.168.1.50/musik`. Wer einen Namen nutzen will, trägt ihn in nanoDNS unter `[overrides]` ein, etwa `nas.lan=192.168.1.50`.
-- Blockiert ein anderer Teil deines Netzes `1.1.1.1`, etwa ein Router, scheitern alle Quellen aus dem Internet. Dateien auf der PS5 und Quellen per IP-Adresse spielen weiter.
-
-### Welche Namen das Radio ansteuert
-
-| Adresse | Wofür |
-|---|---|
-| `1.1.1.1` | Die Internetprüfung (`/cdn-cgi/trace`) und DNS über HTTPS (`/dns-query`) für alle öffentlichen Namen |
-| `soundcloud.com` | Die Startseite von SoundCloud, die Seiten der Profile, Playlists und Titel; Schritt 2 der Prüfung |
-| `api-v2.soundcloud.com` | Die Programmschnittstelle von SoundCloud: Titel, Profile, Playlists, Audio-Adressen |
-| `a-v2.sndcdn.com` | Die Skriptdateien von SoundCloud, aus denen das Radio die öffentliche Client-ID liest |
-| Adressen, die SoundCloud nennt | Audio und Cover der Titel |
-| `de1.api.radio-browser.info`, `de2.api.radio-browser.info`, `all.api.radio-browser.info` | Das Senderverzeichnis, in dieser Reihenfolge; `all.api.radio-browser.info` auch für Schritt 2 der Prüfung |
-| Adressen der Sender | Die Streams deiner Sender und ihre Logos |
-| Deine Server | Netzwerkfreigaben, Webordner, Jellyfin und DLNA, so wie du sie eingetragen hast |
+- Musik auf der PS5, auf USB und aus dem Heimnetz spielt ohne Internet.
+- Trage Server im Heimnetz mit ihrer IP-Adresse ein, etwa `smb://192.168.1.50/musik`. Namen aus dem Heimnetz kennt nanoDNS nur, wenn du sie dort einträgst.
+- Fehlt das Internet, meldet die PS5 einmal „Free Radio FM: KEIN INTERNET“. Menü und Webseite zeigen den Hinweis, bis es wieder da ist.
 
 ## Installation
 
@@ -226,23 +179,21 @@ Jedes Release enthält diese Dateien:
 |---|---|
 | `gta6-free-radio-fm.elf` | Das Radio: Player, Menü und Webseite in einer Datei |
 | `ps5-mvfg-v0.10.elf` | ps5-mvfg V0.10, für Menü und Einblendung; startet vor GTA VI |
-| `gta6-free-radio-fm-player.elf`, `gta6-free-radio-fm-menu.elf` | Dasselbe Radio als zwei getrennte Payloads, für die Entwicklung |
 | `SHA256SUMS.txt` | Die Prüfsummen aller Dateien |
 
-Für die normale Nutzung brauchst du `gta6-free-radio-fm.elf` und `ps5-mvfg-v0.10.elf`. Die Webseite ist eingebaut; mehr musst du nicht auf die PS5 kopieren. Die beiden Entwicklungs-Payloads und die eine Datei laufen nie gleichzeitig.
+Für die normale Nutzung brauchst du `gta6-free-radio-fm.elf` und `ps5-mvfg-v0.10.elf`. Die Webseite ist eingebaut; mehr musst du nicht auf die PS5 kopieren.
 
-### Mit Payload Manager NG und einer Autoload-Gruppe
+### Mit Payload Manager NG
 
-[Payload Manager NG](https://github.com/corgan2222/ps5-payload-manager) läuft auf der PS5 auf Port 8084. Eine Autoload-Gruppe startet ps5-mvfg und das Radio zusammen.
+[Payload Manager NG](https://github.com/corgan2222/ps5-payload-manager) läuft auf der PS5 auf Port 8084. Du musst nichts herunterladen oder hochladen: Das Radio steht in seiner Payload-Liste.
+
 
 1. Öffne Payload Manager NG im Browser unter `http://<PS5-IP>:8084`.
-2. Lade `ps5-mvfg-v0.10.elf` hoch: in „Payload-Verwaltung“ (englisch „Get Payloads“) mit „Payload hochladen“ (englisch „Upload ELF Payload“). Wähle die Datei auf deinem Rechner oder Handy.
-3. Lade genauso `gta6-free-radio-fm.elf` hoch.
-4. Öffne den Tab „Autoload“ und dort „Gruppen“.
-5. Gib einen Namen ein, etwa „GTA VI Radio“, und klicke „Gruppe anlegen“.
-6. Füge mit „Payload hinzufügen …“ zuerst `ps5-mvfg-v0.10.elf` hinzu, dann `gta6-free-radio-fm.elf`.
-7. Schalte „Beim Start laden“ ein, wenn die Gruppe bei jedem Start von Payload Manager NG laufen soll. Sonst startest du sie mit „Jetzt laden“.
-8. Starte GTA VI innerhalb von etwa zwei Minuten nach ps5-mvfg.
+2. Wähle das Starter-Paket „GTAVI - Free Radio FM“. Es lädt ps5-mvfg und das Radio und legt die Autoload-Gruppe an.
+3. Starte die Gruppe, oder lass sie beim Start der PS5 laden.
+4. Starte GTA VI innerhalb von etwa zwei Minuten nach ps5-mvfg.
+
+Ohne Starter-Paket: Installiere das Radio und ps5-mvfg aus der Gruppe „GTAVI“ der Payload-Liste und lege im Tab „Autoload“ unter „Gruppen“ eine Gruppe an, erst ps5-mvfg, dann das Radio.
 
 ### Mit dem Payload Manager von itsPLK
 
@@ -269,16 +220,14 @@ Der ursprüngliche [PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-m
 
 ### Erster Start
 
-1. Die PS5 meldet „Free Radio FM 0.79 geladen“ und „In GTA VI: L1 + R1 + rechts öffnet das Menü“.
+1. Die PS5 meldet „Free Radio FM … geladen“ und „In GTA VI: L1 + R1 + rechts öffnet das Menü“.
 2. Öffne `http://<PS5-IP>:9180` in einem Browser im selben Netzwerk. Das Menü zeigt die Adresse und einen QR-Code, wenn du das Touchpad drückst. Nimm die IP-Adresse: Namen mit Punkt wie `ps5.fritz.box` lehnt die Seite ab (siehe „Sicherheit“).
 3. Füge ein SoundCloud-Profil, einen Sender oder eine Musikquelle hinzu.
 4. Steig in GTA VI in ein Fahrzeug und dreh das Senderrad auf Free Radio FM.
 
 ### Update
 
-Sende die neue `gta6-free-radio-fm.elf` wie bei der Installation. Das neue Radio bittet das laufende, sich zu beenden, und übernimmt. Das gilt auch, wenn vorher die zwei Entwicklungs-Payloads liefen. Deine Listen und Einstellungen bleiben.
-
-Startest du das Menü der zwei Entwicklungs-Payloads, während die eine Datei läuft, beendet es sich und schreibt den Grund in `start.log`.
+Mit Payload Manager NG kommt ein neues Release von selbst: Er zeigt das Update in seiner Payload-Liste an und lädt es. Sonst sendest du die neue `gta6-free-radio-fm.elf` wie bei der Installation. Das neue Radio bittet das laufende, sich zu beenden, und übernimmt. Deine Listen und Einstellungen bleiben.
 
 ### Beenden
 
@@ -292,45 +241,47 @@ Diese Tasten gelten, wenn das Senderrad offen ist und auf Free Radio FM steht.
 
 | Taste | Wirkung |
 |---|---|
-| R2 | Nächster Titel oder Sender |
-| L2 | Vorheriger Titel oder Sender |
-| R3 | Nächste Quelle: SoundCloud, Sender, jede Art von Musikquelle, Favoriten |
-| Quadrat | Leiser, in Schritten von 5 (Radio-Lautstärke) |
-| Kreis | Lauter, in Schritten von 5 (Radio-Lautstärke) |
+| <img src="docs/img/buttons/r2.svg" height="22" alt="R2"> | Nächster Titel oder Sender |
+| <img src="docs/img/buttons/l2.svg" height="22" alt="L2"> | Vorheriger Titel oder Sender |
+| <img src="docs/img/buttons/r3.svg" height="22" alt="R3"> | Nächste Quelle: SoundCloud, Sender, jede Art von Musikquelle, Favoriten |
+| <img src="docs/img/buttons/square.svg" height="22" alt="Quadrat"> | Leiser, in Schritten von 5 (Radio-Lautstärke) |
+| <img src="docs/img/buttons/circle.svg" height="22" alt="Kreis"> | Lauter, in Schritten von 5 (Radio-Lautstärke) |
 
 Überall, solange die Musik des Radios läuft oder pausiert:
 
 | Taste | Wirkung |
 |---|---|
-| R3 oder L3 + rechts | Nächster Titel |
-| R3 oder L3 + links | Vorheriger Titel |
-| R3 oder L3 + unten | Pause oder weiter |
+| <img src="docs/img/buttons/r3.svg" height="22" alt="R3"> oder <img src="docs/img/buttons/l3.svg" height="22" alt="L3"> + <img src="docs/img/buttons/right.svg" height="22" alt="rechts"> | Nächster Titel |
+| <img src="docs/img/buttons/r3.svg" height="22" alt="R3"> oder <img src="docs/img/buttons/l3.svg" height="22" alt="L3"> + <img src="docs/img/buttons/left.svg" height="22" alt="links"> | Vorheriger Titel |
+| <img src="docs/img/buttons/r3.svg" height="22" alt="R3"> oder <img src="docs/img/buttons/l3.svg" height="22" alt="L3"> + <img src="docs/img/buttons/down.svg" height="22" alt="unten"> | Pause oder weiter |
 
 ### An einem Radio in einem Raum
 
+Ein Radio in einem Raum hat kein Senderrad. Es zeigt Quelle und Titel und spielt, sobald es auf Free Radio FM steht.
+
 | Taste | Wirkung |
 |---|---|
-| R2 | Nächster Titel oder Sender |
-| L2 | Vorheriger Titel oder Sender |
-| R3 | Nächste Quelle |
-| Lautstärke | Die Taste des Spiels regelt sie; Quadrat und Kreis tun hier nichts |
+| <img src="docs/img/buttons/r3.svg" height="22" alt="R3"> + <img src="docs/img/buttons/right.svg" height="22" alt="rechts"> | Nächster Titel |
+| <img src="docs/img/buttons/r3.svg" height="22" alt="R3"> + <img src="docs/img/buttons/left.svg" height="22" alt="links"> | Vorheriger Titel |
+| <img src="docs/img/buttons/r3.svg" height="22" alt="R3"> + <img src="docs/img/buttons/down.svg" height="22" alt="unten"> | Pause oder weiter |
+| Lautstärke | Die Taste des Spiels am Radio regelt sie |
 
 ### Im Menü
 
 | Taste | Wirkung |
 |---|---|
-| L1 + R1 + rechts | Menü öffnen oder schließen |
-| Oben, unten | Zeile wählen; oben auf der ersten Zeile erreicht die Tab-Leiste |
-| Links, rechts | Seite zurück, vor |
-| L1, R1 | Anderer Tab |
-| Kreuz | Abspielen; auf dem laufenden Eintrag Pause oder weiter. Unter Suchen: Genre öffnen, Land wechseln (erste Zeile) oder Sender hinzufügen. In einer gruppierten Musik-Ansicht: Gruppe öffnen |
-| Dreieck | Favorit an oder aus |
-| Quadrat | SoundCloud: nächste Quelle. Sender: zweimal drücken entfernt den Sender. Suchen: Sender anhören, ohne ihn hinzuzufügen. Musik: nächste Ansicht |
-| Kreis | Schließen, oder zurück aus einer Gruppe oder einer Seite des Verzeichnisses |
-| L2, R2 | Zurück-, vorspulen; halten wiederholt |
-| L3, R3 | Leiser, lauter: die Lautstärke, die gerade gilt (im Fahrzeug die Radio-Lautstärke, zu Fuß die Lautstärke zu Fuß); halten wiederholt |
-| Touchpad | URL & QR: die Adresse der Webseite; Touchpad oder Kreis führt zurück |
-| OPTIONS | Einstellungen; oben und unten wählen, links, rechts und Kreuz ändern, Kreis oder OPTIONS schließt |
+| <img src="docs/img/buttons/l1.svg" height="22" alt="L1"> + <img src="docs/img/buttons/r1.svg" height="22" alt="R1"> + <img src="docs/img/buttons/right.svg" height="22" alt="rechts"> | Menü öffnen oder schließen |
+| <img src="docs/img/buttons/up.svg" height="22" alt="Oben">, <img src="docs/img/buttons/down.svg" height="22" alt="unten"> | Zeile wählen; oben auf der ersten Zeile erreicht die Tab-Leiste |
+| <img src="docs/img/buttons/left.svg" height="22" alt="Links">, <img src="docs/img/buttons/right.svg" height="22" alt="rechts"> | Seite zurück, vor |
+| <img src="docs/img/buttons/l1.svg" height="22" alt="L1">, <img src="docs/img/buttons/r1.svg" height="22" alt="R1"> | Anderer Tab |
+| <img src="docs/img/buttons/cross.svg" height="22" alt="Kreuz"> | Abspielen; auf dem laufenden Eintrag Pause oder weiter. Unter Suchen: Genre öffnen, Land wechseln (erste Zeile) oder Sender hinzufügen. In einer gruppierten Musik-Ansicht: Gruppe öffnen |
+| <img src="docs/img/buttons/triangle.svg" height="22" alt="Dreieck"> | Favorit an oder aus |
+| <img src="docs/img/buttons/square.svg" height="22" alt="Quadrat"> | SoundCloud: nächste Quelle. Sender: zweimal drücken entfernt den Sender. Suchen: Sender anhören, ohne ihn hinzuzufügen. Musik: nächste Ansicht |
+| <img src="docs/img/buttons/circle.svg" height="22" alt="Kreis"> | Schließen, oder zurück aus einer Gruppe oder einer Seite des Verzeichnisses |
+| <img src="docs/img/buttons/l2.svg" height="22" alt="L2">, <img src="docs/img/buttons/r2.svg" height="22" alt="R2"> | Zurück-, vorspulen; halten wiederholt |
+| <img src="docs/img/buttons/l3.svg" height="22" alt="L3">, <img src="docs/img/buttons/r3.svg" height="22" alt="R3"> | Leiser, lauter: die Lautstärke, die gerade gilt (im Fahrzeug die Radio-Lautstärke, zu Fuß die Lautstärke zu Fuß); halten wiederholt |
+| <img src="docs/img/buttons/touchpad.svg" height="22" alt="Touchpad"> | URL & QR: die Adresse der Webseite; Touchpad oder Kreis führt zurück |
+| <img src="docs/img/buttons/options.svg" height="22" alt="OPTIONS"> | Einstellungen; oben und unten wählen, links, rechts und Kreuz ändern, Kreis oder OPTIONS schließt |
 
 Beide Ansichten haben dieselben Tasten. Die große Ansicht zeigt fünf Zeilen, die klassische sieben und dazu eine Tastenlegende.
 
@@ -552,7 +503,7 @@ Die Logs liest du am einfachsten auf der Webseite im Abschnitt „Protokolle“.
 Du brauchst das [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) mit libcurl und mbedTLS in seinem Ordner `target/lib`. Am einfachsten ist ein Docker-Image mit diesem SDK. `PS5_PAYLOAD_SDK` zeigt auf den Ordner des SDK. Wie die Release-Dateien gebaut werden, steht in `.github/workflows/release.yml`, der Ablauf eines Releases in `docs/RELEASE.md`.
 
 ```sh
-git clone https://github.com/corgan2222/PS5-GTAVI-Free-Radio-FM.git
+git clone https://github.com/corgan2222/PS5-Free-Radio-FM.git
 ```
 
 | Befehl | Was er tut | Braucht |
