@@ -1582,21 +1582,10 @@ int main(void) {
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     int lock = socket(AF_INET, SOCK_DGRAM, 0);
-    for (int i = 0;; i++) {                       /* an older copy, or VI-Patch's own player, may hold the lock: ask it to stop */
+    for (int i = 0;; i++) {                       /* an older copy of either build, or VI-Patch's own player, may hold the lock: ask it to stop */
         a.sin_port = htons(RADIO_LOCK_PORT);
         if (lock >= 0 && !bind(lock, (struct sockaddr *)&a, sizeof a)) break;
         if (i >= 30) return 1;
-        if (!i) {                                 /* the other kind of build is left running (instance.h) */
-            char r[64], head[160];
-            ask_running("build", r, sizeof r);
-            if (instance_foreign(RADIO_BUILD, r)) {
-                instance_refused("player", r);
-                if (sceSystemServiceParamGetInt(1, &g_sys_lang)) g_sys_lang = -1;
-                tr_fmt(head, sizeof head, tr_in(player_lang(), T_REFUSED), RADIO_VERSION);
-                ps5_notice(head, "");
-                return 1;
-            }
-        }
         int c = socket(AF_INET, SOCK_DGRAM, 0);
         a.sin_port = htons(RADIO_CTL_PORT);
         if (c >= 0) { sendto(c, "stop", 4, 0, (struct sockaddr *)&a, sizeof a); close(c); }

@@ -1,8 +1,8 @@
-// One radio at a time. The player holds UDP RADIO_LOCK_PORT; a new start that finds it taken asks the running player
-// "build" on the control port. It answers RADIO_BUILD and its version ("one 0.68": the single file, "two 0.68": the
-// two payloads). The same kind of build is asked to stop and replaced, as an update needs. The other kind is left
-// running and the new start ends: the single file and the two payloads never run beside each other. No answer means
-// a radio before 0.68 (always two payloads) or another player on these ports: replaced, as before 0.68.
+// One radio at a time. The player holds UDP RADIO_LOCK_PORT; a new player that finds it taken asks the running one to
+// stop and takes over, whichever build either is: that is how an update works, and how the single file replaces the
+// two payloads. The running player answers "build" on the control port with RADIO_BUILD and its version ("one 0.68":
+// the single file, "two 0.68": the two payloads). The two payloads' menu asks that before it starts and ends when
+// the single file runs, which has a menu of its own.
 #pragma once
 #include <stdio.h>
 #include <string.h>
