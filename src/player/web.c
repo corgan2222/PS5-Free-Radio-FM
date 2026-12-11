@@ -352,7 +352,7 @@ static int unbase64(const char *in, unsigned char *out, size_t cap) {
 
 static int cmd_allowed(const char *c) {
     static const char *const ok[] = { "next", "prev", "pause", "resume", "vol ", "cat ", "goto ", "rescan", "foot ", "notify ", "fvol ",
-                                      "shuffle ", NULL };
+                                      "shuffle ", "seek ", NULL };
     for (int i = 0; ok[i]; i++)
         if (!strncmp(c, ok[i], strlen(ok[i]))) return strlen(c) < 300;   /* goto may name a group */
     return 0;

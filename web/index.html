@@ -4158,6 +4158,12 @@ function render() {
   if (state.dur > 0) {
     var pct = Math.round(100 * Math.min(state.elapsed, state.dur) / state.dur);
     $("p-bar").firstChild.style.width = pct + "%"; $("p-bar").setAttribute("aria-valuenow", pct);
+    $("p-bar").style.cursor = "pointer";
+    $("p-bar").onclick = function (ev) {                    /* a click on the bar: play from there */
+      var r = this.getBoundingClientRect(), at = (ev.clientX - r.left) / r.width;
+      if (document.documentElement.dir === "rtl") at = 1 - at;
+      if (!demo && state.dur > 0) cmd("seek =" + Math.round(Math.max(0, Math.min(1, at)) * state.dur));
+    };
     $("p-at").textContent = clock(state.elapsed); $("p-len").textContent = clock(state.dur);
   }
   var tab = live ? "st" : mus ? "mu" : "sc";
