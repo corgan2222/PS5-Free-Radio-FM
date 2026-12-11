@@ -167,6 +167,7 @@
   .ico { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .views { display: grid; grid-template-columns: repeat(6, 1fr); border-radius: 14px; margin-bottom: 10px; }
   @media (max-width: 620px) { .views { grid-template-columns: repeat(3, 1fr); } }
+  .views.two { grid-template-columns: 1fr 1fr; }
   .views label { padding: 7px 2px; font-size: 14px; text-align: center; }
   .kinds { display: grid; grid-template-columns: repeat(4, 1fr); border-radius: 14px; margin-bottom: 4px; }
   .kinds label { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 6px; font-size: 14px; }
@@ -281,7 +282,12 @@
     <ul class="tracks" id="favs"></ul>
     </div>
     <div id="c-tracks" role="tabpanel" aria-labelledby="tab-sc">
+    <div class="seg views two" role="radiogroup" aria-label="Show your SoundCloud tracks by">
+      <input type="radio" name="scview" id="sv-all" value="" checked><label for="sv-all">All</label>
+      <input type="radio" name="scview" id="sv-source" value="source"><label for="sv-source">Sources</label>
+    </div>
     <input type="text" class="find" id="find" placeholder="Search your tracks" aria-label="Search tracks">
+    <div class="crumb" id="t-crumb" hidden><button type="button" id="t-back">Back</button><b id="t-group"></b></div>
     <ul class="tracks" id="tracks"></ul>
     <div class="sub" id="t-count"></div>
     <h2 style="margin-top:22px">Profiles</h2>
@@ -464,10 +470,15 @@ var EN_PLURAL = {
   "{n} artists": { one: "{n} artist", other: "{n} artists" },
   "{n} albums": { one: "{n} album", other: "{n} albums" },
   "{n} genres": { one: "{n} genre", other: "{n} genres" },
-  "{n} playlists": { one: "{n} playlist", other: "{n} playlists" }
+  "{n} playlists": { one: "{n} playlist", other: "{n} playlists" },
+  "{n} sources": { one: "{n} source", other: "{n} sources" }
 };
 var I18N = {
 "de": {
+  "Show your SoundCloud tracks by": "SoundCloud-Titel anzeigen nach",
+  "Profile": "Profil",
+  "Playlist": "Playlist",
+  "{n} sources": {"one":"{n} Quelle", "other":"{n} Quellen"},
   "Logs": "Protokolle",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "Rechnernamen und Titelnamen bleiben in den Protokollen. Lies ein Protokoll, bevor du es öffentlich postest.",
   "Download": "Herunterladen",
@@ -662,6 +673,10 @@ var I18N = {
   "{n} playlists": { "one": "{n} Playlist", "other": "{n} Playlists" }
 },
 "es": {
+  "Show your SoundCloud tracks by": "Mostrar tus pistas de SoundCloud por",
+  "Profile": "Perfil",
+  "Playlist": "Lista de reproducción",
+  "{n} sources": {"one":"{n} fuente", "many":"{n} fuentes", "other":"{n} fuentes"},
   "Logs": "Registros",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "Los nombres de equipos y de canciones quedan en los registros. Lee un registro antes de publicarlo.",
   "Download": "Descargar",
@@ -856,6 +871,10 @@ var I18N = {
   "{n} playlists": { "one": "{n} lista de reproducción", "many": "{n} listas de reproducción", "other": "{n} listas de reproducción" }
 },
 "fr": {
+  "Show your SoundCloud tracks by": "Afficher vos titres SoundCloud par",
+  "Profile": "Profil",
+  "Playlist": "Playlist",
+  "{n} sources": {"one":"{n} source", "many":"{n} sources", "other":"{n} sources"},
   "Logs": "Journaux",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "Les noms d'hôtes et de titres restent dans les journaux. Lis un journal avant de le publier.",
   "Download": "Télécharger",
@@ -1050,6 +1069,10 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlist", "many": "{n} playlists", "other": "{n} playlists" }
 },
 "it": {
+  "Show your SoundCloud tracks by": "Mostra i tuoi brani SoundCloud per",
+  "Profile": "Profilo",
+  "Playlist": "Playlist",
+  "{n} sources": {"one":"{n} sorgente", "many":"{n} sorgenti", "other":"{n} sorgenti"},
   "Logs": "Log",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "I nomi dei computer e dei brani restano nei log. Leggi un log prima di pubblicarlo.",
   "Download": "Scarica",
@@ -1244,6 +1267,10 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlist", "many": "{n} playlist", "other": "{n} playlist" }
 },
 "pt": {
+  "Show your SoundCloud tracks by": "Mostrar as suas faixas do SoundCloud por",
+  "Profile": "Perfil",
+  "Playlist": "Lista de reprodução",
+  "{n} sources": {"one":"{n} fonte", "many":"{n} fontes", "other":"{n} fontes"},
   "Logs": "Registos",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "Os nomes de computadores e de faixas ficam nos registos. Leia um registo antes de o publicar.",
   "Download": "Transferir",
@@ -1438,6 +1465,10 @@ var I18N = {
   "{n} playlists": { "one": "{n} lista de reprodução", "many": "{n} listas de reprodução", "other": "{n} listas de reprodução" }
 },
 "nl": {
+  "Show your SoundCloud tracks by": "Toon je SoundCloud-tracks per",
+  "Profile": "Profiel",
+  "Playlist": "Playlist",
+  "{n} sources": {"one":"{n} bron", "other":"{n} bronnen"},
   "Logs": "Logboeken",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "Computernamen en titelnamen blijven in de logboeken staan. Lees een logboek voordat je het openbaar plaatst.",
   "Download": "Downloaden",
@@ -1632,6 +1663,10 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlist", "other": "{n} playlists" }
 },
 "pl": {
+  "Show your SoundCloud tracks by": "Pokaż utwory z SoundCloud według",
+  "Profile": "Profil",
+  "Playlist": "Playlista",
+  "{n} sources": {"one":"{n} źródło", "few":"{n} źródła", "many":"{n} źródeł", "other":"{n} źródła"},
   "Logs": "Logi",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "Nazwy komputerów i utworów zostają w logach. Przeczytaj log, zanim opublikujesz go publicznie.",
   "Download": "Pobierz",
@@ -1826,6 +1861,10 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlista", "few": "{n} playlisty", "many": "{n} playlist", "other": "{n} playlist" }
 },
 "ro": {
+  "Show your SoundCloud tracks by": "Afișează piesele SoundCloud după",
+  "Profile": "Profil",
+  "Playlist": "Playlist",
+  "{n} sources": {"one":"{n} sursă", "few":"{n} surse", "other":"{n} de surse"},
   "Logs": "Jurnale",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "Numele calculatoarelor și ale pieselor rămân în jurnale. Citește un jurnal înainte să-l publici.",
   "Download": "Descarcă",
@@ -2020,6 +2059,10 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlist", "few": "{n} playlisturi", "other": "{n} de playlisturi" }
 },
 "hu": {
+  "Show your SoundCloud tracks by": "SoundCloud-számok csoportosítása",
+  "Profile": "Profil",
+  "Playlist": "Lejátszási lista",
+  "{n} sources": {"one":"{n} forrás", "other":"{n} forrás"},
   "Logs": "Naplók",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "A gépnevek és a számok címei a naplókban maradnak. Olvasd el a naplót, mielőtt nyilvánosan közzéteszed.",
   "Download": "Letöltés",
@@ -2214,6 +2257,10 @@ var I18N = {
   "{n} playlists": { "one": "{n} lejátszási lista", "other": "{n} lejátszási lista" }
 },
 "ru": {
+  "Show your SoundCloud tracks by": "Группировка треков SoundCloud",
+  "Profile": "Профиль",
+  "Playlist": "Плейлист",
+  "{n} sources": {"one":"{n} источник", "few":"{n} источника", "many":"{n} источников", "other":"{n} источника"},
   "Logs": "Журналы",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "Имена компьютеров и треков остаются в журналах. Прочитайте журнал, прежде чем публиковать его.",
   "Download": "Скачать",
@@ -2408,6 +2455,10 @@ var I18N = {
   "{n} playlists": { "one": "{n} плейлист", "few": "{n} плейлиста", "many": "{n} плейлистов", "other": "{n} плейлиста" }
 },
 "uk": {
+  "Show your SoundCloud tracks by": "Групування треків SoundCloud",
+  "Profile": "Профіль",
+  "Playlist": "Плейлист",
+  "{n} sources": {"one":"{n} джерело", "few":"{n} джерела", "many":"{n} джерел", "other":"{n} джерела"},
   "Logs": "Журнали",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "Імена комп'ютерів і треків лишаються в журналах. Прочитайте журнал, перш ніж публікувати його.",
   "Download": "Завантажити",
@@ -2602,6 +2653,10 @@ var I18N = {
   "{n} playlists": { "one": "{n} плейлист", "few": "{n} плейлисти", "many": "{n} плейлистів", "other": "{n} плейлиста" }
 },
 "tr": {
+  "Show your SoundCloud tracks by": "SoundCloud parçalarını şuna göre göster",
+  "Profile": "Profil",
+  "Playlist": "Çalma listesi",
+  "{n} sources": {"one":"{n} kaynak", "other":"{n} kaynak"},
   "Logs": "Kayıtlar",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "Bilgisayar adları ve parça adları kayıtlarda kalır. Bir kaydı herkese açık paylaşmadan önce oku.",
   "Download": "İndir",
@@ -2796,6 +2851,10 @@ var I18N = {
   "{n} playlists": { "one": "{n} çalma listesi", "other": "{n} çalma listesi" }
 },
 "ja": {
+  "Show your SoundCloud tracks by": "SoundCloudのトラックの表示方法",
+  "Profile": "プロフィール",
+  "Playlist": "プレイリスト",
+  "{n} sources": {"other":"{n}個のソース"},
   "Logs": "ログ",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "ホスト名と曲名はログに残ります。公開する前にログを読んでください。",
   "Download": "ダウンロード",
@@ -2990,6 +3049,10 @@ var I18N = {
   "{n} playlists": { "other": "{n}個のプレイリスト" }
 },
 "ko": {
+  "Show your SoundCloud tracks by": "SoundCloud 트랙 보기 기준",
+  "Profile": "프로필",
+  "Playlist": "재생목록",
+  "{n} sources": {"other":"소스 {n}개"},
   "Logs": "로그",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "호스트 이름과 곡 이름은 로그에 남습니다. 공개하기 전에 로그를 읽어 보세요.",
   "Download": "다운로드",
@@ -3184,6 +3247,10 @@ var I18N = {
   "{n} playlists": { "other": "재생목록 {n}개" }
 },
 "zh-CN": {
+  "Show your SoundCloud tracks by": "SoundCloud 曲目显示方式",
+  "Profile": "个人资料",
+  "Playlist": "播放列表",
+  "{n} sources": {"other":"{n} 个来源"},
   "Logs": "日志",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "设备名和曲目名会留在日志中。公开发布前请先阅读日志。",
   "Download": "下载",
@@ -3378,6 +3445,10 @@ var I18N = {
   "{n} playlists": { "other": "{n} 个播放列表" }
 },
 "zh-TW": {
+  "Show your SoundCloud tracks by": "SoundCloud 曲目顯示方式",
+  "Profile": "個人檔案",
+  "Playlist": "播放清單",
+  "{n} sources": {"other":"{n} 個來源"},
   "Logs": "日誌",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "裝置名稱和曲目名稱會留在日誌中。公開發布前請先閱讀日誌。",
   "Download": "下載",
@@ -3572,6 +3643,10 @@ var I18N = {
   "{n} playlists": { "other": "{n} 個播放清單" }
 },
 "th": {
+  "Show your SoundCloud tracks by": "แสดงแทร็ก SoundCloud ตาม",
+  "Profile": "โปรไฟล์",
+  "Playlist": "เพลย์ลิสต์",
+  "{n} sources": {"other":"{n} แหล่งเพลง"},
   "Logs": "บันทึก",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "ชื่อเครื่องและชื่อเพลงยังอยู่ในบันทึก อ่านบันทึกก่อนโพสต์สู่สาธารณะ",
   "Download": "ดาวน์โหลด",
@@ -3766,6 +3841,10 @@ var I18N = {
   "{n} playlists": { "other": "{n} เพลย์ลิสต์" }
 },
 "ar": {
+  "Show your SoundCloud tracks by": "عرض مقاطع SoundCloud حسب",
+  "Profile": "ملف شخصي",
+  "Playlist": "قائمة تشغيل",
+  "{n} sources": {"zero":"{n} مصدر", "one":"{n} مصدر", "two":"{n} مصدران", "few":"{n} مصادر", "many":"{n} مصدرًا", "other":"{n} مصدر"},
   "Logs": "السجلات",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "تبقى أسماء الأجهزة والمقاطع في السجلات. اقرأ السجل قبل نشره علنًا.",
   "Download": "تنزيل",
@@ -3960,6 +4039,10 @@ var I18N = {
   "{n} playlists": { "zero": "{n} قائمة تشغيل", "one": "{n} قائمة تشغيل", "two": "{n} قائمتا تشغيل", "few": "{n} قوائم تشغيل", "many": "{n} قائمة تشغيل", "other": "{n} قائمة تشغيل" }
 },
 "fa": {
+  "Show your SoundCloud tracks by": "نمایش ترک‌های SoundCloud بر اساس",
+  "Profile": "نمایه",
+  "Playlist": "فهرست پخش",
+  "{n} sources": {"one":"{n} منبع", "other":"{n} منبع"},
   "Logs": "گزارش‌ها",
   "Host names and track names stay in the logs. Read a log before you post it in public.": "نام دستگاه‌ها و قطعه‌ها در گزارش‌ها می‌ماند. پیش از انتشار عمومی، گزارش را بخوانید.",
   "Download": "دانلود",
@@ -4198,7 +4281,7 @@ function applyLang() {
   });
 }
 var state = { now: "", paused: false, vol: 35, folder: -1, pos: -1, elapsed: 0, dur: 0, foot: "pause", notify: true, fvol: 40, stations: [], profiles: [], tracks: 0 };
-var tracks = [], dates = [], tracksFor = -1;
+var tracks = [], dates = [], scparts = [], tracksFor = -1;   /* scparts: per track [artist, title, source] */
 var demo = false;
 var SAMPLE = {
   version: "",
@@ -4210,7 +4293,9 @@ var SAMPLE = {
     { name: "Deep Tunnel DnB", genre: "DnB", url: "http://dnb.example.com:8000/stream" },
     { name: "Coffeehouse Jazz", genre: "Jazz", url: "https://jazz.example.org/live.mp3" }
   ],
-  profiles: ["https://soundcloud.com/example"]
+  profiles: ["https://soundcloud.com/example", "https://soundcloud.com/example/sets/harbour-sessions"],
+  sources: [{ url: "https://soundcloud.com/example", name: "Late Night Archive", n: 4, why: "" },
+    { url: "https://soundcloud.com/example/sets/harbour-sessions", name: "Harbour Sessions", n: 3, why: "" }]
 };
 function $(id) { return document.getElementById(id); }
 function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -4233,6 +4318,11 @@ function clock(s) {
 }
 var SAMPLE_TRACKS = ["Low Tide Club - Harbour Lights (Live Set)", "Mira Sol - Night Bus", "Neon Ferry - Afterglow Mix #12",
   "Kettle & Kite - Paper Planes", "The Quiet Hours - Fog Machine", "Demo Artist - First Light", "Saltwater Static - Late Train Home"];
+/* artist, title, source: as /api/scparts sends them; two sources, a profile and a playlist (SAMPLE.sources) */
+var SAMPLE_SCPARTS = [["Low Tide Club", "Harbour Lights (Live Set)", "Harbour Sessions"], ["Mira Sol", "Night Bus", "Late Night Archive"],
+  ["Neon Ferry", "Afterglow Mix #12", "Late Night Archive"], ["Kettle & Kite", "Paper Planes", "Harbour Sessions"],
+  ["The Quiet Hours", "Fog Machine", "Late Night Archive"], ["Demo Artist", "First Light", "Late Night Archive"],
+  ["Saltwater Static", "Late Train Home", "Harbour Sessions"]];
 /* name, folder, artist, album, genre, source, playlist: as /api/music sends them */
 var SAMPLE_MUSIC = [
   ["Mira Sol - Glass Garden", "Glass Garden", "Mira Sol", "Glass Garden", "Electronic", "PS5", "Sunday Morning"],
@@ -4285,14 +4375,18 @@ SAMPLE_API["/api/logs"] = [{ name: "player.log", size: 412, time: 1796950866 }, 
 function load() {
   return api("/api/state").then(function (s) { if (s) state = s; }).catch(function () {
     if (demo) return;
-    demo = true; state = JSON.parse(JSON.stringify(SAMPLE)); tracks = SAMPLE_TRACKS; $("demo").hidden = false;
+    demo = true; state = JSON.parse(JSON.stringify(SAMPLE)); tracks = SAMPLE_TRACKS; scparts = SAMPLE_SCPARTS; $("demo").hidden = false;
     music = SAMPLE_MUSIC; state.folder = state.music; state.pos = 5; state.now = SAMPLE_MUSIC[5][0]; drawMusic();
     drawSources(SAMPLE_SOURCES); showProgress(SAMPLE_PROGRESS);
   }).then(function () {
     if (demo || tracksFor === state.tracks) return;          /* the list again only when its length changed */
     return api("/api/tracks").then(function (t) {
       if (!t) return;
-      return api("/api/dates").catch(function () { return []; }).then(function (d) { tracks = t; dates = d || []; tracksFor = state.tracks; drawTracks(); });
+      return Promise.all([api("/api/dates").catch(function () { return []; }), api("/api/scparts").catch(function () { return []; })]).then(function (r) {
+        tracks = t; dates = r[0] || []; tracksFor = state.tracks;
+        scparts = r[1] && r[1].length === t.length ? r[1] : [];   /* of another sync than the list: none, as the player does */
+        drawTracks();
+      });
     }).catch(function () {});
   }).then(function () {
     if (demo || musicFor === state.mtracks) return;          /* the music list again only when its length changed */
@@ -4372,24 +4466,30 @@ function groupCount(kind, n) {
     genre: t("{n} genres", { n: n }), playlist: t("{n} playlists", { n: n }) }[kind];
 }
 var mview = "", mgroup = null;
-/* "Unknown" is also the name the player knows the group by; only the page shows it translated */
-function mkey(m, kind) { return m[MCOL[kind]] || "Unknown"; }
 function gname(g) { return g.unknown ? t("Unknown") : g.name; }
 function lower(s) { return s.replace(/[A-Z]/g, function (c) { return c.toLowerCase(); }); }   /* as the player compares names */
-function groupsOf(kind) {
+/* Entries 0..n-1 by key(i), their group's name: "" for an unknown one, null for one in no group. Sorted by name;
+   "Unknown" is also the name the player knows the unknown group by, only the page shows it translated. Music and
+   SoundCloud group the same way. */
+function groupsOf(n, key) {
   var at = {}, list = [];
-  music.forEach(function (m, i) {
-    if (kind === "playlist" && !m[6]) return;                 /* in no playlist: in no group of that kind */
-    var k = mkey(m, kind), g = at[lower(k)];
-    if (!g) { g = at[lower(k)] = { name: k, items: [], unknown: !m[MCOL[kind]] }; list.push(g); }
+  for (var i = 0; i < n; i++) {
+    var v = key(i);
+    if (v === null) continue;
+    var k = v || "Unknown", g = at[lower(k)];
+    if (!g) { g = at[lower(k)] = { name: k, items: [], unknown: !v }; list.push(g); }
     g.items.push(i);
-  });
+  }
   return list.sort(function (a, b) { return a.name.localeCompare(b.name); });
 }
-function musicRow(cover, title, second) {
+function musicGroups(kind) {                                  /* in no playlist: in no group of that kind */
+  return groupsOf(music.length, function (i) { var m = music[i]; return kind === "playlist" && !m[6] ? null : m[MCOL[kind]]; });
+}
+/* A row of a list: its picture (cover: its address), first and second line. */
+function listRow(cover, title, second) {
   var li = el("li"); li.tabIndex = 0; li.setAttribute("role", "button");
   var box = el("div", "artbox"), img = el("img", "art"); img.alt = ""; img.loading = "lazy";
-  if (!demo) { img.src = "/cover?m=" + cover; img.onerror = function () { img.removeAttribute("src"); }; }
+  if (!demo) { img.src = cover; img.onerror = function () { img.removeAttribute("src"); }; }
   box.appendChild(img);
   var nm = el("div", "name"); nm.appendChild(el("b", null, title)); nm.appendChild(el("small", "num", second));
   var bars = el("span", "bars"); bars.setAttribute("aria-hidden", "true"); bars.appendChild(el("i")); bars.appendChild(el("i")); bars.appendChild(el("i"));
@@ -4402,25 +4502,25 @@ function drawMusic() {
   ul.textContent = "";
   $("m-crumb").hidden = !mview || mgroup === null;
   if (mview && mgroup === null) {                             /* the groups, each with its number of titles */
-    var groups = groupsOf(mview);
+    var groups = musicGroups(mview);
     groups.forEach(function (g) {
       if (q && gname(g).toLowerCase().indexOf(q) < 0) return;
       shown++;
-      var li = musicRow(g.items[0], gname(g), t("{n} titles", { n: g.items.length }));
+      var li = listRow("/cover?m=" + g.items[0], gname(g), t("{n} titles", { n: g.items.length }));
       li.onclick = function () { mgroup = g.name; $("m-find").value = ""; drawMusic(); };
       ul.appendChild(li);
     });
     count = groupCount(mview, groups.length);
     if (q) count = t("{shown} of {all}", { shown: shown, all: count });
   } else {                                                    /* titles: all of them, or the open group's */
-    var g = mview ? groupsOf(mview).filter(function (x) { return lower(x.name) === lower(mgroup); })[0] : null;
+    var g = mview ? musicGroups(mview).filter(function (x) { return lower(x.name) === lower(mgroup); })[0] : null;
     var items = g ? g.items : mview ? [] : music.map(function (m, i) { return i; });
     if (g) $("m-group").textContent = gname(g);
     items.forEach(function (i) {
       var m = music[i];
       if (q && (m[0] + " " + m[2] + " " + m[3]).toLowerCase().indexOf(q) < 0) return;
       shown++;
-      var li = musicRow(i, m[0], [m[1], m[5]].filter(Boolean).join(" \u00b7 "));   /* second line: folder and source */
+      var li = listRow("/cover?m=" + i, m[0], [m[1], m[5]].filter(Boolean).join(" \u00b7 "));   /* second line: folder and source */
       li.dataset.i = i;
       li.appendChild(star(state.music, i, { kind: 2, name: m[0], sub: m[1], src: m[5] }));
       li.onclick = function () {
@@ -4474,32 +4574,63 @@ function sendIcon(name, genre) {                              /* to the PS5, onc
   iconSent[name] = 1;
   return api("/api/iconpng", name + "\n" + makeIcon(name, genre).split(",")[1]).catch(function () {});
 }
+/* SoundCloud: all tracks, or grouped by the profile or playlist the sync listed them for (/api/scparts, the player's
+   groups of kind source). A track started inside a source keeps next, previous and shuffle in that source. */
+var scview = null, scgroup = null;                            /* null: not chosen yet, it follows the number of sources */
+function scSource(i) { return scparts[i] ? scparts[i][2] : ""; }
+/* Artist and title of track i: as the sync split them, else the name split at " - ", as the player lists it */
+function scArtistTitle(i) {
+  var p = scparts[i], name = tracks[i], d = name.indexOf(" - ");
+  if (p && p[0] && p[1]) return [p[0], p[1]];
+  return d > 0 ? [name.slice(0, d), name.slice(d + 3)] : [p && p[1] || name, ""];
+}
+function scKind(name) {                                       /* a playlist's address holds /sets/ */
+  var s = (state.sources || []).filter(function (x) { return lower(x.name) === lower(name); })[0];
+  return !s ? "" : /\/sets\//.test(s.url) ? t("Playlist") : t("Profile");
+}
 function drawTracks() {
-  var ul = $("tracks"), q = $("find").value.trim().toLowerCase(), shown = 0;
+  var ul = $("tracks"), q = $("find").value.trim().toLowerCase(), shown = 0, count;
+  var groups = groupsOf(tracks.length, scSource);
+  if (scview === null && tracks.length) { scview = groups.length > 1 ? "source" : ""; $(scview ? "sv-source" : "sv-all").checked = true; }
   ul.textContent = "";
-  tracks.forEach(function (name, i) {
-    if (q && name.toLowerCase().indexOf(q) < 0) return;
-    shown++;
-    var li = el("li"); li.tabIndex = 0; li.setAttribute("role", "button"); li.dataset.i = i;
-    var box = el("div", "artbox"), img = el("img", "art"); img.alt = ""; img.loading = "lazy";
-    if (!demo) { img.src = "/cover?n=" + i; img.onerror = function () { img.removeAttribute("src"); }; }
-    box.appendChild(img); box.appendChild(el("span", "no", String(i + 1)));
-    var day = dates[i] ? new Date(dates[i] + "T12:00:00") : null;
-    var nm = el("div", "name"); nm.appendChild(el("b", null, name));
-    nm.appendChild(el("small", "num", day && !isNaN(day) ? day.toLocaleDateString(LANG) : ""));
-    var bars = el("span", "bars"); bars.setAttribute("aria-hidden", "true"); bars.appendChild(el("i")); bars.appendChild(el("i")); bars.appendChild(el("i"));
-    var d = name.indexOf(" - ");                                 /* the artist above, the title below, as the player lists it */
-    li.appendChild(box); li.appendChild(nm); li.appendChild(bars);
-    li.appendChild(star(0, i, { kind: 0, name: d > 0 ? name.slice(0, d) : name, sub: d > 0 ? name.slice(d + 3) : "", src: "SoundCloud" }));
-    li.onclick = function () { state.folder = 0; state.pos = i; markTrack(); cmd("goto 0 " + i); };
-    li.onkeydown = function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); li.onclick(); } };
-    ul.appendChild(li);
-  });
+  $("t-crumb").hidden = !scview || scgroup === null;
+  if (scview && scgroup === null) {                           /* the sources, each with its kind and number of tracks */
+    groups.forEach(function (g) {
+      if (q && gname(g).toLowerCase().indexOf(q) < 0) return;
+      shown++;
+      var li = listRow("/cover?n=" + g.items[0], gname(g), [scKind(g.name), t("{n} tracks", { n: g.items.length })].filter(Boolean).join(" · "));
+      li.onclick = function () { scgroup = g.name; $("find").value = ""; drawTracks(); };
+      ul.appendChild(li);
+    });
+    count = t("{n} sources", { n: groups.length });
+    if (q) count = t("{shown} of {all}", { shown: shown, all: count });
+  } else {                                                    /* tracks: all of them, or the open source's */
+    var g = scview ? groups.filter(function (x) { return lower(x.name) === lower(scgroup); })[0] : null;
+    var items = g ? g.items : scview ? [] : tracks.map(function (x, i) { return i; });
+    if (g) $("t-group").textContent = gname(g);
+    items.forEach(function (i) {
+      var at = scArtistTitle(i), day = dates[i] ? new Date(dates[i] + "T12:00:00") : null;
+      if (q && (tracks[i] + " " + at.join(" ")).toLowerCase().indexOf(q) < 0) return;
+      shown++;
+      var li = listRow("/cover?n=" + i, at[0], [at[1], day && !isNaN(day) ? day.toLocaleDateString(LANG) : ""].filter(Boolean).join(" · "));
+      li.dataset.i = i;
+      li.firstChild.appendChild(el("span", "no", String(i + 1)));
+      li.appendChild(star(0, i, { kind: 0, name: at[0], sub: at[1], src: "SoundCloud" }));
+      li.onclick = function () { state.folder = 0; state.pos = i; markTrack(); cmd("goto 0 " + i + (g ? " source " + g.name : "")); };
+      ul.appendChild(li);
+    });
+    count = t("{n} tracks", { n: items.length });
+    if (g) count = t("{titles} in {group}", { titles: count, group: gname(g) });
+    if (q) count = t("{shown} of {all}", { shown: shown, all: count });
+  }
   if (!shown) ul.appendChild(el("li", "sub", tracks.length ? t("No track matches.") : t("No tracks yet. Add a profile below and sync.")));
-  var all = t("{n} tracks", { n: tracks.length });
-  $("t-count").textContent = !tracks.length ? "" : q ? t("{shown} of {all}", { shown: shown, all: all }) : all;
+  $("t-count").textContent = tracks.length ? count : "";
   markTrack();
 }
+Array.prototype.forEach.call(document.querySelectorAll("input[name=scview]"), function (r) {
+  r.onchange = function () { scview = r.value; scgroup = null; $("find").value = ""; drawTracks(); };
+});
+$("t-back").onclick = function () { scgroup = null; drawTracks(); };
 function markTrack() {
   Array.prototype.forEach.call($("tracks").children, function (li) {
     li.classList.toggle("on", state.folder === 0 && String(state.pos) === li.dataset.i);

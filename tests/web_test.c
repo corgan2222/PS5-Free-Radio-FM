@@ -222,6 +222,13 @@ int main(int argc, char **argv) {
     fclose(f);
     assert(http(port, "GET", "/api/music", "", out, sizeof out) == 200);
     assert(strstr(out, "[[\"One\",\"Rock\",\"Band\",\"First \\\"LP\\\"\",\"Rock\",\"\",\"\"],[\"Old\",\"Folder\",\"\",\"\",\"\",\"\",\"\"]]"));   /* a line without the source column: "" */
+    /* the SoundCloud tracks' artist, title and source */
+    snprintf(p, sizeof p, "%s/soundcloud.parts", dir);
+    f = fopen(p, "w");
+    fputs("Mira Sol\tNight Bus\tLate Night Mixes\nSolo\n", f);
+    fclose(f);
+    assert(http(port, "GET", "/api/scparts", "", out, sizeof out) == 200);
+    assert(strstr(out, "[[\"Mira Sol\",\"Night Bus\",\"Late Night Mixes\"],[\"Solo\",\"\",\"\"]]"));
     snprintf(p, sizeof p, "%s/stations.txt", dir);
     assert(http(port, "GET", "/../etc/passwd", "", out, sizeof out) == 404);
 

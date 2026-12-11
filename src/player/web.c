@@ -12,6 +12,8 @@
 //   POST /api/net/<op>    the network browser: hosts | shares | dirs | sources | add | del | scan | progress | jf_find | jf_login |
 //                         jf_qc_start | jf_qc_poll | dlna_find | dlna_dirs, input as lines (netfs.h)
 //   GET  /api/tracks      ["Artist - Title", ...]: the SoundCloud list, in order
+//   GET  /api/scparts     [["Artist","Title","Source"], ...]: per SoundCloud track its artist, title and the profile or
+//                         playlist it came from (soundcloud.parts; the player ignores it when its length differs)
 //   GET  /api/dates       ["2025-11-30", ...]: the day each of them was published, "" where unknown
 //   GET  /api/favs        [{"kind","name","sub","src","f","n"}, ...]: the favourites that are there (web_favs_json)
 //   GET  /api/logs        [{"name","size","time"}, ...]: player.log, menu.log and the logs of earlier starts, newest first
@@ -259,20 +261,22 @@ static int track_name(int n, char *name, size_t cap) {
     return found;
 }
 
-/* The music folder's names and meta, in the player's order. */
-static size_t music_json(char *out, size_t cap) {
+/* A file of the data folder with `ncol` tab-separated columns per line as [[...], ...] ("" for a missing column):
+   music.list (name, folder, artist, album, genre, source, playlist; the player writes it whenever it reads its
+   folders) and soundcloud.parts (artist, title, source; the sync writes it). */
+static size_t table_json(char *out, size_t cap, const char *file, int ncol) {
     char path[256], line[1024];
     size_t o = 0;
     int n = 0;
-    snprintf(path, sizeof path, "%s/music.list", g_dir);      /* the player writes it whenever it reads its folders */
+    snprintf(path, sizeof path, "%s/%s", g_dir, file);
     FILE *f = fopen(path, "r");
     out[o++] = '[';
     while (f && fgets(line, sizeof line, f) && o + 800 < cap) {
         line[strcspn(line, "\r\n")] = 0;
-        char *col[7] = { line, NULL, NULL, NULL, NULL, NULL, NULL };    /* name, folder, artist, album, genre, source, playlist */
-        for (int k = 1; k < 7 && col[k - 1]; k++) if ((col[k] = strchr(col[k - 1], '\t'))) *col[k]++ = 0;
+        char *col[7] = { line, NULL, NULL, NULL, NULL, NULL, NULL };
+        for (int k = 1; k < ncol && col[k - 1]; k++) if ((col[k] = strchr(col[k - 1], '\t'))) *col[k]++ = 0;
         if (n++) out[o++] = ',';
-        for (int k = 0; k < 7; k++) {
+        for (int k = 0; k < ncol; k++) {
             out[o++] = k ? ',' : '[';
             o = web_json_str(out, o, cap, col[k] ? col[k] : "");
         }
@@ -500,7 +504,9 @@ static void serve(int c) {
         int n = web_net(path + 9, body ? body : none, out, sizeof out);
         reply(c, n < 0 ? "422 Unprocessable Content" : "200 OK", "application/json", out, (size_t)(n < 0 ? -n : n));
     } else if (!post && !strcmp(path, "/api/music")) {
-        reply(c, "200 OK", "application/json", out, music_json(out, sizeof out));
+        reply(c, "200 OK", "application/json", out, table_json(out, sizeof out, "music.list", 7));
+    } else if (!post && !strcmp(path, "/api/scparts")) {
+        reply(c, "200 OK", "application/json", out, table_json(out, sizeof out, "soundcloud.parts", 3));
     } else if (!post && !strcmp(path, "/api/logs")) {
         reply(c, "200 OK", "application/json", out, logs_json(out, sizeof out));
     } else if (!post && !strncmp(path, "/api/log?name=", 14)) {
