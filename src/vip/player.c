@@ -1564,8 +1564,8 @@ int radio_one_started(void);                      /* src/one/main.c: starts the 
 
 int main(void) {
     /* The ELF loader calls every payload "payload.elf". A name of its own tells a payload manager and a log which
-       process this is; the kernel keeps 19 signs. */
-    (void)syscall(SYS_thr_set_name, -1, !strcmp(RADIO_BUILD, "one") ? "gta6-free-radio-fm.elf" : "gta6-frfm-player.elf");
+       process this is. The kernel keeps 19 signs, so the name goes without its ending. */
+    (void)syscall(SYS_thr_set_name, -1, !strcmp(RADIO_BUILD, "one") ? "gta6-free-radio-fm" : "gta6-frfm-player");
     mkdir(DATA, 0777);
     mkdir(DATA "/music", 0755);
     netfs_http_get = http_get;
