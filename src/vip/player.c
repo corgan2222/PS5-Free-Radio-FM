@@ -768,6 +768,8 @@ static void room_tick(double t, int got_out) {
     next = t + 1.0;
     uint64_t on[CAP];
     int n = game_emitters(on, CAP), room = 0;
+    static int said = -2;                           /* the first answer, and each change between readable and not */
+    if ((n < 0) != (said < 0) || said == -2) { said = n; L("game: the world's radios %s (%d on our station)", n < 0 ? "cannot be read" : "are read", n); }
     if (n < 0) return;                              /* unreadable just now: keep what was */
     if (t - out_at < 3.0) { ncar = n; memcpy(car, on, sizeof(uint64_t) * (size_t)n); }
     for (int i = 0; i < n; i++) {
