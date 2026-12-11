@@ -1539,8 +1539,9 @@ static int poll_now(int stop) {
         snprintf(c, sizeof c, "list 0 %d", cur - 1);
         g_v.nart[0] = g_v.nttl[0] = 0;
         if (player(c, r, sizeof r) > 0 && sc_fields(r, f) && !strcmp(f[0], g_v.now)) {
-            snprintf(g_v.nart, sizeof g_v.nart, "%s", f[1]);
-            snprintf(g_v.nttl, sizeof g_v.nttl, "%s", f[2]);
+            /* the cards show nttl large and nart below it: for SoundCloud the artist comes first */
+            if (f[1][0] && f[2][0]) { snprintf(g_v.nttl, sizeof g_v.nttl, "%s", f[1]); snprintf(g_v.nart, sizeof g_v.nart, "%s", f[2]); }
+            else snprintf(g_v.nttl, sizeof g_v.nttl, "%s", f[2][0] ? f[2] : f[0]);
             snprintf(g_v.nkey, sizeof g_v.nkey, "%s", g_v.now);
         }
     }
@@ -1698,9 +1699,10 @@ static int refresh(int force_list) {
                 g_v.idx[n] = by_src ? atoi(buf) : first + n;
                 tabs(by_src ? strchr(buf, '\t') ? strchr(buf, '\t') + 1 : buf + strlen(buf) : buf, f, 3);
                 snprintf(g_v.pkey[n], 256, "%s", f[0]);    /* the name: its picture's */
-                if (sc) {                                   /* a SoundCloud track: its title, its artist below */
-                    snprintf(g_v.names[n], 256, "%s", f[2] && f[2][0] ? f[2] : f[0]);
-                    snprintf(g_v.sub[n], sizeof g_v.sub[n], "%s", f[1] ? f[1] : "");
+                if (sc) {                                   /* a SoundCloud track: its artist, its title below */
+                    int both = f[1] && f[1][0] && f[2] && f[2][0];
+                    snprintf(g_v.names[n], 256, "%s", both ? f[1] : f[2] && f[2][0] ? f[2] : f[0]);
+                    snprintf(g_v.sub[n], sizeof g_v.sub[n], "%s", both ? f[2] : "");
                 } else {                                    /* a music entry: its folder and source below */
                     snprintf(g_v.names[n], 256, "%s", f[0]);
                     snprintf(g_v.sub[n], sizeof g_v.sub[n], "%s", f[1] ? f[1] : "");
@@ -2164,10 +2166,12 @@ int main(void) {
                 }
             }
             if (edge & B_CIRCLE) { open = want = 0; dirty = 1; }
-            if (edge & (B_L2 | B_R2)) {                      /* ten seconds back or on; the card's bar follows at once */
-                char r[64];
-                int pos = 0, dur = 0;
-                if (player(edge & B_R2 ? "seek +10" : "seek -10", r, sizeof r) > 0 && sscanf(r, "%d %d", &pos, &dur) == 2 && dur > 0) {
+            if (edge & (B_L2 | B_R2)) {                      /* back or on; the card's bar follows at once */
+                char r[64], c[24];
+                int pos = 0, dur = 0, step = g_v.dur / 60;  /* a sixtieth of the title: 10 s in a song, up to 2 min in a long set */
+                step = step < 10 ? 10 : step > 120 ? 120 : step;
+                snprintf(c, sizeof c, "seek %c%d", edge & B_R2 ? '+' : '-', step);
+                if (player(c, r, sizeof r) > 0 && sscanf(r, "%d %d", &pos, &dur) == 2 && dur > 0) {
                     g_v.elapsed = pos; g_v.dur = dur; dirty = 1;
                 }
             }
