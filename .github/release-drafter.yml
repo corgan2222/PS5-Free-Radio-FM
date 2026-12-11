@@ -1,0 +1,92 @@
+# Release Drafter keeps the notes of the next release up to date as pull requests are merged.
+#
+#   workflows/release-drafter.yml  rewrites the draft on every push to master
+#   workflows/autolabeler.yml      labels a pull request from its branch, title and files
+#   workflows/release.yml          builds the ELF files when the release is published and attaches them
+#
+# The version below is a suggestion. RADIO_VERSION in src/player/radio_version.h is the version that counts:
+# release.yml refuses a release whose tag is not v<RADIO_VERSION>. Edit the tag before publishing when they differ.
+# Syntax: release-drafter v7 (categories with `when`, version resolvers and pre-exclude as category types).
+
+name-template: 'PS5 GTAVI Free Radio FM v$RESOLVED_VERSION'
+tag-template: 'v$RESOLVED_VERSION'
+
+# `exclusive: true` and the order: a pull request lands under the first heading it matches and under no other.
+categories:
+  - title: 'Features'
+    exclusive: true
+    when:
+      labels: ['feature', 'enhancement']
+  - title: 'Fixes'
+    exclusive: true
+    when:
+      labels: ['fix', 'bugfix', 'bug']
+  - title: 'Tests'
+    exclusive: true
+    when:
+      labels: ['test']
+  - title: 'Build and CI'
+    exclusive: true
+    when:
+      labels: ['ci', 'build', 'dependencies']
+  - title: 'Documentation'
+    exclusive: true
+    when:
+      labels: ['documentation']
+  - title: 'Maintenance'
+    exclusive: true
+    when:
+      labels: ['chore', 'refactor']
+
+  - type: 'pre-exclude'
+    when:
+      label: 'skip-changelog'
+
+  # The radio raises the last digit for every release (0.78, 0.79, ...). Only a pull request labelled `major` or
+  # `minor` proposes a bigger step.
+  - type: 'version-resolver'
+    semver-increment: 'major'
+    when:
+      label: 'major'
+  - type: 'version-resolver'
+    semver-increment: 'minor'
+    when:
+      label: 'minor'
+  - type: 'version-resolver'
+    semver-increment: 'patch'
+
+change-template: '- $TITLE (#$NUMBER)'
+change-title-escapes: '\<*_&'
+no-changes-template: '- Nothing that reaches a user.'
+
+# Branch prefixes of this project: feature/, fix/, docs/, test/, chore/.
+autolabeler:
+  - labels: ['feature']
+    branch: ['/^feature\/.+/', '/^feat\/.+/']
+  - labels: ['fix']
+    branch: ['/^fix\/.+/', '/^bugfix\/.+/']
+    title: ['/^fix/i']
+  - labels: ['test']
+    branch: ['/^test\/.+/']
+  - labels: ['documentation']
+    branch: ['/^docs?\/.+/']
+    files: ['*.md', 'docs/**']
+  - labels: ['ci']
+    files: ['.github/**']
+  - labels: ['chore']
+    branch: ['/^chore\/.+/']
+
+template: |
+  ## Changes
+
+  $CHANGES
+
+  ## Install
+
+  Send `ps5-mvfg-v0.10.elf` (a build of [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) V0.10, for the in-game
+  menu) and then `gta6-free-radio-fm.elf` to the ELF loader of your PS5 on port 9021, or put both into an autoload
+  group of your payload manager in that order. Start GTA VI after ps5-mvfg. The radio replaces a running Free Radio FM
+  of any earlier version. `gta6-free-radio-fm-player.elf` and `gta6-free-radio-fm-menu.elf` are for development; you
+  do not need them. `SHA256SUMS.txt` holds the checksums of every ELF file.
+
+  **Full changelog**: https://github.com/$OWNER/$REPOSITORY/compare/$PREVIOUS_TAG...v$RESOLVED_VERSION

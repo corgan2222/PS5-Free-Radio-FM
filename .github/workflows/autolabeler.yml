@@ -1,0 +1,21 @@
+name: Auto Label
+
+# Labels a pull request from its branch, title and files, by the `autolabeler:` block of .github/release-drafter.yml.
+# release-drafter v7 runs the labelling as an action of its own. pull_request, not pull_request_target: a pull
+# request from a fork gets no writable token.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  auto_label:
+    runs-on: ubuntu-latest
+    permissions:
+      # A job's permissions replace the workflow's: contents to read the configuration, pull-requests to label.
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: release-drafter/release-drafter/autolabeler@v7

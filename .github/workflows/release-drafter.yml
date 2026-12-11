@@ -1,0 +1,21 @@
+name: Release Drafter
+
+# Every push to master rewrites the draft of the next release. workflow_dispatch rebuilds it by hand, to see how a
+# change to .github/release-drafter.yml sorts without merging something.
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  update_release_draft:
+    runs-on: ubuntu-latest
+    steps:
+      # No checkout: the action reads .github/release-drafter.yml through the API.
+      - uses: release-drafter/release-drafter@v7
+        with:
+          config-name: release-drafter.yml
