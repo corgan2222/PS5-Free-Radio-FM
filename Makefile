@@ -47,16 +47,16 @@ PLAYER_DEPS := $(wildcard src/player/*.h src/vip/*.h)
 
 $(PLAYER): build/smb2/.done $(PLAYER_SRCS) $(PLAYER_DEPS)
 	$(CC) $(CFLAGS) -Isrc/player -Isrc/third_party $(SMB_INC) -o $@ $(PLAYER_SRCS) build/smb2/*.o \
-		$(FAAD_FLAGS) $(FAAD_SRCS) $(NET_LIBS) -lkernel_sys -lpthread -lkernel
+		$(FAAD_FLAGS) $(FAAD_SRCS) $(NET_LIBS) -lkernel_sys -lSceSystemService -lpthread -lkernel
 
 $(FONT_H): assets/Roboto-Medium.ttf tools/embed.py
 	$(PYTHON) tools/embed.py $< $@ g_roboto_ttf
 
 MENU_DEPS := src/menu/qr3.h src/menu/rm_block.h src/menu/rm_cave.h src/vip/genres.h src/player/radio_version.h \
-             src/player/mvfg_bridge.h $(FONT_H)
+             src/player/mvfg_bridge.h src/player/lang.h $(FONT_H)
 
 $(MENU): src/menu/menu.c $(MENU_DEPS)
-	$(CC) $(CFLAGS) -Isrc/third_party -Ibuild -o $@ src/menu/menu.c -lkernel_sys -lkernel
+	$(CC) $(CFLAGS) -Isrc/third_party -Ibuild -o $@ src/menu/menu.c -lkernel_sys -lSceSystemService -lkernel
 
 preview: build/menu-preview
 build/menu-preview: src/menu/menu.c $(MENU_DEPS)
@@ -70,7 +70,7 @@ build/host-smb2/.done: $(SMB_SRCS) $(SMB_DIR)/config.h
 	mkdir -p build/host-smb2 && cd build/host-smb2 && $(HOSTCC) -O1 -w -DHAVE_CONFIG_H -I../../$(SMB_DIR) \
 		-I../../$(SMB_DIR)/include -I../../$(SMB_DIR)/include/smb2 -I../../$(SMB_DIR)/lib -c $(addprefix ../../,$(SMB_SRCS)) && touch .done
 
-TESTS := audio_stream resampler jsmin m3u music shuffle qr3 directory label picture web netfs soundcloud fmp4 radio_hook
+TESTS := audio_stream resampler jsmin m3u music shuffle qr3 directory label lang picture web netfs soundcloud fmp4 radio_hook
 
 $(T)/audio_stream: tests/audio_stream_test.c src/player/as_core.c src/player/as_core.h
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ tests/audio_stream_test.c src/player/as_core.c -lpthread
@@ -88,8 +88,10 @@ $(T)/qr3: tests/qr3_test.c src/menu/qr3.h
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/menu -o $@ $<
 $(T)/directory: tests/directory_test.c src/vip/directory.c src/vip/directory.h
 	$(HOSTCC) $(HOSTCFLAGS) -DDIR_NO_NET -Isrc/vip -o $@ tests/directory_test.c src/vip/directory.c
-$(T)/label: tests/label_test.c src/vip/label.h
+$(T)/label: tests/label_test.c src/vip/label.h src/player/lang.h
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/vip -o $@ $<
+$(T)/lang: tests/lang_test.c src/player/lang.h $(FONT_H)
+	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -Isrc/third_party -Ibuild -o $@ $< -lm
 $(T)/picture: tests/picture_test.c src/vip/picture.c src/vip/picture.h
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/vip -o $@ tests/picture_test.c src/vip/picture.c
 $(T)/web: tests/web_test.c tests/sc_stub.c src/player/web.c src/player/web.h
@@ -103,7 +105,7 @@ $(T):
 	mkdir -p $@
 
 test: $(addprefix $(T)/,$(TESTS)) build/menu-preview
-	@set -e; for t in audio_stream resampler jsmin m3u music shuffle directory label picture netfs soundcloud fmp4 radio_hook; do \
+	@set -e; for t in audio_stream resampler jsmin m3u music shuffle directory label lang picture netfs soundcloud fmp4 radio_hook; do \
 		echo "== $$t"; ./$(T)/$$t > $(T)/$$t.log 2>&1 || { cat $(T)/$$t.log; exit 1; }; tail -n 1 $(T)/$$t.log; done
 	@echo "== web"; d=$$(mktemp -d); ./$(T)/web $$d > $(T)/web.log 2>&1 || { cat $(T)/web.log; exit 1; }; rm -rf $$d; tail -n 1 $(T)/web.log
 	@echo "== qr3"; if $(PYTHON) -c "import qrcode" 2>/dev/null; then $(PYTHON) tests/qr3_check.py $(T)/qr3; \
