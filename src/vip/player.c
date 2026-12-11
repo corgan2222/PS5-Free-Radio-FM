@@ -755,36 +755,26 @@ static int g_pad_event;                 /* PAD_* waiting for poll_cmd */
 /* Silent while the player is on foot: the game keeps a parked car's radio audible, here it stops. */
 static void put_gain(void) { float g = g_on_foot && !g_room ? 0.0f : (float)g_volume / 100.0f / 32768.0f; if (g_ring) wr(RI_STATE + 0x20, &g, 4); }
 
-/* A radio in a room is heard on foot, the radio of the car just left is not. The game lists both alike, so the
-   ones that are on when the player gets out (and for three seconds after) count as the car's. Once a second. */
+/* A radio in a room is heard on foot, the radio of the car just left is not. Should the game list the car's radio
+   like a room's, it is the one already on when the player gets out (and for three seconds after): that one does
+   not count until it went off once. Four times a second. */
 static void room_tick(double t, int got_out) {
-    enum { CAP = 16 };
-    static uint64_t car[CAP];
-    static int ncar;
-    static double next, out_at = -100;
-    if (got_out) { ncar = 0; out_at = t; next = 0; }
-    if (!g_on_foot) { if (g_room) { g_room = 0; } return; }
-    if (t < next) return;
-    next = t + 1.0;
-    uint64_t on[CAP];
-    int n = game_emitters(on, CAP), room = 0;
-    game_emitters_log();
-    static int said = -2;                           /* the first answer, and each change between readable and not */
-    if ((n < 0) != (said < 0) || said == -2) { said = n; L("game: the world's radios %s (%d on our station)", n < 0 ? "cannot be read" : "are read", n); }
-    if (n < 0) return;                              /* unreadable just now: keep what was */
-    if (t - out_at < 3.0) { ncar = n; memcpy(car, on, sizeof(uint64_t) * (size_t)n); }
-    for (int i = 0; i < n; i++) {
-        int mine = 0;
-        for (int j = 0; j < ncar; j++) mine |= car[j] == on[i];
-        room |= !mine;
-    }
+    static double out_at = -100;
+    static int car;
+    if (got_out) out_at = t;
+    int on = g_on_foot ? game_room() : 0;
+    if (on < 0) return;                             /* unreadable just now: keep what was */
+    if (!on) car = 0;
+    else if (t - out_at < 3.0) car = 1;
+    int room = on && !car;
     if (room != g_room) {
         g_room = room;
-        L("game: %s (%d radios on our station, %d of them the car's)", room ? "a radio nearby plays our station" : "no radio nearby plays our station", n, ncar);
+        L("game: %s", room ? "a radio nearby plays our station" : "no radio nearby plays our station");
         if (room && g_paused) { g_paused = 0; L("game: our station is on, the pause ends"); }
         if (g_ring) put_gain();
     }
 }
+
 static void put_label(void) { if (g_ring) wr(RI_TITLE, g_label, strlen(g_label) + 1); }
 
 /* The picture the wheel shows for our station: a track's cover, a station's own file <data>/icons/<name>.jpg or
