@@ -867,11 +867,11 @@ static long ri_fill(void) {
         if (heard != g_heard || foot != g_on_foot) {
             L("game: %s, %s", foot ? "on foot" : "in a vehicle", heard == 1 ? "our station plays" : heard == 0 ? "our station does not play" : "radio unknown");
             if (heard == 1 && g_paused) { g_paused = 0; L("game: our station is on, the pause ends"); }
-            int was_foot = g_on_foot;
+            int was_foot = g_on_foot, knew = g_heard != -1;   /* the first answer after a start is not a getting out */
             g_heard = heard; g_on_foot = foot;
             if (was_foot != foot && g_ring) put_gain();
             if (was_foot && !foot && g_direct) { g_direct = 0; L("direct: off, in a vehicle the radio plays"); }
-            room_tick(t, !was_foot && foot);
+            room_tick(t, knew && !was_foot && foot);
         }
         room_tick(t, 0);
         if (g_note_pending && (g_heard == 1 || g_room || (g_direct && g_on_foot)) && !g_paused) send_note();
