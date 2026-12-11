@@ -1724,6 +1724,7 @@ int main(int argc, char **argv) {
 #include <ps5/mdbg.h>
 #include "../player/mvfg_bridge.h"
 #include "../player/logs.h"
+#include "../player/sysinfo.h"
 #include "rm_block.h"
 #include "rm_cave.h"
 
@@ -2423,7 +2424,15 @@ int main(void) {
         if (now - pid_at > 3000) {
             pid_at = now;
             pid_t p = game_pid();
-            if (p != g_pid) { g_pid = p; have = 0; g_held_for[0] = g_held_for[1] = 0; open = want = 0; g_thr = 0; g_thr_tries = 0; g_thr_retry = 0; fails = 0; told = 0; g_t.on = g_t.pending = 0; say(p > 0 ? "game found (pid %d)" : "no game", (int)p); }
+            if (p != g_pid) {
+                g_pid = p; have = 0; g_held_for[0] = g_held_for[1] = 0; open = want = 0; g_thr = 0; g_thr_tries = 0; g_thr_retry = 0; fails = 0; told = 0; g_t.on = g_t.pending = 0;
+                say(p > 0 ? "game found (pid %d)" : "no game", (int)p);
+                if (p > 0) {                            /* for a report: which game and version the menu attached to */
+                    char id[16], ver[32];
+                    sysinfo_game(p, id, sizeof id, ver, sizeof ver);
+                    say("sys: Free Radio FM menu " RADIO_VERSION ", game %s version %s", id, ver);
+                }
+            }
             FILE *o = fopen(RADIO_DATA "/menu.pid", "r");   /* a newer copy took over: end */
             long owner = 0;
             if (o) { if (fscanf(o, "%ld", &owner) != 1) owner = 0; fclose(o); }

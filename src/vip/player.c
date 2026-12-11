@@ -77,6 +77,7 @@
 #include "../player/radio_version.h"
 #include "../player/web.h"
 #include "../player/logs.h"
+#include "../player/sysinfo.h"
 #include "directory.h"
 #include "game_hook.h"
 #include "label.h"
@@ -808,7 +809,11 @@ static long ri_fill(void) {
     if (t - pid_at > 3.0) {
         pid_at = t;
         pid_t p = game_pid();
-        if (p != g_pid) { g_pid = p; g_ring = 0; g_game_since = t; L(p > 0 ? "game: running (pid %d)" : "game: not running", (int)p); }
+        if (p != g_pid) {
+            g_pid = p; g_ring = 0; g_game_since = t;
+            L(p > 0 ? "game: running (pid %d)" : "game: not running", (int)p);
+            if (p > 0) sysinfo_log(L, DATA, p);    /* the game, and the payloads started since */
+        }
     }
     static double pad_at;
     if (t - pad_at > 0.05) {                      /* the pad in the radio wheel */
@@ -1492,6 +1497,7 @@ int main(void) {
     log_rotate(DATA, "player");                   /* the last run's log into <data>/logs */
     g_log = fopen(DATA "/player.log", "w");
     L("Free Radio FM player " RADIO_VERSION);
+    sysinfo_log(L, DATA, 0);                      /* the PS5's facts for a report (sysinfo.h) */
     if (sceSystemServiceParamGetInt(1, &g_sys_lang)) g_sys_lang = -1;   /* 1: SCE_SYSTEM_SERVICE_PARAM_ID_LANG */
     {   /* the PS5's plain text notice, as other payloads show it when they load */
         struct { char pad[45]; char message[3075]; } req;

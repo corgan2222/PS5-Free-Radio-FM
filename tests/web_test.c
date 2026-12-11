@@ -307,7 +307,12 @@ int main(int argc, char **argv) {
         { "x?ApiKey=AbC&token=xyz#f sid=99 client_id=c1;", "x?ApiKey=***&token=***#f sid=*** client_id=***;" },
         { "header X-Emby-Token: s3cr3t, next", "header X-Emby-Token: ***, next" },
         { "inside=1 tokens=2 paid=3", "inside=1 tokens=2 paid=3" },              /* other keys stay */
-        { "client_id=c1", "client_id=***" } };
+        { "client_id=c1", "client_id=***" },
+        /* the facts at the top of player.log (sysinfo.h) stay readable */
+        { "sys: firmware 12.20 (kernel value 0x12200000), system software 12.20", "sys: firmware 12.20 (kernel value 0x12200000), system software 12.20" },
+        { "sys: data folder /data/gta6-free-radio-fm: 812345 MB free of 953674 MB", "sys: data folder /data/gta6-free-radio-fm: 812345 MB free of 953674 MB" },
+        { "sys: payloads (2): pldmgr.elf 71, gta6-free-radio-fm-player.elf 80", "sys: payloads (2): pldmgr.elf 71, gta6-free-radio-fm-player.elf 80" },
+        { "sys: game PPSA00000 version 01.002.001 (pid 93)", "sys: game PPSA00000 version 01.002.001 (pid 93)" } };
     char m[200];
     for (size_t i = 0; i < sizeof mask / sizeof *mask; i++) {
         web_mask(mask[i][0], m, sizeof m);
