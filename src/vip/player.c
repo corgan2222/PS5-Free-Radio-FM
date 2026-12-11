@@ -755,19 +755,21 @@ static int g_pad_event;                 /* PAD_* waiting for poll_cmd */
 /* Silent while the player is on foot: the game keeps a parked car's radio audible, here it stops. */
 static void put_gain(void) { float g = g_on_foot && !g_room ? 0.0f : (float)g_volume / 100.0f / 32768.0f; if (g_ring) wr(RI_STATE + 0x20, &g, 4); }
 
-/* A radio in a room is heard on foot, the radio of the car just left is not. Should the game give the car's radio
-   a slot like a room's, it is a slot already taken when the player gets out (and for three seconds after): such a
-   slot does not count until it was free once. Four times a second. */
+/* A radio in a room is heard on foot, the radio of the car just left is not. The game keeps the nearest radio in
+   the same slot whether it is a car's or a room's, so the car's is told by the state of the slots when the player
+   gets out (and for three seconds after): while that state stays, the radio is the car's. Four times a second. */
 static void room_tick(double t, int got_out) {
     static double out_at = -100;
-    static int car, said = -1;
+    static uint64_t car;                            /* the slots' state that means "the car's radio", 0 = none */
+    static int said = -1;
+    uint64_t which = 0;
     if (got_out) out_at = t;
-    int on = g_on_foot ? game_room() : 0;
+    int on = g_on_foot ? game_room(&which) : 0;
     if (on < 0) return;                             /* unreadable just now: keep what was */
-    if (t - out_at < 3.0) car |= on;
-    car &= on;
-    int room = (on & ~car) != 0;
-    if (on != said) { said = on; L("game: radios nearby on our station: slots %x, the car's %x", on, car); }
+    if (on && t - out_at < 3.0) car = which;
+    if (!on) car = 0;
+    int room = on && which != car;
+    if (on != said) { said = on; L("game: radios nearby on our station: slots %x%s", on, on && !room ? ", the car's" : ""); }
     if (room != g_room) {
         g_room = room;
         L("game: %s", room ? "a radio nearby plays our station" : "no radio nearby plays our station");
@@ -959,6 +961,8 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         g_paused = 0;
         L("direct: on foot, the PS5's own audio output takes over");
     }
+    /* asking for an entry ends a pause, wherever the player stands */
+    if (!strncmp(c, "play ", 5) || !strncmp(c, "goto ", 5) || !strncmp(c, "cat ", 4) || !strncmp(c, "try ", 4)) g_paused = 0;
     if (!strncmp(c, "try ", 4)) return dir_entry(atoi(c + 4), g_preview, sizeof g_preview) ? C_PREVIEW : C_NONE;
     if (!strncmp(c, "del ", 4)) {                   /* station N (0 = the first) out of stations.txt; its folder is N + 1 */
         int want = atoi(c + 4), n = 0, gone = 0;

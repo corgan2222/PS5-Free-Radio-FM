@@ -10,7 +10,7 @@ void game_tick(pid_t pid, double now);
 int game_heard(int *on_foot);
 /* The radios standing in the world near the player (a room's) that are switched on and tuned to our station: one
    bit per slot, 0 when none, -1 when unknown. Reads only. */
-int game_room(void);
+int game_room(uint64_t *which);   /* which: a number that changes when another radio takes a slot */
 #include <stdint.h>
 /* Shows `label` ("<folder>~n~<title>") under our station in the radio wheel. Call a few times a second: it writes
    only when the text changed. The wheel reads the text when its selection moves onto the station. */

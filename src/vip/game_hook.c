@@ -275,12 +275,23 @@ int game_heard(int *on_foot) {
 /* The radios standing near the player have slots in the radio object; a slot holds the station while its radio is
    switched on and 0 otherwise. Seen on 2026-12-11 in 01.002.001 at +0x9B0 and +0x9E0: retuning a room's radio wrote
    each station there, switching it off cleared the word. */
-int game_room(void) {
-    uint64_t obj = 0, w[(0xA18 - 0x980) / 8];
+int game_room(uint64_t *which) {
+    uint64_t obj = 0, w[(0xA40 - 0x980) / 8];
     if (g_pid <= 0 || !g_station || !rd(BASE + RADIO_OBJ, &obj, 8) || !obj || !rd(obj + 0x980, w, sizeof w)) return -1;
     int slots = 0;
-    for (unsigned i = 0; i < sizeof w / 8; i++)
+    *which = 0;
+    for (unsigned i = 0; i < sizeof w / 8; i++) {
         if (w[i] == g_station) slots |= 1 << i;
+        *which = *which * 1099511628211ULL + w[i];
+    }
+    static uint64_t said;                           /* diagnosis: the block, whenever it changes */
+    if (*which != said) {
+        char d[700];
+        int o = 0;
+        said = *which;
+        for (unsigned i = 0; i < sizeof w / 8 && o < (int)sizeof d - 24; i++) o += snprintf(d + o, sizeof d - (size_t)o, " %llx", (unsigned long long)w[i]);
+        L("game: radio slots from +980:%s", d);
+    }
     return slots;
 }
 
