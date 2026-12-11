@@ -19,6 +19,8 @@ extern pthread_mutex_t web_stations_mx;
 /* Exposed for the host check. */
 size_t web_json_str(char *out, size_t o, size_t cap, const char *s);
 int web_split_station(char *line, char **name, char **genre, char **url);
+/* The favourites as JSON, asked page by page through `ask` (the player's "favs N"). Returns the length. */
+size_t web_favs_json(char *out, size_t cap, int (*ask)(const char *cmd, char *reply, size_t cap));
 /* 1 when a Host header names the PS5 the way a user reaches it: an IP address, a name without a dot, localhost or a
    name under .local; with or without a port. */
 int web_host_ok(const char *host);

@@ -45,6 +45,19 @@ static void *fake_player(void *arg) {
     return NULL;
 }
 
+/* The player's "favs N" for web_favs_json: ten favourites, eight a page. */
+static int g_favs_asked;
+static int favs_stub(const char *cmd, char *reply, size_t cap) {
+    int first = atoi(cmd + 5), m = snprintf(reply, cap, "10 -1");
+    g_favs_asked++;
+    for (int i = first; i < 10 && i < first + 8; i++) {
+        if (i == 0) m += snprintf(reply + m, cap - (size_t)m, "\n0\tMira Sol\tNight Bus\tSoundCloud\tMira Sol - Night Bus\t0\t3");
+        else if (i == 1) m += snprintf(reply + m, cap - (size_t)m, "\n1\tHarbour \"FM\"\t\t\tHarbour FM\t2\t0");
+        else if (i == 2) m += snprintf(reply + m, cap - (size_t)m, "\nbroken\tline");
+        else m += snprintf(reply + m, cap - (size_t)m, "\n2\tF%d\tFolder\tPS5\tF%d\t5\t%d", i, i, i);
+    }
+    return m;
+}
 static char g_icon[200];
 static int icon(const char *name, const char *url) { snprintf(g_icon, sizeof g_icon, "%s|%s", name, url); return strstr(url, "bad") ? -1 : 0; }
 static int g_checked;
@@ -277,6 +290,13 @@ int main(int argc, char **argv) {
     assert(http(port, "POST", "/api/stations", list, out, sizeof out) == 422 && strstr(out, "full"));
     *strrchr(list, 'S') = 0;                                               /* exactly the limit */
     assert(http(port, "POST", "/api/stations", list, out, sizeof out) == 200);
+
+    /* the favourites, read page by page; a quote in a name is escaped, a short line is left out */
+    assert(web_favs_json(out, sizeof out, favs_stub) > 0);
+    assert(strstr(out, "[{\"kind\":0,\"name\":\"Mira Sol\",\"sub\":\"Night Bus\",\"src\":\"SoundCloud\",\"f\":0,\"n\":3},") == out);
+    assert(strstr(out, "{\"kind\":1,\"name\":\"Harbour \\\"FM\\\"\",\"sub\":\"\",\"src\":\"\",\"f\":2,\"n\":0}"));
+    assert(strstr(out, "\"name\":\"F9\"") && !strstr(out, "\"name\":\"F10\"") && !strstr(out, "broken"));
+    assert(g_favs_asked == 2);                                              /* rows 0..7, then 8..9 */
     puts("ok");
     return 0;
 }

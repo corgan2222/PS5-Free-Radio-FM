@@ -5,7 +5,7 @@
 //   GET  /                the page (<dir>/web/index.html)
 //   GET  /api/state       {"version","now","paused","vol","folder","pos","tracks","elapsed","dur","audible" (somebody hears it),
 //                         "offline","foot","notify","fvol","shuffle","music" (the music folder's number),"mtracks",
-//                         "mlocal":[on the PS5, on USB],"stations":[{name,genre,url}],"profiles":[...],
+//                         "mlocal":[on the PS5, on USB],"infavs" (the favourites play),"stations":[{name,genre,url}],"profiles":[...],
 //                         "sources":[{url,name,n,why}] (what the last sync brought per line of soundcloud.txt)}
 //   GET  /api/music       [["Name","Folder","Artist","Album","Genre","Source","Playlist"], ...]: the music folder, in the
 //                         player's order ("" where unknown; music.h)
@@ -13,6 +13,7 @@
 //                         jf_qc_start | jf_qc_poll | dlna_find | dlna_dirs, input as lines (netfs.h)
 //   GET  /api/tracks      ["Artist - Title", ...]: the SoundCloud list, in order
 //   GET  /api/dates       ["2025-11-30", ...]: the day each of them was published, "" where unknown
+//   GET  /api/favs        [{"kind","name","sub","src","f","n"}, ...]: the favourites that are there (web_favs_json)
 //   GET  /cover?n=N       the picture of SoundCloud track N (covers/<name>.jpg)
 //   GET  /cover?m=N       the picture of music entry N (mcovers/<name>.jpg or .png)
 //   GET  /icon?n=N        the picture of station N (icons/<name>.png or .jpg), 404 when it has none
@@ -25,7 +26,7 @@
 //   POST /api/soundcloud  body = soundcloud.txt, one profile address per line
 //   POST /api/sync        lists the SoundCloud profiles again (in the background)
 //   POST /api/cmd         body = one control command (next, prev, pause, resume, vol N, cat N, goto F N [K name],
-//                         shuffle on|off, ...: cmd_allowed)
+//                         goto fav N, fav F N, shuffle on|off, ...: cmd_allowed)
 // No login. A request must name the PS5 in Host as an address or a home network name, and a POST must carry
 // WEB_MARK (web.h): a page of another site can then neither change anything nor read an answer.
 #include <arpa/inet.h>
@@ -118,8 +119,8 @@ static size_t state_json(char *out, size_t cap) {
     int music = -1, mtracks = 0, local[2] = { 0, 0 };
     if (ctl("music", mu, sizeof mu) > 0) sscanf(mu, "%d %d %d %d", &music, &mtracks, &local[0], &local[1]);
     char tm[48] = "";
-    int elapsed = 0, dur = 0, audible = 0, offline = 0;
-    if (ctl("time", tm, sizeof tm) > 0) sscanf(tm, "%d %d %d %d", &elapsed, &dur, &audible, &offline);
+    int elapsed = 0, dur = 0, audible = 0, offline = 0, infavs = 0;
+    if (ctl("time", tm, sizeof tm) > 0) sscanf(tm, "%d %d %d %d %d", &elapsed, &dur, &audible, &offline, &infavs);
     char op[32] = "", foot[8] = "pause";
     int notify = 1, fvol = 40, shuffle = 0;
     if (ctl("opts", op, sizeof op) > 0) sscanf(op, "%7s %d %d %d", foot, &notify, &fvol, &shuffle);
@@ -130,9 +131,9 @@ static size_t state_json(char *out, size_t cap) {
     size_t o = (size_t)snprintf(out, cap, "{\"version\":\"" RADIO_VERSION "\",\"now\":");
     o = web_json_str(out, o, cap, now);
     o += (size_t)snprintf(out + o, cap - o, ",\"paused\":%s,\"vol\":%d", paused ? "true" : "false", vol);
-    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"elapsed\":%d,\"dur\":%d,\"audible\":%s,\"offline\":%s,\"foot\":\"%s\",\"notify\":%s,\"fvol\":%d,\"shuffle\":%s,\"music\":%d,\"mtracks\":%d,\"mlocal\":[%d,%d],\"stations\":[",
+    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"elapsed\":%d,\"dur\":%d,\"audible\":%s,\"offline\":%s,\"foot\":\"%s\",\"notify\":%s,\"fvol\":%d,\"shuffle\":%s,\"music\":%d,\"mtracks\":%d,\"mlocal\":[%d,%d],\"infavs\":%s,\"stations\":[",
                           folder, pos - 1, tracks, elapsed, dur, audible ? "true" : "false", offline ? "true" : "false", !strcmp(foot, "play") ? "play" : "pause",
-                          notify ? "true" : "false", fvol, shuffle ? "true" : "false", music, mtracks, local[0], local[1]);
+                          notify ? "true" : "false", fvol, shuffle ? "true" : "false", music, mtracks, local[0], local[1], infavs ? "true" : "false");
     snprintf(path, sizeof path, "%s/stations.txt", g_dir);
     int n = 0;
     if ((f = fopen(path, "r"))) {
@@ -181,6 +182,41 @@ static size_t state_json(char *out, size_t cap) {
         fclose(f);
     }
     o += (size_t)snprintf(out + o, cap - o, "]}");
+    return o;
+}
+
+/* The favourites that are there, page by page from the player ("favs N", player.c): [{"kind","name","sub","src","f","n"}],
+   kind 0 SoundCloud, 1 station, 2 music; f and n: the folder and entry the favourite is, as goto and fav name them. */
+size_t web_favs_json(char *out, size_t cap, int (*ask)(const char *cmd, char *reply, size_t cap)) {
+    static char r[4200];
+    size_t o = 0;
+    int got = 0, total = 1;
+    out[o++] = '[';
+    while (got < total && got < 500 && o + 4400 < cap) {
+        char c[24], *line;
+        int rows = 0;
+        snprintf(c, sizeof c, "favs %d", got);
+        if (ask(c, r, sizeof r) <= 0 || sscanf(r, "%d", &total) != 1) break;
+        for (line = strchr(r, '\n'); line; rows++) {
+            char *f[7], *p = ++line;
+            line = strchr(p, '\n');
+            if (line) *line = 0;
+            int k = 0;
+            for (; p && k < 7; k++) { f[k] = p; if ((p = strchr(p, '\t'))) *p++ = 0; }
+            if (k < 7) continue;
+            o += (size_t)snprintf(out + o, cap - o, "%s{\"kind\":%d,\"name\":", o > 1 ? "," : "", atoi(f[0]));
+            o = web_json_str(out, o, cap, f[1]);
+            o += (size_t)snprintf(out + o, cap - o, ",\"sub\":");
+            o = web_json_str(out, o, cap, f[2]);
+            o += (size_t)snprintf(out + o, cap - o, ",\"src\":");
+            o = web_json_str(out, o, cap, f[3]);
+            o += (size_t)snprintf(out + o, cap - o, ",\"f\":%d,\"n\":%d}", atoi(f[5]), atoi(f[6]));
+        }
+        if (!rows) break;
+        got += rows;
+    }
+    out[o++] = ']';
+    out[o] = 0;
     return o;
 }
 
@@ -352,7 +388,7 @@ static int unbase64(const char *in, unsigned char *out, size_t cap) {
 
 static int cmd_allowed(const char *c) {
     static const char *const ok[] = { "next", "prev", "pause", "resume", "vol ", "cat ", "goto ", "rescan", "foot ", "notify ", "fvol ",
-                                      "shuffle ", "seek ", NULL };
+                                      "shuffle ", "seek ", "fav ", NULL };
     for (int i = 0; ok[i]; i++)
         if (!strncmp(c, ok[i], strlen(ok[i]))) return strlen(c) < 300;   /* goto may name a group */
     return 0;
@@ -458,6 +494,8 @@ static void serve(int c) {
         reply(c, n < 0 ? "422 Unprocessable Content" : "200 OK", "application/json", out, (size_t)(n < 0 ? -n : n));
     } else if (!post && !strcmp(path, "/api/music")) {
         reply(c, "200 OK", "application/json", out, music_json(out, sizeof out));
+    } else if (!post && !strcmp(path, "/api/favs")) {
+        reply(c, "200 OK", "application/json", out, web_favs_json(out, sizeof out, ctl));
     } else if (!post && !strcmp(path, "/api/dates")) {
         reply(c, "200 OK", "application/json", out, dates_json(out, sizeof out));
     } else if (!post && (!strncmp(path, "/cover?n=", 9) || !strncmp(path, "/cover?m=", 9))) {   /* n: a SoundCloud track, m: a music entry */

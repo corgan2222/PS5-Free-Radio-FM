@@ -126,6 +126,9 @@
   li.on .bars { display: flex; }
   .bars i { width: 5px; border-radius: 2px; background: var(--orange); height: 60%; }
   .bars i:nth-child(2) { background: var(--sun); height: 100%; }
+  /* a row's favourite switch: an outlined star, filled in the menu's yellow when on */
+  button.star { flex: none; background: transparent; border-color: transparent; color: var(--dim); font-size: 20px; line-height: 1; padding: 6px 8px; }
+  button.star[aria-pressed=true] { color: var(--sun); }
   .find { width: 100%; margin-bottom: 10px; }
   /* the controls: per group a label, then entries whose keys end at one line so their texts start at one line */
   .kgroup { display: grid; grid-template-columns: 120px 1fr; gap: 6px 12px; padding: 14px 0; border-top: 1px solid var(--line); align-items: start; }
@@ -264,9 +267,13 @@
 
   <section class="card" id="library">
     <div class="tabs" role="tablist" aria-label="What to play">
+      <button role="tab" id="tab-fv" aria-controls="c-favs" aria-selected="false"><span aria-hidden="true">★</span> Favorites</button>
       <button role="tab" id="tab-sc" aria-controls="c-tracks" aria-selected="true">SoundCloud</button>
       <button role="tab" id="tab-st" aria-controls="c-stations" aria-selected="false">Internet radio</button>
       <button role="tab" id="tab-mu" aria-controls="c-music" aria-selected="false">Music</button>
+    </div>
+    <div id="c-favs" role="tabpanel" aria-labelledby="tab-fv" hidden>
+    <ul class="tracks" id="favs"></ul>
     </div>
     <div id="c-tracks" role="tabpanel" aria-labelledby="tab-sc">
     <input type="text" class="find" id="find" placeholder="Search your tracks" aria-label="Search tracks">
@@ -399,7 +406,8 @@
       <div class="kitems">
         <span class="k"><span class="kk"><kbd>L1</kbd><kbd>R1</kbd><kbd>→</kbd></span>Open or close</span>
         <span class="k"><span class="kk"><kbd class="f x">✕</kbd></span>Play</span>
-        <span class="k"><span class="kk"><kbd class="f t">△</kbd></span>Pause or resume</span>
+        <span class="k"><span class="kk"><kbd class="f x">✕</kbd></span>On what plays: pause or resume</span>
+        <span class="k"><span class="kk"><kbd class="f t">△</kbd></span>Favorite on or off</span>
         <span class="k"><span class="kk"><kbd class="f c">○</kbd></span>Close</span>
         <span class="k"><span class="kk"><kbd class="f q">□</kbd></span>In SoundCloud the next source, in Music the next view</span>
         <span class="k"><span class="kk"><kbd>Touchpad</kbd></span>This page as a QR code</span>
@@ -444,6 +452,12 @@ var EN_PLURAL = {
 };
 var I18N = {
 "de": {
+  "Favorites": "Favoriten",
+  "Add to favorites": "Zu Favoriten hinzufügen",
+  "Remove from favorites": "Aus Favoriten entfernen",
+  "No favorites yet. Mark a title with its star.": "Noch keine Favoriten. Markiere einen Titel mit seinem Stern.",
+  "On what plays: pause or resume": "Bei dem, was läuft: Pause oder weiter",
+  "Favorite on or off": "Favorit an oder aus",
   "Your stations · your PS5": "Deine Sender · deine PS5",
   "by Corgan": "von Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "Demo mit Beispieldaten. Es wird nichts abgespielt und keine PS5 gesteuert.",
@@ -624,6 +638,12 @@ var I18N = {
   "{n} playlists": { "one": "{n} Playlist", "other": "{n} Playlists" }
 },
 "es": {
+  "Favorites": "Favoritos",
+  "Add to favorites": "Añadir a favoritos",
+  "Remove from favorites": "Quitar de favoritos",
+  "No favorites yet. Mark a title with its star.": "Aún no hay favoritos. Marca un título con su estrella.",
+  "On what plays: pause or resume": "En lo que suena: pausar o seguir",
+  "Favorite on or off": "Favorito sí o no",
   "Your stations · your PS5": "Tus emisoras · tu PS5",
   "by Corgan": "por Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "Demostración con datos de ejemplo. No se reproduce nada ni se controla ninguna PS5.",
@@ -804,6 +824,12 @@ var I18N = {
   "{n} playlists": { "one": "{n} lista de reproducción", "many": "{n} listas de reproducción", "other": "{n} listas de reproducción" }
 },
 "fr": {
+  "Favorites": "Favoris",
+  "Add to favorites": "Ajouter aux favoris",
+  "Remove from favorites": "Retirer des favoris",
+  "No favorites yet. Mark a title with its star.": "Pas encore de favoris. Marque un titre avec son étoile.",
+  "On what plays: pause or resume": "Sur ce qui joue : pause ou reprise",
+  "Favorite on or off": "Favori oui ou non",
   "Your stations · your PS5": "Vos stations · votre PS5",
   "by Corgan": "par Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "Démo avec des données d'exemple. Rien n'est lu et aucune PS5 n'est pilotée.",
@@ -984,6 +1010,12 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlist", "many": "{n} playlists", "other": "{n} playlists" }
 },
 "it": {
+  "Favorites": "Preferiti",
+  "Add to favorites": "Aggiungi ai preferiti",
+  "Remove from favorites": "Rimuovi dai preferiti",
+  "No favorites yet. Mark a title with its star.": "Ancora nessun preferito. Segna un brano con la sua stella.",
+  "On what plays: pause or resume": "Su ciò che suona: pausa o riprendi",
+  "Favorite on or off": "Preferito sì o no",
   "Your stations · your PS5": "Le tue stazioni · la tua PS5",
   "by Corgan": "di Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "Demo con dati di esempio. Non viene riprodotto nulla e nessuna PS5 viene controllata.",
@@ -1164,6 +1196,12 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlist", "many": "{n} playlist", "other": "{n} playlist" }
 },
 "pt": {
+  "Favorites": "Favoritos",
+  "Add to favorites": "Adicionar aos favoritos",
+  "Remove from favorites": "Remover dos favoritos",
+  "No favorites yet. Mark a title with its star.": "Ainda sem favoritos. Marque um título com a sua estrela.",
+  "On what plays: pause or resume": "No que está a tocar: pausa ou retomar",
+  "Favorite on or off": "Favorito sim ou não",
   "Your stations · your PS5": "As suas estações · a sua PS5",
   "by Corgan": "por Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "Demonstração com dados de exemplo. Nada é reproduzido e nenhuma PS5 é controlada.",
@@ -1344,6 +1382,12 @@ var I18N = {
   "{n} playlists": { "one": "{n} lista de reprodução", "many": "{n} listas de reprodução", "other": "{n} listas de reprodução" }
 },
 "nl": {
+  "Favorites": "Favorieten",
+  "Add to favorites": "Toevoegen aan favorieten",
+  "Remove from favorites": "Verwijderen uit favorieten",
+  "No favorites yet. Mark a title with its star.": "Nog geen favorieten. Markeer een titel met zijn ster.",
+  "On what plays: pause or resume": "Bij wat speelt: pauzeren of verder",
+  "Favorite on or off": "Favoriet aan of uit",
   "Your stations · your PS5": "Jouw zenders · jouw PS5",
   "by Corgan": "door Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "Demo met voorbeeldgegevens. Er wordt niets afgespeeld en geen PS5 bediend.",
@@ -1524,6 +1568,12 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlist", "other": "{n} playlists" }
 },
 "pl": {
+  "Favorites": "Ulubione",
+  "Add to favorites": "Dodaj do ulubionych",
+  "Remove from favorites": "Usuń z ulubionych",
+  "No favorites yet. Mark a title with its star.": "Brak ulubionych. Oznacz utwór jego gwiazdką.",
+  "On what plays: pause or resume": "Na tym, co gra: pauza lub wznowienie",
+  "Favorite on or off": "Ulubione: tak lub nie",
   "Your stations · your PS5": "Twoje stacje · twoje PS5",
   "by Corgan": "autor: Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "Demo z przykładowymi danymi. Nic nie jest odtwarzane i żadna PS5 nie jest sterowana.",
@@ -1704,6 +1754,12 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlista", "few": "{n} playlisty", "many": "{n} playlist", "other": "{n} playlist" }
 },
 "ro": {
+  "Favorites": "Favorite",
+  "Add to favorites": "Adaugă la favorite",
+  "Remove from favorites": "Elimină din favorite",
+  "No favorites yet. Mark a title with its star.": "Încă nu ai favorite. Marchează un titlu cu steaua lui.",
+  "On what plays: pause or resume": "Pe ce se redă: pauză sau continuare",
+  "Favorite on or off": "Favorit da sau nu",
   "Your stations · your PS5": "Posturile tale · PS5-ul tău",
   "by Corgan": "de Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "Demo cu date de exemplu. Nu se redă nimic și nu se controlează nicio PS5.",
@@ -1884,6 +1940,12 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlist", "few": "{n} playlisturi", "other": "{n} de playlisturi" }
 },
 "hu": {
+  "Favorites": "Kedvencek",
+  "Add to favorites": "Hozzáadás a kedvencekhez",
+  "Remove from favorites": "Eltávolítás a kedvencek közül",
+  "No favorites yet. Mark a title with its star.": "Még nincs kedvenc. Jelölj meg egy számot a csillagával.",
+  "On what plays: pause or resume": "Azon, ami szól: szünet vagy folytatás",
+  "Favorite on or off": "Kedvenc be vagy ki",
   "Your stations · your PS5": "Az állomásaid · a PS5-öd",
   "by Corgan": "készítette: Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "Bemutató mintaadatokkal. Semmi sem szól, és egyetlen PS5-öt sem vezérel.",
@@ -2064,6 +2126,12 @@ var I18N = {
   "{n} playlists": { "one": "{n} lejátszási lista", "other": "{n} lejátszási lista" }
 },
 "ru": {
+  "Favorites": "Избранное",
+  "Add to favorites": "Добавить в избранное",
+  "Remove from favorites": "Убрать из избранного",
+  "No favorites yet. Mark a title with its star.": "Избранного пока нет. Отметьте трек его звёздочкой.",
+  "On what plays: pause or resume": "На том, что играет: пауза или продолжить",
+  "Favorite on or off": "Избранное: да или нет",
   "Your stations · your PS5": "Ваши станции · ваша PS5",
   "by Corgan": "от Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "Демо с примерами данных. Ничего не воспроизводится, и никакая PS5 не управляется.",
@@ -2244,6 +2312,12 @@ var I18N = {
   "{n} playlists": { "one": "{n} плейлист", "few": "{n} плейлиста", "many": "{n} плейлистов", "other": "{n} плейлиста" }
 },
 "uk": {
+  "Favorites": "Обране",
+  "Add to favorites": "Додати до обраного",
+  "Remove from favorites": "Прибрати з обраного",
+  "No favorites yet. Mark a title with its star.": "Обраного ще немає. Позначте трек його зірочкою.",
+  "On what plays: pause or resume": "На тому, що грає: пауза або продовжити",
+  "Favorite on or off": "Обране: так чи ні",
   "Your stations · your PS5": "Ваші станції · ваша PS5",
   "by Corgan": "від Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "Демо з прикладами даних. Нічого не відтворюється, і жодна PS5 не керується.",
@@ -2424,6 +2498,12 @@ var I18N = {
   "{n} playlists": { "one": "{n} плейлист", "few": "{n} плейлисти", "many": "{n} плейлистів", "other": "{n} плейлиста" }
 },
 "tr": {
+  "Favorites": "Favoriler",
+  "Add to favorites": "Favorilere ekle",
+  "Remove from favorites": "Favorilerden çıkar",
+  "No favorites yet. Mark a title with its star.": "Henüz favori yok. Bir parçayı yıldızıyla işaretle.",
+  "On what plays: pause or resume": "Çalan üzerinde: duraklat veya sürdür",
+  "Favorite on or off": "Favori aç veya kapat",
   "Your stations · your PS5": "İstasyonların · PS5'in",
   "by Corgan": "yapımcı: Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "Örnek verilerle demo. Hiçbir şey çalınmaz ve hiçbir PS5 kontrol edilmez.",
@@ -2604,6 +2684,12 @@ var I18N = {
   "{n} playlists": { "one": "{n} çalma listesi", "other": "{n} çalma listesi" }
 },
 "ja": {
+  "Favorites": "お気に入り",
+  "Add to favorites": "お気に入りに追加",
+  "Remove from favorites": "お気に入りから削除",
+  "No favorites yet. Mark a title with its star.": "お気に入りはまだありません。曲の星で登録します。",
+  "On what plays: pause or resume": "再生中の曲で: 一時停止または再開",
+  "Favorite on or off": "お気に入りのオン・オフ",
   "Your stations · your PS5": "あなたの局 · あなたのPS5",
   "by Corgan": "by Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "サンプルデータによるデモです。何も再生されず、PS5 も操作されません。",
@@ -2784,6 +2870,12 @@ var I18N = {
   "{n} playlists": { "other": "{n}個のプレイリスト" }
 },
 "ko": {
+  "Favorites": "즐겨찾기",
+  "Add to favorites": "즐겨찾기에 추가",
+  "Remove from favorites": "즐겨찾기에서 제거",
+  "No favorites yet. Mark a title with its star.": "아직 즐겨찾기가 없습니다. 곡의 별표로 표시하세요.",
+  "On what plays: pause or resume": "재생 중인 항목에서: 일시정지 또는 재개",
+  "Favorite on or off": "즐겨찾기 켜기 또는 끄기",
   "Your stations · your PS5": "나의 방송국 · 나의 PS5",
   "by Corgan": "by Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "샘플 데이터로 보는 데모입니다. 아무것도 재생되지 않으며 PS5도 제어되지 않습니다.",
@@ -2964,6 +3056,12 @@ var I18N = {
   "{n} playlists": { "other": "재생목록 {n}개" }
 },
 "zh-CN": {
+  "Favorites": "收藏",
+  "Add to favorites": "加入收藏",
+  "Remove from favorites": "取消收藏",
+  "No favorites yet. Mark a title with its star.": "还没有收藏。用曲目旁的星标收藏。",
+  "On what plays: pause or resume": "在正在播放的曲目上：暂停或继续",
+  "Favorite on or off": "收藏或取消收藏",
   "Your stations · your PS5": "你的电台 · 你的 PS5",
   "by Corgan": "by Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "使用示例数据的演示。不会播放任何内容，也不会控制任何 PS5。",
@@ -3144,6 +3242,12 @@ var I18N = {
   "{n} playlists": { "other": "{n} 个播放列表" }
 },
 "zh-TW": {
+  "Favorites": "收藏",
+  "Add to favorites": "加入收藏",
+  "Remove from favorites": "取消收藏",
+  "No favorites yet. Mark a title with its star.": "還沒有收藏。用曲目旁的星號收藏。",
+  "On what plays: pause or resume": "在正在播放的曲目上：暫停或繼續",
+  "Favorite on or off": "收藏或取消收藏",
   "Your stations · your PS5": "你的電台 · 你的 PS5",
   "by Corgan": "by Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "使用範例資料的示範。不會播放任何內容，也不會控制任何 PS5。",
@@ -3324,6 +3428,12 @@ var I18N = {
   "{n} playlists": { "other": "{n} 個播放清單" }
 },
 "th": {
+  "Favorites": "รายการโปรด",
+  "Add to favorites": "เพิ่มในรายการโปรด",
+  "Remove from favorites": "นำออกจากรายการโปรด",
+  "No favorites yet. Mark a title with its star.": "ยังไม่มีรายการโปรด ทำเครื่องหมายเพลงด้วยดาว",
+  "On what plays: pause or resume": "บนเพลงที่กำลังเล่น: หยุดชั่วคราวหรือเล่นต่อ",
+  "Favorite on or off": "เปิดหรือปิดรายการโปรด",
   "Your stations · your PS5": "สถานีของคุณ · PS5 ของคุณ",
   "by Corgan": "โดย Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "เดโมพร้อมข้อมูลตัวอย่าง ไม่มีการเล่นเสียงใดๆ และไม่มีการควบคุม PS5",
@@ -3504,6 +3614,12 @@ var I18N = {
   "{n} playlists": { "other": "{n} เพลย์ลิสต์" }
 },
 "ar": {
+  "Favorites": "المفضلة",
+  "Add to favorites": "إضافة إلى المفضلة",
+  "Remove from favorites": "إزالة من المفضلة",
+  "No favorites yet. Mark a title with its star.": "لا توجد مفضلة بعد. ضع نجمة على مقطع.",
+  "On what plays: pause or resume": "على ما يُشغَّل: إيقاف مؤقت أو استئناف",
+  "Favorite on or off": "المفضلة تشغيل أو إيقاف",
   "Your stations · your PS5": "محطاتك · PS5 الخاص بك",
   "by Corgan": "بواسطة Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "عرض تجريبي ببيانات نموذجية. لا يُشغَّل أي شيء ولا يتم التحكم بأي PS5.",
@@ -3684,6 +3800,12 @@ var I18N = {
   "{n} playlists": { "zero": "{n} قائمة تشغيل", "one": "{n} قائمة تشغيل", "two": "{n} قائمتا تشغيل", "few": "{n} قوائم تشغيل", "many": "{n} قائمة تشغيل", "other": "{n} قائمة تشغيل" }
 },
 "fa": {
+  "Favorites": "علاقه‌مندی‌ها",
+  "Add to favorites": "افزودن به علاقه‌مندی‌ها",
+  "Remove from favorites": "حذف از علاقه‌مندی‌ها",
+  "No favorites yet. Mark a title with its star.": "هنوز علاقه‌مندی ندارید. یک قطعه را با ستاره‌اش علامت بزنید.",
+  "On what plays: pause or resume": "روی آنچه پخش می‌شود: مکث یا ادامه",
+  "Favorite on or off": "علاقه‌مندی روشن یا خاموش",
   "Your stations · your PS5": "ایستگاه‌های شما · PS5 شما",
   "by Corgan": "ساختهٔ Corgan",
   "Demo with sample data. Nothing is played and no PS5 is controlled.": "نسخهٔ نمایشی با داده‌های نمونه. چیزی پخش نمی‌شود و هیچ PS5ای کنترل نمی‌شود.",
@@ -3974,7 +4096,12 @@ var SAMPLE_API = {
   "/api/net/dlna_find": [{ name: "Living Room Server", control: "http://192.0.2.20:8200/ctl/ContentDir" }],
   "/api/net/dlna_dirs": { files: 0, dirs: [{ title: "Albums", id: "1$7" }, { title: "Artists", id: "1$6" }, { title: "Playlists", id: "1$F" }] },
   "/api/net/jf_find": [{ name: "Jellyfin", address: "http://192.0.2.20:8096" }],
-  "/api/net/jf_qc_start": { code: "482913", secret: "" }
+  "/api/net/jf_qc_start": { code: "482913", secret: "" },
+  /* as /api/favs sends them: kind 0 SoundCloud, 1 station, 2 music; f and n the folder and entry */
+  "/api/favs": [{ kind: 0, name: "Mira Sol", sub: "Night Bus", src: "SoundCloud", f: 0, n: 1 },
+    { kind: 1, name: "Harbour FM", sub: "Info", src: "", f: 1, n: 0 },
+    { kind: 0, name: "Kettle & Kite", sub: "Paper Planes", src: "SoundCloud", f: 0, n: 3 },
+    { kind: 2, name: "Neon Ferry - Pier 9", sub: "Harbour", src: "Net", f: 5, n: 5 }]
 };
 /* The station directory in the preview: name, country, kbit/s, genre (the genre picked, if any) */
 var SAMPLE_FOUND = [["Riverside Radio", "GB", 128, "pop"], ["Night Bus FM", "DE", 192, "electronic"], ["Static Lounge", "NL", 128, "chillout"],
@@ -3994,13 +4121,72 @@ function load() {
   }).then(function () {
     if (demo || musicFor === state.mtracks) return;          /* the music list again only when its length changed */
     return api("/api/music").then(function (m) { if (m) { music = m; musicFor = state.mtracks; drawMusic(); } }).catch(function () {});
+  }).then(function () {
+    /* the favourites again after a change of them or of the lists they point into */
+    var sig = [state.tracks, state.mtracks, state.music, JSON.stringify(state.stations)].join("|");
+    if (favsFor === sig) return;
+    return api("/api/favs").then(function (f) { if (f) { favs = f; favsFor = sig; drawFavs(); } }).catch(function () {});
   }).then(render);
 }
-/* The three tabs of the library card. */
+/* The four tabs of the library card. */
 var shownTab = null, music = [], musicFor = -1;
 function setTab(t) {
-  $("c-tracks").hidden = t !== "sc"; $("c-stations").hidden = t !== "st"; $("c-music").hidden = t !== "mu";
-  ["sc", "st", "mu"].forEach(function (k) { $("tab-" + k).setAttribute("aria-selected", k === t ? "true" : "false"); });
+  $("c-favs").hidden = t !== "fv"; $("c-tracks").hidden = t !== "sc"; $("c-stations").hidden = t !== "st"; $("c-music").hidden = t !== "mu";
+  ["fv", "sc", "st", "mu"].forEach(function (k) { $("tab-" + k).setAttribute("aria-selected", k === t ? "true" : "false"); });
+}
+/* The favourites: what /api/favs sends, a star on every row of the other lists that switches its entry (fav F N, the
+   folder and entry as goto names them), and a list of their own that plays inside them (goto fav N). */
+var favs = [], favsFor = null;
+function isFav(f, n) { return favs.some(function (x) { return x.f === f && x.n === n; }); }
+function markStar(b) {
+  var on = isFav(+b.dataset.f, +b.dataset.n);
+  b.setAttribute("aria-pressed", on ? "true" : "false");
+  b.setAttribute("aria-label", on ? t("Remove from favorites") : t("Add to favorites"));
+  b.textContent = on ? "★" : "☆";
+}
+function star(f, n, row) {                                    /* row: the entry as the list shows it, for the preview */
+  var b = el("button", "star"); b.type = "button"; b.dataset.f = f; b.dataset.n = n;
+  b.onclick = function (ev) {
+    ev.stopPropagation();
+    if (demo) {                                               /* the preview keeps its sample list up to date itself */
+      var l = SAMPLE_API["/api/favs"], at = l.findIndex(function (x) { return x.f === f && x.n === n; });
+      if (at >= 0) l.splice(at, 1); else l.push({ kind: row.kind, name: row.name, sub: row.sub, src: row.src, f: f, n: n });
+    }
+    favsFor = null;
+    cmd("fav " + f + " " + n);
+  };
+  b.onkeydown = function (ev) { ev.stopPropagation(); };       /* Enter and space press the star, not the row */
+  markStar(b);
+  return b;
+}
+function markStars() { Array.prototype.forEach.call(document.querySelectorAll("button.star"), markStar); }
+function drawFavs() {
+  var ul = $("favs");
+  ul.textContent = "";
+  favs.forEach(function (x, i) {
+    var li = el("li"); li.tabIndex = 0; li.setAttribute("role", "button"); li.dataset.i = i;
+    var box = el("div", "artbox"), img = el("img", "art"); img.alt = ""; img.loading = "lazy";
+    if (!demo) {
+      img.src = x.kind === 1 ? "/icon?n=" + (x.f - 1) : x.kind === 2 ? "/cover?m=" + x.n : "/cover?n=" + x.n;
+      img.onerror = function () { img.removeAttribute("src"); };
+    }
+    box.appendChild(img);
+    var nm = el("div", "name"); nm.appendChild(el("b", null, x.name)); nm.appendChild(el("small", "num", [x.sub, x.src].filter(Boolean).join(" · ")));
+    var bars = el("span", "bars"); bars.setAttribute("aria-hidden", "true"); bars.appendChild(el("i")); bars.appendChild(el("i")); bars.appendChild(el("i"));
+    li.appendChild(box); li.appendChild(nm); li.appendChild(bars); li.appendChild(star(x.f, x.n, x));
+    li.onclick = function () { state.infavs = true; state.folder = x.f; state.pos = x.n; markFavs(); cmd("goto fav " + i); };
+    li.onkeydown = function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); li.onclick(); } };
+    ul.appendChild(li);
+  });
+  if (!favs.length) ul.appendChild(el("li", "sub", t("No favorites yet. Mark a title with its star.")));
+  markFavs();
+  markStars();
+}
+function markFavs() {
+  Array.prototype.forEach.call($("favs").children, function (li) {
+    var x = favs[+li.dataset.i];
+    li.classList.toggle("on", !!x && x.f === state.folder && (x.kind === 1 || x.n === state.pos));
+  });
 }
 /* Your music: all titles, or grouped by folder, artist, album or genre (the columns of /api/music). A title started
    inside a group keeps next, previous and shuffle in that group (the player's play scope). */
@@ -4060,6 +4246,7 @@ function drawMusic() {
       shown++;
       var li = musicRow(i, m[0], [m[1], m[5]].filter(Boolean).join(" \u00b7 "));   /* second line: folder and source */
       li.dataset.i = i;
+      li.appendChild(star(state.music, i, { kind: 2, name: m[0], sub: m[1], src: m[5] }));
       li.onclick = function () {
         state.folder = state.music; state.pos = i; markMusic();
         cmd("goto " + state.music + " " + i + (g ? " " + mview + " " + g.name : ""));
@@ -4125,7 +4312,9 @@ function drawTracks() {
     var nm = el("div", "name"); nm.appendChild(el("b", null, name));
     nm.appendChild(el("small", "num", day && !isNaN(day) ? day.toLocaleDateString(LANG) : ""));
     var bars = el("span", "bars"); bars.setAttribute("aria-hidden", "true"); bars.appendChild(el("i")); bars.appendChild(el("i")); bars.appendChild(el("i"));
+    var d = name.indexOf(" - ");                                 /* the artist above, the title below, as the player lists it */
     li.appendChild(box); li.appendChild(nm); li.appendChild(bars);
+    li.appendChild(star(0, i, { kind: 0, name: d > 0 ? name.slice(0, d) : name, sub: d > 0 ? name.slice(d + 3) : "", src: "SoundCloud" }));
     li.onclick = function () { state.folder = 0; state.pos = i; markTrack(); cmd("goto 0 " + i); };
     li.onkeydown = function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); li.onclick(); } };
     ul.appendChild(li);
@@ -4166,9 +4355,10 @@ function render() {
     };
     $("p-at").textContent = clock(state.elapsed); $("p-len").textContent = clock(state.dur);
   }
-  var tab = live ? "st" : mus ? "mu" : "sc";
+  var tab = state.infavs ? "fv" : live ? "st" : mus ? "mu" : "sc";
   if (tab !== shownTab) { shownTab = tab; setTab(tab); }      /* the tab of what plays, when that changes */
   markMusic();
+  markFavs();
   $("nowcard").classList.toggle("paused", !!state.paused || !heard);
   if (document.activeElement !== $("vol")) $("vol").value = state.vol;
   if (document.activeElement !== $("fvol")) $("fvol").value = state.fvol;
@@ -4201,7 +4391,7 @@ function render() {
     up.onclick = function () { state.stations.splice(i - 1, 0, state.stations.splice(i, 1)[0]); saveStations(t("Order saved")); };
     var del = el("button", "icon", "✕"); del.setAttribute("aria-label", t("Remove {name}", { name: s.name }));
     del.onclick = function () { state.stations.splice(i, 1); saveStations(t("Removed {name}", { name: s.name })); };
-    li.appendChild(up); li.appendChild(del); ul.appendChild(li);
+    li.appendChild(up); li.appendChild(del); li.appendChild(star(i + 1, 0, { kind: 1, name: s.name, sub: s.genre, src: "" })); ul.appendChild(li);
   });
   if (!state.stations.length) ul.appendChild(el("li", "sub", t("No stations yet.")));
   }
@@ -4342,6 +4532,7 @@ $("findstation").onsubmit = function (ev) {
   browse(false);
 };
 $("f-more").onclick = function () { browse(true); };
+$("tab-fv").onclick = function () { setTab("fv"); };
 $("tab-sc").onclick = function () { setTab("sc"); };
 $("tab-st").onclick = function () { setTab("st"); };
 $("tab-mu").onclick = function () { setTab("mu"); };
