@@ -1,7 +1,9 @@
 
-# Free Radio FM
+# GTA VI - Free Radio FM
 
-Eigene Musik im Radio von GTA VI auf einer PS5 mit Jailbreak.
+Eigene Musik im Radio von GTA VI auf einer PS5 mit Jailbreak.<br>
+Einfache Einrichtung ohne Textfiles mit eigener Konfigurations Webseite und Ingame Menu.
+
 
 <p align="center">
   <a href="https://github.com/corgan2222/PS5-Free-Radio-FM/releases/latest"><img src="https://img.shields.io/badge/Download-ff2d87?style=for-the-badge" alt="Download"></a>
@@ -39,7 +41,7 @@ Die Musik kommt von SoundCloud, aus dem Internetradio, als MP3 von der PS5 oder 
 <table>
 <tr>
 <td width="50%" valign="top"><b>Quellen</b>
-<ul><li>SoundCloud, Internetradio und das Senderverzeichnis radio-browser.info</li><li>MP3 von der PS5 und von USB, SMB-Freigaben, Webordner, Jellyfin, DLNA und M3U-Listen</li><li>Jede Quelle hat einen Browser; eingerichtet wird im Spiel oder auf der Webseite</li></ul>
+<ul><li>SoundCloud <li>Internetradio </li><li>Senderverzeichnis radio-browser.info</li><li>MP3 von der PS5 und von USB</li> <li>SMB-Freigaben</li> <li>Webordner</li> <li>Jellyfin</li> <li>DLNA <li>M3U-Listen</li><li>Jede Quelle hat einen Browser; eingerichtet wird im Spiel oder auf der Webseite</li></ul>
 <a href="docs/HANDBUCH_DE.md#quellen">Mehr im Handbuch</a></td>
 <td width="50%" valign="top"><img src="docs/img/web-sources.png" width="100%" alt="Die Webseite: Musikquellen von PS5, USB, Netzwerk, Webordner, DLNA und Jellyfin"></td>
 </tr>
