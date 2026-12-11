@@ -199,12 +199,7 @@ Both projects share many ideas, and GTA6-FM can do several things this project c
 
 ## License
 
-The license of this project is not decided yet.
-
-
-GTA6-FM, the project this code base began with, by its own statement allows use only "as-is", for learning and privately on a jailbroken PS5. It names no open-source license.
-
-All files link the PS5 Payload SDK, which states GPL-3.0-or-later for its own files unless a file says otherwise. The player also links FAAD2 (GPL-2.0-or-later). Distributed binaries therefore fall under GPL-3.0-or-later.
+Free Radio FM is licensed under GPL-3.0-or-later. The text is in [LICENSE](LICENSE).
 
 Third-party parts:
 
