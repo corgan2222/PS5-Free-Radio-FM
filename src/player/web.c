@@ -14,6 +14,8 @@
 //   GET  /api/tracks      ["Artist - Title", ...]: the SoundCloud list, in order
 //   GET  /api/dates       ["2025-11-30", ...]: the day each of them was published, "" where unknown
 //   GET  /api/favs        [{"kind","name","sub","src","f","n"}, ...]: the favourites that are there (web_favs_json)
+//   GET  /api/logs        [{"name","size","time"}, ...]: player.log, menu.log and the logs of earlier starts, newest first
+//   GET  /api/log?name=N  one of those as text, masked (web_mask), its last 200 KB; with &download=1 all of it, as a file
 //   GET  /cover?n=N       the picture of SoundCloud track N (covers/<name>.jpg)
 //   GET  /cover?m=N       the picture of music entry N (mcovers/<name>.jpg or .png)
 //   GET  /icon?n=N        the picture of station N (icons/<name>.png or .jpg), 404 when it has none
@@ -30,6 +32,7 @@
 // No login. A request must name the PS5 in Host as an address or a home network name, and a POST must carry
 // WEB_MARK (web.h): a page of another site can then neither change anything nor read an answer.
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <netinet/in.h>
 #include <pthread.h>
@@ -56,6 +59,10 @@ int (*web_check_station)(const char *url, char *why, size_t cap);
 int (*web_fetch_icon)(const char *name, const char *url);
 int (*web_net)(const char *op, char *body, char *out, size_t cap);
 pthread_mutex_t web_stations_mx = PTHREAD_MUTEX_INITIALIZER;
+
+static size_t logs_json(char *out, size_t cap);
+static int log_path(const char *name, char *path, size_t cap);
+static void send_log(int c, const char *path, const char *name, int download);
 
 static int ctl(const char *cmd, char *reply, size_t cap) {
     int s = socket(AF_INET, SOCK_DGRAM, 0);
@@ -466,8 +473,8 @@ static void serve(int c) {
     }
     if (!body || (long)(n - (size_t)(body - req)) < clen) return;   /* incomplete: nothing of it is used */
     body[clen] = 0;
-    char method[8] = "", path[64] = "", host[256] = "", mark[8] = "";
-    sscanf(req, "%7s %63s", method, path);   /* a longer path is cut: it matches nothing */
+    char method[8] = "", path[128] = "", host[256] = "", mark[8] = "";
+    sscanf(req, "%7s %127s", method, path);   /* a longer path is cut: it matches nothing */
     int post = !strcmp(method, "POST");
     /* A web page on another site can make the browser send a request here, and with a name that resolves to the PS5
        (DNS rebinding) also read the answer. Such a request names that site in Host; a POST from another site cannot
@@ -494,6 +501,13 @@ static void serve(int c) {
         reply(c, n < 0 ? "422 Unprocessable Content" : "200 OK", "application/json", out, (size_t)(n < 0 ? -n : n));
     } else if (!post && !strcmp(path, "/api/music")) {
         reply(c, "200 OK", "application/json", out, music_json(out, sizeof out));
+    } else if (!post && !strcmp(path, "/api/logs")) {
+        reply(c, "200 OK", "application/json", out, logs_json(out, sizeof out));
+    } else if (!post && !strncmp(path, "/api/log?name=", 14)) {
+        char name[100], p[400];
+        snprintf(name, sizeof name, "%.*s", (int)strcspn(path + 14, "&"), path + 14);
+        if (log_path(name, p, sizeof p)) send_log(c, p, name, strstr(path, "&download=1") != NULL);
+        else reply(c, "404 Not Found", "text/plain", "no such log", 11);
     } else if (!post && !strcmp(path, "/api/favs")) {
         reply(c, "200 OK", "application/json", out, web_favs_json(out, sizeof out, ctl));
     } else if (!post && !strcmp(path, "/api/dates")) {
@@ -600,6 +614,120 @@ static void serve(int c) {
         if (cmd_allowed(body)) { ctl(body, NULL, 0); reply(c, "200 OK", "application/json", "{}", 2); }
         else reply(c, "400 Bad Request", "text/plain", "unknown command", 15);
     } else reply(c, "404 Not Found", "text/plain", "not found", 9);
+}
+
+// ---------------- the logs, for a report of a problem ----------------
+/* What must not reach a public report, as ***: the user and password of an address (scheme://user:pass@host), and
+   the values of api_key, ApiKey, X-Emby-Token, token, sid and client_id. The rest stays as it is. Returns the length. */
+size_t web_mask(const char *in, char *out, size_t cap) {
+    static const char *const keys[] = { "api_key=", "apikey=", "x-emby-token", "token=", "sid=", "client_id=", NULL };
+    size_t o = 0;
+#define PUT(ch) do { if (o + 1 < cap) out[o++] = (ch); } while (0)
+#define PUTS(s) do { for (const char *q_ = (s); *q_; q_++) PUT(*q_); } while (0)
+    for (const char *p = in; *p;) {
+        if (!strncmp(p, "://", 3)) {                           /* an address: its user part up to the last @ of the host */
+            const char *a = p + 3, *end = a + strcspn(a, "/?# \t\r\n\"'<>"), *at = NULL;
+            for (const char *q = a; q < end; q++) if (*q == '@') at = q;
+            PUTS("://");
+            if (at) PUTS("***");
+            p = at ? at : a;
+            continue;
+        }
+        int k = -1;
+        if (p == in || !((p[-1] >= '0' && p[-1] <= '9') || ((p[-1] | 32) >= 'a' && (p[-1] | 32) <= 'z')))
+            for (int i = 0; keys[i] && k < 0; i++) if (!strncasecmp(p, keys[i], strlen(keys[i]))) k = i;
+        if (k < 0) { PUT(*p); p++; continue; }
+        for (size_t i = strlen(keys[k]); i--; p++) PUT(*p);   /* the key as it was written */
+        while (*p == ':' || *p == '=' || *p == ' ' || *p == '"') { PUT(*p); p++; }
+        size_t v = strcspn(p, "&# \t\r\n\"',;");
+        if (v) { PUTS("***"); p += v; }
+    }
+#undef PUT
+#undef PUTS
+    if (cap) out[o < cap ? o : cap - 1] = 0;
+    return o;
+}
+
+/* 1 for a name a log may have: letters, digits, '.', '_' and '-', ending in .log, no "..". */
+int web_log_name_ok(const char *name) {
+    size_t n = strlen(name);
+    if (n < 5 || n > 95 || strcmp(name + n - 4, ".log") || strstr(name, "..")) return 0;
+    for (const char *p = name; *p; p++)
+        if (!((*p >= '0' && *p <= '9') || ((*p | 32) >= 'a' && (*p | 32) <= 'z') || *p == '.' || *p == '_' || *p == '-')) return 0;
+    return 1;
+}
+/* The path of the log `name` when it is one of those listed (player.log and menu.log in the data folder, the .log
+   files of logs/), else 0. */
+static int log_path(const char *name, char *path, size_t cap) {
+    char dir[200];
+    int found = 0;
+    if (!web_log_name_ok(name)) return 0;
+    if (!strcmp(name, "player.log") || !strcmp(name, "menu.log")) {
+        snprintf(path, cap, "%s/%s", g_dir, name);
+        return !access(path, R_OK);
+    }
+    snprintf(dir, sizeof dir, "%s/logs", g_dir);
+    DIR *d = opendir(dir);
+    for (struct dirent *e; d && !found && (e = readdir(d));) found = !strcmp(e->d_name, name);
+    if (d) closedir(d);
+    if (found) snprintf(path, cap, "%s/%s", dir, name);
+    return found;
+}
+struct logfile { char name[100]; long size; long long time; };
+static int by_time(const void *a, const void *b) {
+    long long x = ((const struct logfile *)a)->time, y = ((const struct logfile *)b)->time;
+    return x < y ? 1 : x > y ? -1 : strcmp(((const struct logfile *)b)->name, ((const struct logfile *)a)->name);
+}
+/* [{"name","size","time"}, ...]: the logs, newest first; time in seconds since 1970. */
+static size_t logs_json(char *out, size_t cap) {
+    static struct logfile l[64];
+    static const char *const live[] = { "player.log", "menu.log" };
+    char dir[200], p[400];
+    struct stat st;
+    int n = 0;
+    for (int i = 0; i < 2; i++) {
+        snprintf(p, sizeof p, "%s/%s", g_dir, live[i]);
+        if (!stat(p, &st)) { snprintf(l[n].name, sizeof l[n].name, "%s", live[i]); l[n].size = (long)st.st_size; l[n++].time = st.st_mtime; }
+    }
+    snprintf(dir, sizeof dir, "%s/logs", g_dir);
+    DIR *d = opendir(dir);
+    for (struct dirent *e; d && n < 64 && (e = readdir(d));) {
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        if (!web_log_name_ok(e->d_name) || stat(p, &st)) continue;
+        snprintf(l[n].name, sizeof l[n].name, "%s", e->d_name);
+        l[n].size = (long)st.st_size;
+        l[n++].time = st.st_mtime;
+    }
+    if (d) closedir(d);
+    qsort(l, (size_t)n, sizeof *l, by_time);
+    size_t o = 0;
+    out[o++] = '[';
+    for (int i = 0; i < n; i++)
+        o += (size_t)snprintf(out + o, cap - o, "%s{\"name\":\"%s\",\"size\":%ld,\"time\":%lld}", i ? "," : "", l[i].name, l[i].size, l[i].time);
+    out[o++] = ']';
+    out[o] = 0;
+    return o;
+}
+/* The log at path, masked line by line (web_mask) and sent as it is read; to view only its last 200 KB, from a line's
+   start. download: as a file to save. */
+static void send_log(int c, const char *path, const char *name, int download) {
+    enum { VIEW_MAX = 200 * 1024 };
+    static char line[4096], masked[8192];
+    char h[300];
+    struct stat st;
+    FILE *f = fopen(path, "r");
+    if (!f || fstat(fileno(f), &st)) { if (f) fclose(f); reply(c, "404 Not Found", "text/plain", "no such log", 11); return; }
+    if (!download && st.st_size > VIEW_MAX && !fseek(f, (long)st.st_size - VIEW_MAX, SEEK_SET)) (void)!fgets(line, sizeof line, f);   /* the cut line goes */
+    int n = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n");
+    if (download) n += snprintf(h + n, sizeof h - (size_t)n, "Content-Disposition: attachment; filename=\"%s\"\r\n", name);
+    n += snprintf(h + n, sizeof h - (size_t)n, "\r\n");
+    send(c, h, (size_t)n, 0);
+    while (fgets(line, sizeof line, f)) {
+        size_t len = web_mask(line, masked, sizeof masked), o = 0;
+        for (ssize_t k; o < len && (k = send(c, masked + o, len - o, 0)) > 0;) o += (size_t)k;
+        if (o < len) break;
+    }
+    fclose(f);
 }
 
 static void *web_thread(void *arg) {

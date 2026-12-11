@@ -126,6 +126,11 @@
   li.on .bars { display: flex; }
   .bars i { width: 5px; border-radius: 2px; background: var(--orange); height: 60%; }
   .bars i:nth-child(2) { background: var(--sun); height: 100%; }
+  /* the logs: a list, then the one shown in a box of its own */
+  details.card > summary { cursor: pointer; }
+  details.card > summary h2 { display: inline; margin: 0; }
+  .logview { font: 12px/1.45 ui-monospace, Consolas, monospace; max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+    background: rgba(0, 0, 0, .35); border-radius: 10px; padding: 10px; margin: 10px 0 0; direction: ltr; }
   /* a row's favourite switch: an outlined star, filled in the menu's yellow when on */
   button.star { flex: none; background: transparent; border-color: transparent; color: var(--dim); font-size: 20px; line-height: 1; padding: 6px 8px; }
   button.star[aria-pressed=true] { color: var(--sun); }
@@ -431,6 +436,17 @@
       </div>
     </div>
   </section>
+
+  <details class="card" id="logcard">
+    <summary><h2>Logs</h2></summary>
+    <p class="note">Host names and track names stay in the logs. Read a log before you post it in public.</p>
+    <ul class="tracks" id="logs"></ul>
+    <div id="log-box" hidden>
+      <div class="row"><b id="log-name"></b><button type="button" id="log-dl">Download</button><button type="button" id="log-copy">Copy</button></div>
+      <pre class="logview" id="log-view" tabindex="0" aria-label="Log"></pre>
+    </div>
+    <div class="msg" id="log-msg" role="status"></div>
+  </details>
 </div>
 
 <script>
@@ -452,6 +468,14 @@ var EN_PLURAL = {
 };
 var I18N = {
 "de": {
+  "Logs": "Protokolle",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "Rechnernamen und Titelnamen bleiben in den Protokollen. Lies ein Protokoll, bevor du es öffentlich postest.",
+  "Download": "Herunterladen",
+  "Copy": "Kopieren",
+  "Log": "Protokoll",
+  "Copied": "Kopiert",
+  "The log could not be read.": "Das Protokoll ließ sich nicht lesen.",
+  "No logs yet.": "Noch keine Protokolle.",
   "Favorites": "Favoriten",
   "Add to favorites": "Zu Favoriten hinzufügen",
   "Remove from favorites": "Aus Favoriten entfernen",
@@ -638,6 +662,14 @@ var I18N = {
   "{n} playlists": { "one": "{n} Playlist", "other": "{n} Playlists" }
 },
 "es": {
+  "Logs": "Registros",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "Los nombres de equipos y de canciones quedan en los registros. Lee un registro antes de publicarlo.",
+  "Download": "Descargar",
+  "Copy": "Copiar",
+  "Log": "Registro",
+  "Copied": "Copiado",
+  "The log could not be read.": "No se pudo leer el registro.",
+  "No logs yet.": "Aún no hay registros.",
   "Favorites": "Favoritos",
   "Add to favorites": "Añadir a favoritos",
   "Remove from favorites": "Quitar de favoritos",
@@ -824,6 +856,14 @@ var I18N = {
   "{n} playlists": { "one": "{n} lista de reproducción", "many": "{n} listas de reproducción", "other": "{n} listas de reproducción" }
 },
 "fr": {
+  "Logs": "Journaux",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "Les noms d'hôtes et de titres restent dans les journaux. Lis un journal avant de le publier.",
+  "Download": "Télécharger",
+  "Copy": "Copier",
+  "Log": "Journal",
+  "Copied": "Copié",
+  "The log could not be read.": "Impossible de lire le journal.",
+  "No logs yet.": "Pas encore de journaux.",
   "Favorites": "Favoris",
   "Add to favorites": "Ajouter aux favoris",
   "Remove from favorites": "Retirer des favoris",
@@ -1010,6 +1050,14 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlist", "many": "{n} playlists", "other": "{n} playlists" }
 },
 "it": {
+  "Logs": "Log",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "I nomi dei computer e dei brani restano nei log. Leggi un log prima di pubblicarlo.",
+  "Download": "Scarica",
+  "Copy": "Copia",
+  "Log": "Log",
+  "Copied": "Copiato",
+  "The log could not be read.": "Impossibile leggere il log.",
+  "No logs yet.": "Ancora nessun log.",
   "Favorites": "Preferiti",
   "Add to favorites": "Aggiungi ai preferiti",
   "Remove from favorites": "Rimuovi dai preferiti",
@@ -1196,6 +1244,14 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlist", "many": "{n} playlist", "other": "{n} playlist" }
 },
 "pt": {
+  "Logs": "Registos",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "Os nomes de computadores e de faixas ficam nos registos. Leia um registo antes de o publicar.",
+  "Download": "Transferir",
+  "Copy": "Copiar",
+  "Log": "Registo",
+  "Copied": "Copiado",
+  "The log could not be read.": "Não foi possível ler o registo.",
+  "No logs yet.": "Ainda sem registos.",
   "Favorites": "Favoritos",
   "Add to favorites": "Adicionar aos favoritos",
   "Remove from favorites": "Remover dos favoritos",
@@ -1382,6 +1438,14 @@ var I18N = {
   "{n} playlists": { "one": "{n} lista de reprodução", "many": "{n} listas de reprodução", "other": "{n} listas de reprodução" }
 },
 "nl": {
+  "Logs": "Logboeken",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "Computernamen en titelnamen blijven in de logboeken staan. Lees een logboek voordat je het openbaar plaatst.",
+  "Download": "Downloaden",
+  "Copy": "Kopiëren",
+  "Log": "Logboek",
+  "Copied": "Gekopieerd",
+  "The log could not be read.": "Het logboek kon niet worden gelezen.",
+  "No logs yet.": "Nog geen logboeken.",
   "Favorites": "Favorieten",
   "Add to favorites": "Toevoegen aan favorieten",
   "Remove from favorites": "Verwijderen uit favorieten",
@@ -1568,6 +1632,14 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlist", "other": "{n} playlists" }
 },
 "pl": {
+  "Logs": "Logi",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "Nazwy komputerów i utworów zostają w logach. Przeczytaj log, zanim opublikujesz go publicznie.",
+  "Download": "Pobierz",
+  "Copy": "Kopiuj",
+  "Log": "Log",
+  "Copied": "Skopiowano",
+  "The log could not be read.": "Nie udało się odczytać logu.",
+  "No logs yet.": "Brak logów.",
   "Favorites": "Ulubione",
   "Add to favorites": "Dodaj do ulubionych",
   "Remove from favorites": "Usuń z ulubionych",
@@ -1754,6 +1826,14 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlista", "few": "{n} playlisty", "many": "{n} playlist", "other": "{n} playlist" }
 },
 "ro": {
+  "Logs": "Jurnale",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "Numele calculatoarelor și ale pieselor rămân în jurnale. Citește un jurnal înainte să-l publici.",
+  "Download": "Descarcă",
+  "Copy": "Copiază",
+  "Log": "Jurnal",
+  "Copied": "Copiat",
+  "The log could not be read.": "Jurnalul nu a putut fi citit.",
+  "No logs yet.": "Încă nu există jurnale.",
   "Favorites": "Favorite",
   "Add to favorites": "Adaugă la favorite",
   "Remove from favorites": "Elimină din favorite",
@@ -1940,6 +2020,14 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlist", "few": "{n} playlisturi", "other": "{n} de playlisturi" }
 },
 "hu": {
+  "Logs": "Naplók",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "A gépnevek és a számok címei a naplókban maradnak. Olvasd el a naplót, mielőtt nyilvánosan közzéteszed.",
+  "Download": "Letöltés",
+  "Copy": "Másolás",
+  "Log": "Napló",
+  "Copied": "Másolva",
+  "The log could not be read.": "A napló nem olvasható.",
+  "No logs yet.": "Még nincs napló.",
   "Favorites": "Kedvencek",
   "Add to favorites": "Hozzáadás a kedvencekhez",
   "Remove from favorites": "Eltávolítás a kedvencek közül",
@@ -2126,6 +2214,14 @@ var I18N = {
   "{n} playlists": { "one": "{n} lejátszási lista", "other": "{n} lejátszási lista" }
 },
 "ru": {
+  "Logs": "Журналы",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "Имена компьютеров и треков остаются в журналах. Прочитайте журнал, прежде чем публиковать его.",
+  "Download": "Скачать",
+  "Copy": "Копировать",
+  "Log": "Журнал",
+  "Copied": "Скопировано",
+  "The log could not be read.": "Не удалось прочитать журнал.",
+  "No logs yet.": "Журналов пока нет.",
   "Favorites": "Избранное",
   "Add to favorites": "Добавить в избранное",
   "Remove from favorites": "Убрать из избранного",
@@ -2312,6 +2408,14 @@ var I18N = {
   "{n} playlists": { "one": "{n} плейлист", "few": "{n} плейлиста", "many": "{n} плейлистов", "other": "{n} плейлиста" }
 },
 "uk": {
+  "Logs": "Журнали",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "Імена комп'ютерів і треків лишаються в журналах. Прочитайте журнал, перш ніж публікувати його.",
+  "Download": "Завантажити",
+  "Copy": "Копіювати",
+  "Log": "Журнал",
+  "Copied": "Скопійовано",
+  "The log could not be read.": "Не вдалося прочитати журнал.",
+  "No logs yet.": "Журналів ще немає.",
   "Favorites": "Обране",
   "Add to favorites": "Додати до обраного",
   "Remove from favorites": "Прибрати з обраного",
@@ -2498,6 +2602,14 @@ var I18N = {
   "{n} playlists": { "one": "{n} плейлист", "few": "{n} плейлисти", "many": "{n} плейлистів", "other": "{n} плейлиста" }
 },
 "tr": {
+  "Logs": "Kayıtlar",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "Bilgisayar adları ve parça adları kayıtlarda kalır. Bir kaydı herkese açık paylaşmadan önce oku.",
+  "Download": "İndir",
+  "Copy": "Kopyala",
+  "Log": "Kayıt",
+  "Copied": "Kopyalandı",
+  "The log could not be read.": "Kayıt okunamadı.",
+  "No logs yet.": "Henüz kayıt yok.",
   "Favorites": "Favoriler",
   "Add to favorites": "Favorilere ekle",
   "Remove from favorites": "Favorilerden çıkar",
@@ -2684,6 +2796,14 @@ var I18N = {
   "{n} playlists": { "one": "{n} çalma listesi", "other": "{n} çalma listesi" }
 },
 "ja": {
+  "Logs": "ログ",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "ホスト名と曲名はログに残ります。公開する前にログを読んでください。",
+  "Download": "ダウンロード",
+  "Copy": "コピー",
+  "Log": "ログ",
+  "Copied": "コピーしました",
+  "The log could not be read.": "ログを読み込めませんでした。",
+  "No logs yet.": "ログはまだありません。",
   "Favorites": "お気に入り",
   "Add to favorites": "お気に入りに追加",
   "Remove from favorites": "お気に入りから削除",
@@ -2870,6 +2990,14 @@ var I18N = {
   "{n} playlists": { "other": "{n}個のプレイリスト" }
 },
 "ko": {
+  "Logs": "로그",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "호스트 이름과 곡 이름은 로그에 남습니다. 공개하기 전에 로그를 읽어 보세요.",
+  "Download": "다운로드",
+  "Copy": "복사",
+  "Log": "로그",
+  "Copied": "복사됨",
+  "The log could not be read.": "로그를 읽을 수 없습니다.",
+  "No logs yet.": "아직 로그가 없습니다.",
   "Favorites": "즐겨찾기",
   "Add to favorites": "즐겨찾기에 추가",
   "Remove from favorites": "즐겨찾기에서 제거",
@@ -3056,6 +3184,14 @@ var I18N = {
   "{n} playlists": { "other": "재생목록 {n}개" }
 },
 "zh-CN": {
+  "Logs": "日志",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "设备名和曲目名会留在日志中。公开发布前请先阅读日志。",
+  "Download": "下载",
+  "Copy": "复制",
+  "Log": "日志",
+  "Copied": "已复制",
+  "The log could not be read.": "无法读取日志。",
+  "No logs yet.": "还没有日志。",
   "Favorites": "收藏",
   "Add to favorites": "加入收藏",
   "Remove from favorites": "取消收藏",
@@ -3242,6 +3378,14 @@ var I18N = {
   "{n} playlists": { "other": "{n} 个播放列表" }
 },
 "zh-TW": {
+  "Logs": "日誌",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "裝置名稱和曲目名稱會留在日誌中。公開發布前請先閱讀日誌。",
+  "Download": "下載",
+  "Copy": "複製",
+  "Log": "日誌",
+  "Copied": "已複製",
+  "The log could not be read.": "無法讀取日誌。",
+  "No logs yet.": "還沒有日誌。",
   "Favorites": "收藏",
   "Add to favorites": "加入收藏",
   "Remove from favorites": "取消收藏",
@@ -3428,6 +3572,14 @@ var I18N = {
   "{n} playlists": { "other": "{n} 個播放清單" }
 },
 "th": {
+  "Logs": "บันทึก",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "ชื่อเครื่องและชื่อเพลงยังอยู่ในบันทึก อ่านบันทึกก่อนโพสต์สู่สาธารณะ",
+  "Download": "ดาวน์โหลด",
+  "Copy": "คัดลอก",
+  "Log": "บันทึก",
+  "Copied": "คัดลอกแล้ว",
+  "The log could not be read.": "อ่านบันทึกไม่ได้",
+  "No logs yet.": "ยังไม่มีบันทึก",
   "Favorites": "รายการโปรด",
   "Add to favorites": "เพิ่มในรายการโปรด",
   "Remove from favorites": "นำออกจากรายการโปรด",
@@ -3614,6 +3766,14 @@ var I18N = {
   "{n} playlists": { "other": "{n} เพลย์ลิสต์" }
 },
 "ar": {
+  "Logs": "السجلات",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "تبقى أسماء الأجهزة والمقاطع في السجلات. اقرأ السجل قبل نشره علنًا.",
+  "Download": "تنزيل",
+  "Copy": "نسخ",
+  "Log": "السجل",
+  "Copied": "تم النسخ",
+  "The log could not be read.": "تعذّرت قراءة السجل.",
+  "No logs yet.": "لا توجد سجلات بعد.",
   "Favorites": "المفضلة",
   "Add to favorites": "إضافة إلى المفضلة",
   "Remove from favorites": "إزالة من المفضلة",
@@ -3800,6 +3960,14 @@ var I18N = {
   "{n} playlists": { "zero": "{n} قائمة تشغيل", "one": "{n} قائمة تشغيل", "two": "{n} قائمتا تشغيل", "few": "{n} قوائم تشغيل", "many": "{n} قائمة تشغيل", "other": "{n} قائمة تشغيل" }
 },
 "fa": {
+  "Logs": "گزارش‌ها",
+  "Host names and track names stay in the logs. Read a log before you post it in public.": "نام دستگاه‌ها و قطعه‌ها در گزارش‌ها می‌ماند. پیش از انتشار عمومی، گزارش را بخوانید.",
+  "Download": "دانلود",
+  "Copy": "کپی",
+  "Log": "گزارش",
+  "Copied": "کپی شد",
+  "The log could not be read.": "گزارش خوانده نشد.",
+  "No logs yet.": "هنوز گزارشی نیست.",
   "Favorites": "علاقه‌مندی‌ها",
   "Add to favorites": "افزودن به علاقه‌مندی‌ها",
   "Remove from favorites": "حذف از علاقه‌مندی‌ها",
@@ -4106,6 +4274,14 @@ var SAMPLE_API = {
 /* The station directory in the preview: name, country, kbit/s, genre (the genre picked, if any) */
 var SAMPLE_FOUND = [["Riverside Radio", "GB", 128, "pop"], ["Night Bus FM", "DE", 192, "electronic"], ["Static Lounge", "NL", 128, "chillout"],
   ["Rooftop Radio", "US", 256, "rock"], ["Late Shift FM", "FR", 128, "house"], ["Signal Hill", "CA", 96, "news"]];
+/* The preview's logs: two short made-up ones */
+var SAMPLE_LOGS = {
+  "player.log": "1796950861 Free Radio FM player 0.66\n1796950861 favorites: 4\n1796950862 list: 6 folders, 25 entries (7 SoundCloud tracks, 14 music files)\n" +
+    "1796950863 web: page on port 9180\n1796950864 open https://***@files.example/music/Neon Ferry - Pier 9.mp3\n1796950866 playing Neon Ferry - Pier 9 (44100 Hz, 2 ch, 262 s)\n",
+  "player_2026.12.10_21_14_03.log": "1796857200 Free Radio FM player 0.66\n1796857201 open https://stream.example.org/harbour/128.mp3\n" +
+    "1796857209 cannot open: the station does not answer\n1796857243 stopped\n"
+};
+SAMPLE_API["/api/logs"] = [{ name: "player.log", size: 412, time: 1796950866 }, { name: "player_2026.12.10_21_14_03.log", size: 203, time: 1796857243 }];
 function load() {
   return api("/api/state").then(function (s) { if (s) state = s; }).catch(function () {
     if (demo) return;
@@ -4533,6 +4709,48 @@ $("findstation").onsubmit = function (ev) {
 };
 $("f-more").onclick = function () { browse(true); };
 $("tab-fv").onclick = function () { setTab("fv"); };
+/* The logs, for a report of a problem: the PS5 masks addresses' passwords and tokens before it sends one. */
+var logShown = "";
+function logText(name) {
+  if (demo) return Promise.resolve(SAMPLE_LOGS[name] || "");
+  return fetch("api/log?name=" + encodeURIComponent(name)).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); });
+}
+function showLog(name) {
+  var view = $("log-view");
+  logShown = name; $("log-box").hidden = false; $("log-name").textContent = name; $("log-msg").textContent = ""; view.textContent = "…";
+  logText(name).then(function (s) { view.textContent = s; view.scrollTop = view.scrollHeight; })
+    .catch(function () { view.textContent = ""; $("log-msg").textContent = t("The log could not be read."); });
+}
+function drawLogs() {
+  api("/api/logs").then(function (l) {
+    var ul = $("logs");
+    ul.textContent = "";
+    (l || []).forEach(function (x) {
+      var li = el("li"), nm = el("div", "name"); li.tabIndex = 0; li.setAttribute("role", "button");
+      nm.appendChild(el("b", null, x.name));
+      nm.appendChild(el("small", null, new Date(x.time * 1000).toLocaleString(LANG) + " · " + (x.size / 1024).toLocaleString(LANG, { maximumFractionDigits: 1 }) + " KB"));
+      li.appendChild(nm);
+      li.onclick = function () { showLog(x.name); };
+      li.onkeydown = function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); li.onclick(); } };
+      ul.appendChild(li);
+    });
+    if (!ul.children.length) ul.appendChild(el("li", "sub", t("No logs yet.")));
+  }).catch(function () { $("log-msg").textContent = t("The log could not be read."); });
+}
+$("logcard").ontoggle = function () { if (this.open) drawLogs(); };
+$("log-dl").onclick = function () {                           /* the whole file; the box shows its last 200 KB */
+  var a = document.createElement("a");
+  a.href = demo ? URL.createObjectURL(new Blob([$("log-view").textContent], { type: "text/plain" })) : "api/log?name=" + encodeURIComponent(logShown) + "&download=1";
+  a.download = logShown;
+  document.body.appendChild(a); a.click(); a.remove();
+};
+$("log-copy").onclick = function () {
+  var view = $("log-view"), done = function () { $("log-msg").textContent = t("Copied"); };
+  (navigator.clipboard ? navigator.clipboard.writeText(view.textContent) : Promise.reject()).then(done).catch(function () {
+    window.getSelection().selectAllChildren(view);             /* without the clipboard interface (plain http): the old way */
+    if (document.execCommand("copy")) done();
+  });
+};
 $("tab-sc").onclick = function () { setTab("sc"); };
 $("tab-st").onclick = function () { setTab("st"); };
 $("tab-mu").onclick = function () { setTab("mu"); };

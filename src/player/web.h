@@ -19,6 +19,11 @@ extern pthread_mutex_t web_stations_mx;
 /* Exposed for the host check. */
 size_t web_json_str(char *out, size_t o, size_t cap, const char *s);
 int web_split_station(char *line, char **name, char **genre, char **url);
+/* `in` with what must not reach a public report as ***: an address's user and password, and token values (api_key,
+   ApiKey, X-Emby-Token, token, sid, client_id). Returns the length of out. */
+size_t web_mask(const char *in, char *out, size_t cap);
+/* 1 for a name a log may have: letters, digits, '.', '_', '-', ending in .log, no "..". */
+int web_log_name_ok(const char *name);
 /* The favourites as JSON, asked page by page through `ask` (the player's "favs N"). Returns the length. */
 size_t web_favs_json(char *out, size_t cap, int (*ask)(const char *cmd, char *reply, size_t cap));
 /* 1 when a Host header names the PS5 the way a user reaches it: an IP address, a name without a dot, localhost or a

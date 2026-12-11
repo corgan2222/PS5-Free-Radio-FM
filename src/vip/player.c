@@ -112,15 +112,21 @@ struct ri_st { uint64_t mallocfn, ring; uint32_t wpos, rpos, target, clock; floa
 enum { C_NONE, C_NEXT, C_PREV, C_FOLDER, C_PLAY, C_STOP, C_RELOAD, C_PREVIEW, C_SEEK };
 
 static FILE *g_log;
+/* One line of the log. An address's user and password and any token are masked before they reach the file
+   (web_mask): the log is meant to be shown in a report. */
 static void L(const char *fmt, ...) {
+    static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;   /* the web thread and the directory's threads log too */
+    static char line[2048], safe[4096];
     if (!g_log) return;
     va_list a;
     va_start(a, fmt);
-    fprintf(g_log, "%ld ", (long)time(NULL));
-    vfprintf(g_log, fmt, a);
-    va_end(a);
-    fputc('\n', g_log);
+    pthread_mutex_lock(&mx);
+    vsnprintf(line, sizeof line, fmt, a);
+    web_mask(line, safe, sizeof safe);
+    fprintf(g_log, "%ld %s\n", (long)time(NULL), safe);
     fflush(g_log);
+    pthread_mutex_unlock(&mx);
+    va_end(a);
 }
 static double now_s(void) { struct timeval tv; gettimeofday(&tv, NULL); return (double)tv.tv_sec + (double)tv.tv_usec / 1e6; }
 

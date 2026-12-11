@@ -297,6 +297,50 @@ int main(int argc, char **argv) {
     assert(strstr(out, "{\"kind\":1,\"name\":\"Harbour \\\"FM\\\"\",\"sub\":\"\",\"src\":\"\",\"f\":2,\"n\":0}"));
     assert(strstr(out, "\"name\":\"F9\"") && !strstr(out, "\"name\":\"F10\"") && !strstr(out, "broken"));
     assert(g_favs_asked == 2);                                              /* rows 0..7, then 8..9 */
+
+    /* what a log may not show */
+    static const char *const mask[][2] = {
+        { "open https://anna:secret@nas.example/music/a.mp3 now", "open https://***@nas.example/music/a.mp3 now" },
+        { "smb://user@host/share", "smb://***@host/share" },
+        { "http://host/a@b and mail me@example.org", "http://host/a@b and mail me@example.org" },   /* an @ in the path stays */
+        { "http://jf.example:8096/Items/1/Download?api_key=0123abcd&static=true", "http://jf.example:8096/Items/1/Download?api_key=***&static=true" },
+        { "x?ApiKey=AbC&token=xyz#f sid=99 client_id=c1;", "x?ApiKey=***&token=***#f sid=*** client_id=***;" },
+        { "header X-Emby-Token: s3cr3t, next", "header X-Emby-Token: ***, next" },
+        { "inside=1 tokens=2 paid=3", "inside=1 tokens=2 paid=3" },              /* other keys stay */
+        { "client_id=c1", "client_id=***" } };
+    char m[200];
+    for (size_t i = 0; i < sizeof mask / sizeof *mask; i++) {
+        web_mask(mask[i][0], m, sizeof m);
+        if (strcmp(m, mask[i][1])) { printf("mask: \"%s\" became \"%s\"\n", mask[i][0], m); return 1; }
+    }
+    web_mask("https://u:p@h/x", m, 10);                                     /* cut at the buffer's end, terminated */
+    assert(strlen(m) == 9);
+
+    /* the names a log may have */
+    assert(web_log_name_ok("player.log") && web_log_name_ok("menu_2026.12.11_01_01_01_2.log"));
+    assert(!web_log_name_ok("../player.log") && !web_log_name_ok("logs/player.log") && !web_log_name_ok("a\\b.log"));
+    assert(!web_log_name_ok("settings.txt") && !web_log_name_ok("x..log") && !web_log_name_ok(".log") && !web_log_name_ok("a%2fb.log"));
+
+    /* the logs over HTTP: listed, shown masked, refused outside the list */
+    char path[600];
+    snprintf(path, sizeof path, "%s/logs", dir);
+    mkdir(path, 0755);
+    snprintf(path, sizeof path, "%s/logs/player_2026.12.10_10_00_00.log", dir);
+    FILE *lf = fopen(path, "w");
+    fprintf(lf, "1 open https://anna:secret@nas.example/a.mp3\n");
+    fclose(lf);
+    snprintf(path, sizeof path, "%s/logs/notes.txt", dir);
+    lf = fopen(path, "w");
+    fputs("private\n", lf);
+    fclose(lf);
+    assert(http(port, "GET", "/api/logs", "", out, sizeof out) == 200 && strstr(out, "\"name\":\"player_2026.12.10_10_00_00.log\"") && !strstr(out, "notes"));
+    assert(http(port, "GET", "/api/log?name=player_2026.12.10_10_00_00.log", "", out, sizeof out) == 200 &&
+           strstr(out, "https://***@nas.example/a.mp3") && !strstr(out, "secret") && !strstr(out, "attachment"));
+    assert(http(port, "GET", "/api/log?name=player_2026.12.10_10_00_00.log&download=1", "", out, sizeof out) == 200 &&
+           strstr(out, "attachment; filename=\"player_2026.12.10_10_00_00.log\""));
+    assert(http(port, "GET", "/api/log?name=notes.txt", "", out, sizeof out) == 404);
+    assert(http(port, "GET", "/api/log?name=..%2fsettings.log", "", out, sizeof out) == 404);
+    assert(http(port, "GET", "/api/log?name=other.log", "", out, sizeof out) == 404);
     puts("ok");
     return 0;
 }
