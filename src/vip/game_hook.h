@@ -11,7 +11,7 @@ int game_heard(int *on_foot);
 #include <stdint.h>
 /* Shows `label` ("<folder>~n~<title>") under our station in the radio wheel. Call a few times a second: it writes
    only when the text changed. The wheel reads the text when its selection moves onto the station. */
-void game_label(const char *label, int sources, int volume);   /* sources: how many the wheel can switch between; volume: 0..100 */
+void game_label(const char *label, int sources, int volume, int lang);   /* sources: how many the wheel can switch between; volume: 0..100; lang: lang.h */
 /* Our station in the game's memory, 0 while it is not set up. */
 uint64_t game_station(void);
 enum { PAD_NONE, PAD_NEXT, PAD_PREV, PAD_FOLDER, PAD_PAUSE, PAD_VOL_DOWN, PAD_VOL_UP };

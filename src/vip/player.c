@@ -116,6 +116,26 @@ static void L(const char *fmt, ...) {
 }
 static double now_s(void) { struct timeval tv; gettimeofday(&tv, NULL); return (double)tv.tv_sec + (double)tv.tv_usec / 1e6; }
 
+/* The language of the wheel's hints and the notices: the menu's settings file (lang=), read again when it changed,
+   else the PS5's system language (read once, libSceSystemService). */
+int sceSystemServiceParamGetInt(int id, int *value);
+static int g_sys_lang = -1;
+static int player_lang(void) {
+    static time_t seen = -1;
+    static int lang = L_EN;
+    struct stat st;
+    time_t m = stat(RADIO_MENU_CONF, &st) ? 0 : st.st_mtime;
+    if (m == seen) return lang;
+    char c[512] = "";
+    FILE *f = fopen(RADIO_MENU_CONF, "r");
+    if (f) { c[fread(c, 1, sizeof c - 1, f)] = 0; fclose(f); }
+    int was = lang;
+    lang = lang_pick(c, g_sys_lang);
+    if (seen == -1 || lang != was) L("language: %s (system %d%s)", LANG_CODE[lang], g_sys_lang, lang_conf(c) >= 0 ? ", set in the menu" : "");
+    seen = m;
+    return lang;
+}
+
 // ---------------- the list: folders of entries "Name=address" ----------------
 struct folder { char name[64]; int first, n, pos; };
 static struct folder g_f[MAX_FOLDERS];
@@ -466,11 +486,14 @@ static int wheel_src_now(void) {
 /* What the wheel shows above the title: the source and what is known about it. A station: its name and genre; a
    music entry: the kind of source and the folder or album it lies in. */
 static const char *wheel_src_name(void) {
-    static const char *const shown[9] = { "SoundCloud", "", "PS5", "USB", "Network", "Web folder", "DLNA", "Jellyfin", "Playlist" };
+    int lang = lang_for_game(player_lang());
+    const char *shown[9] = { "SoundCloud", "", "PS5", "USB", tr_in(lang, T_NETWORK), tr_in(lang, T_WEB_FOLDER), "DLNA", "Jellyfin",
+                             tr_in(lang, T_PLAYLIST) };
     static char out[160];
     int s = wheel_src_now();
     const char *more = s == 1 ? g_genre[g_fcur] : s >= 2 && g_f[g_music].n ? (s == 8 ? g_mm[g_f[g_music].pos].playlist : g_mm[g_f[g_music].pos].folder) : "";
     snprintf(out, sizeof out, more[0] ? "%s - %s" : "%s", s == 1 ? g_f[g_fcur].name : shown[s], more);
+    utf8_cut(out);
     return out;
 }
 /* Asks for the next source that has entries (g_want_folder, g_want_src). Returns 0 when there is no other. */
@@ -613,7 +636,7 @@ static void send_note(void) {
         chmod(path, 0644);
         snprintf(icon, sizeof icon, "/user" DATA "/%s", rel);
     }
-    int rc = notify_send(g_title, g_f[g_fcur].name, icon);
+    int rc = notify_send(g_title, g_fcur == g_music ? tr_in(player_lang(), T_MUSIC) : g_f[g_fcur].name, icon);
     L("note: \"%s\" (%s)%s", g_title, icon[0] ? "with picture" : "no picture", rc ? ": not sent" : "");
 }
 
@@ -649,7 +672,7 @@ static long ri_fill(void) {
         }
         if (hold) return -1;
         game_tick(g_pid, t);
-        game_label(g_label, sources_count(), g_volume);
+        game_label(g_label, sources_count(), g_volume, player_lang());
         wheel_icon_tick(g_pid, game_station(), g_pic_ver ? g_pic : NULL, g_pic_ver);
         g_game_paused = ((game_flags() >> 8) & 0xFF) != 0;   /* the game's own pause screen */
         int foot = 0, heard = game_heard(&foot);
@@ -1239,11 +1262,15 @@ int main(void) {
     remove(DATA "/vipradio.log");                 /* the log's name before 0.56 */
     g_log = fopen(DATA "/player.log", "w");
     L("Free Radio FM player " RADIO_VERSION);
+    if (sceSystemServiceParamGetInt(1, &g_sys_lang)) g_sys_lang = -1;   /* 1: SCE_SYSTEM_SERVICE_PARAM_ID_LANG */
     {   /* the PS5's plain text notice, as other payloads show it when they load */
         struct { char pad[45]; char message[3075]; } req;
         int sceKernelSendNotificationRequest(int device, void *req, size_t size, int blocking);
+        int lang = player_lang();
+        char head[128];
         memset(&req, 0, sizeof req);
-        snprintf(req.message, sizeof req.message, "Free Radio FM " RADIO_VERSION " loaded\nIn GTA VI: L1 + R1 + right opens the menu");
+        tr_fmt(head, sizeof head, tr_in(lang, T_LOADED), RADIO_VERSION);
+        snprintf(req.message, sizeof req.message, "%s\n%s", head, tr_in(lang, T_LOADED_HINT));
         sceKernelSendNotificationRequest(0, &req, sizeof req, 0);
     }
     g_seed = (unsigned)time(NULL) ^ (unsigned)getpid() << 16;

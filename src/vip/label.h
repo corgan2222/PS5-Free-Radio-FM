@@ -4,6 +4,7 @@
 #pragma once
 #include <stdio.h>
 #include <string.h>
+#include "../player/lang.h"
 
 static void label_part(char *out, size_t cap, const char *s, size_t max) {
     size_t n = strlen(s);
@@ -22,10 +23,19 @@ static void wheel_label(char *out, size_t cap, const char *source, const char *t
 }
 
 /* The wheel's whole text: the label, the skip keys, with more than one source the key that changes it, and with a
-   volume (0..100; -1: none) the two keys that set it. */
+   volume (0..100; -1: none) the two keys that set it. lang: one of lang.h's; the game's font decides which
+   (lang_for_game). */
 #define WHEEL_CAP 0x200
-static void wheel_text(char out[WHEEL_CAP], const char *label, int sources, int volume) {
-    int n = snprintf(out, WHEEL_CAP, "%.120s~n~~INPUT_SCRIPT_LT~ ~INPUT_SCRIPT_RT~ Skip", label[0] ? label : "Custom");
-    if (sources > 1) n += snprintf(out + n, WHEEL_CAP - (size_t)n, "  ~INPUT_SCRIPT_RS~ Source");
-    if (volume >= 0) snprintf(out + n, WHEEL_CAP - (size_t)n, "~n~~INPUT_SCRIPT_RLEFT~ ~INPUT_SCRIPT_RRIGHT~ Volume %d", volume);
+static void wheel_text(char out[WHEEL_CAP], const char *label, int sources, int volume, int lang) {
+    char v[48];
+    char l[124];
+    lang = lang_for_game(lang);
+    snprintf(l, sizeof l, "%.120s", label[0] ? label : tr_in(lang, T_CUSTOM));
+    utf8_cut(l);
+    int n = snprintf(out, WHEEL_CAP, "%s~n~~INPUT_SCRIPT_LT~ ~INPUT_SCRIPT_RT~ %s", l, tr_in(lang, T_SKIP));
+    if (sources > 1) n += snprintf(out + n, WHEEL_CAP - (size_t)n, "  ~INPUT_SCRIPT_RS~ %s", tr_in(lang, T_SOURCE));
+    if (volume >= 0) {
+        tr_fmt(v, sizeof v, tr_in(lang, T_W_VOLUME), volume);
+        snprintf(out + n, WHEEL_CAP - (size_t)n, "~n~~INPUT_SCRIPT_RLEFT~ ~INPUT_SCRIPT_RRIGHT~ %s", v);
+    }
 }
