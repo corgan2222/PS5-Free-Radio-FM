@@ -37,7 +37,8 @@
 //   and goto with folder 0 and kind source). Stations: square twice removes the marked station. Browse: the first
 //   row picks the country. Music: square the next view, All, Folders, Artists, Albums, Genres (groups, list, glist and
 //   goto with a group); in a grouped view cross opens a group and plays in it, circle goes back to the groups.
-//   /data/gta6-free-radio-fm/menu.log     one line per step
+//   /data/gta6-free-radio-fm/menu.log     one line per step; the logs of the last ten starts in its logs folder
+//                                         (src/player/logs.h)
 //
 // Host preview:  make preview  (builds build/menu-preview), then  build/menu-preview <covers dir> out.ppm
 //   (prints a hash of the menu's tiles and checks what a moving title sends; CLASSIC=1 in the environment: the
@@ -1722,6 +1723,7 @@ int main(int argc, char **argv) {
 #include <ps5/kernel.h>
 #include <ps5/mdbg.h>
 #include "../player/mvfg_bridge.h"
+#include "../player/logs.h"
 #include "rm_block.h"
 #include "rm_cave.h"
 
@@ -2392,6 +2394,7 @@ static int toast_step(uint64_t now, uint8_t *pic, struct mvfg_bridge *b, uint64_
 
 int main(void) {
     remove(RADIO_DATA "/radiomenu.log");          /* the log's name before 0.56 */
+    log_rotate(RADIO_DATA, "menu");               /* the last run's log into <data>/logs */
     g_log = fopen(RADIO_DATA "/menu.log", "w");
     if (!stbtt_InitFont(&g_font, g_roboto_ttf, 0)) { say("font failed"); return 1; }
     tile_init();

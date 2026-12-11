@@ -40,7 +40,8 @@
 //                         it) | del N (takes station N out of stations.txt)
 //   <data>/settings.txt   those settings, the volume, and what played last (it starts with that)
 //   <data>/music.list     the music folder for the web page, see music.h
-//   <data>/player.log     one line per step
+//   <data>/player.log     one line per step; the logs of the last ten starts in <data>/logs (logs.h)
+//   <data>/favorites.txt  the favourites (see "favourites" below)
 //   TCP 9180              the web page (web.c)
 //
 // It writes to game memory only where the radio's state block carries its magic number: small pieces of ordinary
@@ -75,6 +76,7 @@
 #include "../player/mvfg_bridge.h"
 #include "../player/radio_version.h"
 #include "../player/web.h"
+#include "../player/logs.h"
 #include "directory.h"
 #include "game_hook.h"
 #include "label.h"
@@ -1469,6 +1471,7 @@ int main(void) {
         usleep(100000);
     }
     remove(DATA "/vipradio.log");                 /* the log's name before 0.56 */
+    log_rotate(DATA, "player");                   /* the last run's log into <data>/logs */
     g_log = fopen(DATA "/player.log", "w");
     L("Free Radio FM player " RADIO_VERSION);
     if (sceSystemServiceParamGetInt(1, &g_sys_lang)) g_sys_lang = -1;   /* 1: SCE_SYSTEM_SERVICE_PARAM_ID_LANG */

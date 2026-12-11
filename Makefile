@@ -53,7 +53,7 @@ $(FONT_H): assets/Roboto-Medium.ttf tools/embed.py
 	$(PYTHON) tools/embed.py $< $@ g_roboto_ttf
 
 MENU_DEPS := src/menu/qr3.h src/menu/rm_block.h src/menu/rm_cave.h src/vip/genres.h src/player/radio_version.h \
-             src/player/mvfg_bridge.h src/player/lang.h $(FONT_H)
+             src/player/mvfg_bridge.h src/player/lang.h src/player/logs.h $(FONT_H)
 
 $(MENU): src/menu/menu.c $(MENU_DEPS)
 	$(CC) $(CFLAGS) -Isrc/third_party -Ibuild -o $@ src/menu/menu.c -lkernel_sys -lSceSystemService -lkernel
@@ -70,13 +70,13 @@ build/host-smb2/.done: $(SMB_SRCS) $(SMB_DIR)/config.h
 	mkdir -p build/host-smb2 && cd build/host-smb2 && $(HOSTCC) -O1 -w -DHAVE_CONFIG_H -I../../$(SMB_DIR) \
 		-I../../$(SMB_DIR)/include -I../../$(SMB_DIR)/include/smb2 -I../../$(SMB_DIR)/lib -c $(addprefix ../../,$(SMB_SRCS)) && touch .done
 
-TESTS := audio_stream resampler jsmin m3u music shuffle qr3 directory label lang picture web netfs soundcloud fmp4 radio_hook
+TESTS := audio_stream resampler jsmin m3u music shuffle qr3 directory label lang picture web netfs soundcloud fmp4 radio_hook logs
 
 $(T)/audio_stream: tests/audio_stream_test.c src/player/as_core.c src/player/as_core.h
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ tests/audio_stream_test.c src/player/as_core.c -lpthread
 $(T)/resampler: tests/resampler_test.c src/player/resampler.c src/player/resampler.h
 	$(HOSTCC) $(HOSTCFLAGS) -O2 -Isrc/player -o $@ tests/resampler_test.c src/player/resampler.c -lm
-$(T)/jsmin $(T)/m3u $(T)/music $(T)/shuffle: $(T)/%: tests/%_test.c $(wildcard src/player/*.h)
+$(T)/jsmin $(T)/m3u $(T)/music $(T)/shuffle $(T)/logs: $(T)/%: tests/%_test.c $(wildcard src/player/*.h)
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ $<
 $(T)/soundcloud: tests/soundcloud_test.c src/player/soundcloud.c src/player/soundcloud.h
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ tests/soundcloud_test.c -lpthread
@@ -108,6 +108,7 @@ test: $(addprefix $(T)/,$(TESTS)) build/menu-preview
 	@set -e; for t in audio_stream resampler jsmin m3u music shuffle directory label lang picture netfs soundcloud fmp4 radio_hook; do \
 		echo "== $$t"; ./$(T)/$$t > $(T)/$$t.log 2>&1 || { cat $(T)/$$t.log; exit 1; }; tail -n 1 $(T)/$$t.log; done
 	@echo "== web"; d=$$(mktemp -d); ./$(T)/web $$d > $(T)/web.log 2>&1 || { cat $(T)/web.log; exit 1; }; rm -rf $$d; tail -n 1 $(T)/web.log
+	@echo "== logs"; d=$$(mktemp -d); ./$(T)/logs $$d > $(T)/logs.log 2>&1 || { cat $(T)/logs.log; exit 1; }; rm -rf $$d; tail -n 1 $(T)/logs.log
 	@echo "== qr3"; if $(PYTHON) -c "import qrcode" 2>/dev/null; then $(PYTHON) tests/qr3_check.py $(T)/qr3; \
 		else ./$(T)/qr3 http://192.0.2.1:9180 > /dev/null && echo "built and ran; the comparison needs the qrcode package"; fi
 	@set -e; for c in icon_cave out_cave rm_cave; do echo "== $$c"; \
