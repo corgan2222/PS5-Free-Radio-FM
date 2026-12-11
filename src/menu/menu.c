@@ -60,6 +60,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(RADIO_ONE) && !defined(HOST)
+/* In the single file (src/one/main.c) a failed internal check of the font or picture code ends only the menu's
+   thread, not the process with the radio in it. stb is never called inside a kernel access (klock.h). */
+#include <pthread.h>
+static void stb_check_failed(void) { pthread_exit(NULL); }
+#define STBI_ASSERT(x) ((x) ? (void)0 : stb_check_failed())
+#define STBTT_assert(x) ((x) ? (void)0 : stb_check_failed())
+#endif
 #define STB_TRUETYPE_IMPLEMENTATION
 #define STBTT_STATIC
 #include "stb_truetype.h"
