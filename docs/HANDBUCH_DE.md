@@ -13,10 +13,10 @@ Alle Einzelheiten zu Free Radio FM. Die Kurzfassung mit Installation steht in de
 - [So funktioniert es](#so-funktioniert-es)
 - [Sicherheit](#sicherheit)
 - [Logs und Fehlersuche](#logs-und-fehlersuche)
-- [Unterschiede zu GTA6-FM](#unterschiede-zu-gta6-fm)
+- [Unterschiede zu GTA6-FM](../README_DE.md#unterschiede-zu-gta6-fm)
 - [Selbst bauen](#selbst-bauen)
-- [Mitwirkende und Dank](#mitwirkende-und-dank)
-- [Lizenz](#lizenz)
+- [Mitwirkende und Dank](../README_DE.md#mitwirkende-und-dank)
+- [Lizenz](../README_DE.md#lizenz)
 
 ## Funktionen
 
@@ -528,28 +528,6 @@ Die Logs liest du am einfachsten auf der Webseite im Abschnitt „Protokolle“.
 | „Deine Liste ist voll. Entferne zuerst einen Sender.“ | 15 Sender | Einen Sender entfernen |
 | SMB: Zugriff verweigert | Benutzer, Passwort oder Freigabe stimmen nicht | Auf der Webseite prüfen; das Konto erst von einem anderen Rechner testen |
 
-## Unterschiede zu GTA6-FM
-
-[GTA6-FM](https://github.com/mastersword64/GTA6-FM) von mastersword64 hat dasselbe Ziel. Beide Projekte sind zur selben Zeit entstanden, im Dezember 2026.
-
-Diese Codebasis begann im Dezember 2026 als Klon von GTA6-FM v3.0. Vor der ersten Veröffentlichung wurde jeder übernommene Teil neu geschrieben: der Stream-Leser, der Resampler, die Beschreibung der Brücke zu ps5-mvfg und der Audio-Hook im Spiel. Unbenutzter Code wurde entfernt. Dieses Projekt enthält keinen Code und keinen Text von GTA6-FM. Gemeinsam sind beiden die Fakten des Spiels, etwa Adressen und Speicheraufbau, und die Idee.
-
-
-| | Free Radio FM | GTA6-FM |
-|---|---|---|
-| Neustart des Spiels | Läuft weiter und findet das neue Spiel | Endet mit dem Spiel, muss neu gesendet werden |
-| SceShellUI | Wird nicht angefasst | Injiziert hinein |
-| Menü zeichnen | Ein Kopier-Thread im Spiel kopiert das Bild | Schreibt das Bild über die Direct Map des Kernels |
-| Sender im Senderrad | Eigener Sender mit Titel und Bild | Eigener Sender |
-| Einrichtung | Webseite auf Port 9180 in 20 Sprachen; Einstellungen auch im Menü | Dateien im Datenordner |
-| Netzwerkquellen | SoundCloud, HTTP- und HTTPS-Streams, SMB, Webordner, Jellyfin, DLNA | HTTP-Streams, M3U |
-| Bibliothek | Ansichten nach Ordner, Interpret, Album, Genre und M3U-Liste; Zufall innerhalb einer Gruppe | Ordner und Titel |
-| Dateiformate | MP3; AAC nur für die HLS-Streams von SoundCloud; Jellyfin wandelt andere Formate in MP3 | MP3, FLAC, WAV, OGG |
-| Favoriten | Ja | Ja |
-| Sprachen im Menü | 13 ||
-
-Beide Projekte teilen viele Ideen, und GTA6-FM kann einiges, was dieses Projekt nicht kann. Free Radio FM legt sein Gewicht auf Quellen im Netzwerk, auf die Einrichtung im Browser und darauf, Neustarts des Spiels zu überstehen. Nimm das Projekt, das zu deiner Art zu hören passt.
-
 ## Selbst bauen
 
 Du brauchst das [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) mit libcurl und mbedTLS in seinem Ordner `target/lib`. Am einfachsten ist ein Docker-Image mit diesem SDK. `PS5_PAYLOAD_SDK` zeigt auf den Ordner des SDK. Wie die Release-Dateien gebaut werden, steht in `.github/workflows/release.yml`, der Ablauf eines Releases in [`docs/RELEASE.md`](RELEASE.md).
@@ -575,34 +553,3 @@ Die CI führt `make test` und die Prüfung der Übersetzungen bei jedem Push aus
 
 Das Senderrad ist ein Bild des Spiels und lässt sich nicht nachbauen: `docs/img/wheel.png` ist ein Foto, von Hand hinzugefügt.
 
-## Mitwirkende und Dank
-
-- [mastersword64](https://github.com/mastersword64) für [GTA6-FM](https://github.com/mastersword64/GTA6-FM), den Ausgangspunkt dieser Codebasis.
-- [Swordpdf](https://github.com/Swordpdf) für [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) und den Speicherblock, den es mit dem Radio teilt. Jedes Release enthält einen Build von ps5-mvfg V0.10 aus dessen Repository.
-- John Törnblom für das [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk).
-- ZiZc3 für [VI-Patch](https://github.com/ZiZc3/VI-Patch). Dessen Radio-Arbeit hat den Weg zum Sender im Senderrad gezeigt.
-- [radio-browser.info](https://www.radio-browser.info/) für das freie Senderverzeichnis.
-- Die Autoren der Bibliotheken unten.
-
-## Lizenz
-
-Die Lizenz dieses Projekts steht noch nicht fest.
-
-
-GTA6-FM, das Projekt, mit dem diese Codebasis begann, erlaubt laut eigener Angabe nur die Nutzung „as-is“ zu Lernzwecken und privat auf einer PS5 mit Jailbreak. Es nennt keine Open-Source-Lizenz.
-
-Alle Dateien linken das PS5 Payload SDK, das für seine eigenen Dateien GPL-3.0-or-later angibt, sofern eine Datei nichts anderes sagt. Der Player linkt außerdem FAAD2 (GPL-2.0-or-later). Verteilte Binärdateien fallen deshalb unter GPL-3.0-or-later.
-
-Fremde Teile:
-
-| Teil | Lizenz | Autor | Wo |
-|---|---|---|---|
-| dr_mp3 | Public Domain (Unlicense) oder MIT-0 | David Reid | `src/third_party/dr_mp3.h` |
-| stb_image, stb_truetype | MIT oder Public Domain (Unlicense) | Sean Barrett | `src/third_party/stb_image.h`, `src/third_party/stb_truetype.h` |
-| FAAD2 | GPL-2.0-or-later | FAAD2-Autoren | `src/third_party/faad2`, Lizenz in `COPYING` |
-| libsmb2 | LGPL-2.1-or-later | Ronnie Sahlberg | `src/third_party/libsmb2`, Lizenz in `COPYING` und `LICENCE-LGPL-2.1.txt` |
-| CA-Zertifikate | MPL-2.0 | Mozilla, wie curl sie bereitstellt | `src/player/cacert_pem.h` |
-| Roboto Medium | Apache-2.0 | Google | `assets/Roboto-Medium.ttf`, Hinweis in `assets/Roboto-LICENSE.txt`; beim Bauen ins Menü eingebettet |
-| libcurl | curl-Lizenz | Daniel Stenberg und Mitwirkende | aus dem SDK gelinkt |
-| mbedTLS | Apache-2.0 oder GPL-2.0-or-later | Die Mbed-TLS-Mitwirkenden | aus dem SDK gelinkt |
-| PS5 Payload SDK | GPL-3.0-or-later, BSD für `include/freebsd` | John Törnblom | gelinkte Laufzeit und Header |
