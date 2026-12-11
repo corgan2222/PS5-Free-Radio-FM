@@ -2419,8 +2419,10 @@ static int toast_step(uint64_t now, uint8_t *pic, struct mvfg_bridge *b, uint64_
     return 0;
 }
 
+#include <sys/syscall.h>
 int main(void) {
 #ifndef RADIO_ONE
+    (void)syscall(SYS_thr_set_name, -1, "gta6-frfm-menu.elf");   /* its own process name, as the player does */
     {   /* the single file runs its own menu: this payload ends before it touches that one's log (instance.h) */
         char r[64];
         player("build", r, sizeof r);

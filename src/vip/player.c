@@ -67,6 +67,7 @@
 #include <sys/user.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/syscall.h>
 #include "../player/klock.h"
 #include "../player/resampler.h"
 #include "../player/soundcloud.h"
@@ -1562,6 +1563,9 @@ int radio_one_started(void);                      /* src/one/main.c: starts the 
 #endif
 
 int main(void) {
+    /* The ELF loader calls every payload "payload.elf". A name of its own tells a payload manager and a log which
+       process this is; the kernel keeps 19 signs. */
+    (void)syscall(SYS_thr_set_name, -1, !strcmp(RADIO_BUILD, "one") ? "gta6-free-radio-fm.elf" : "gta6-frfm-player.elf");
     mkdir(DATA, 0777);
     mkdir(DATA "/music", 0755);
     netfs_http_get = http_get;
