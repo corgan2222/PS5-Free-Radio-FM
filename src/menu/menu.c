@@ -1300,7 +1300,7 @@ static int toast_preview(const char *covers, const char *out) {
     char p[600];
     static const struct { const char *file, *title, *source, *name; int busy, el, dur; } c[] = {
         { "toast-track", "Demo Artist - First Light", "SoundCloud", "sample-cover", 0, 38, 208 },
-        { "toast-station", "Macintosh Plus - Lisa Frank 420 / Modern Computing", "Nightwave Plaza", "no such picture", 0, 0, 0 },
+        { "toast-station", "Pastel Arcade - Velvet Static 808 / Digital Lagoon", "Moonwave Avenue", "no such picture", 0, 0, 0 },
         { "toast-long", "Artist With A Rather Long Name feat. Another One - The Extended Twelve Inch Club Mix (Remastered 2026)",
           "Late Night Drive Mixes", "sample-cover", 0, 1375, 4980 },
         { "toast-on-bg", "Demo Artist - First Light", "SoundCloud", "sample-cover", 1, 38, 208 },
@@ -1320,16 +1320,16 @@ static int toast_preview(const char *covers, const char *out) {
 /* The Music tab by albums, then one album open; pictures from `covers` by the first entry's name. */
 static int music_preview(const char *covers, const char *out) {
     static const struct { const char *album, *first; int n; } al[] = {
-        { "Blue Train", "John Coltrane - Blue Train", 5 }, { "Discovery", "Daft Punk - One More Time", 14 },
-        { "First Light", "Demo Artist - First Light", 1 }, { "Homework", "Daft Punk - Revolution 909", 16 },
-        { "Kind of Blue", "Miles Davis - So What", 5 }, { "Moon Safari", "Air - La Femme d'Argent", 10 },
-        { "Random Access Memories", "Daft Punk - Give Life Back to Music", 13 }, { "Unknown", "Track 01", 7 },
+        { "Backroom", "Copper Robots - Rotation 707", 16 }, { "Daybreak Lab", "Copper Robots - Once Again Tonight", 14 },
+        { "First Light", "Demo Artist - First Light", 1 }, { "Grey Harbour", "Otis Wren - Grey Harbour", 5 },
+        { "Rented Electric Moments", "Copper Robots - Give The Night Back To Us", 13 }, { "Shade of Grey", "Rowan Bell - Why Not", 5 },
+        { "Sun Caravan", "Breeze - La Dame de Cuivre", 10 }, { "Unknown", "Track 01", 7 },
     };
-    static const char *const songs[] = { "One More Time", "Aerodynamic", "Digital Love", "Harder, Better, Faster, Stronger",
-                                         "Crescendolls", "Nightvision", "Superheroes", "High Life" };
+    static const char *const songs[] = { "Once Again Tonight", "Aeroplane Hum", "Analog Heart", "Louder, Brighter, Quicker, Bolder",
+                                         "Chromadolls", "Nightglass", "Sidekicks", "Low Tide" };
     char p[600];
     snprintf(g_mcovers, sizeof g_mcovers, "%s", covers);
-    snprintf(g_v.now, sizeof g_v.now, "Daft Punk - Digital Love");
+    snprintf(g_v.now, sizeof g_v.now, "Copper Robots - Analog Heart");
     g_v.vol = 35; g_v.elapsed = 61; g_v.dur = 298; g_v.audible = 1; g_v.mus = 4; g_v.cat = 4; g_v.ncat = 4;
     g_v.tab = 3; g_v.mview = 3; g_v.total = 23; g_v.first = 0; g_v.cur = 1; g_v.sel = 1; g_v.nnames = ROWS;
     for (int i = 0; i < ROWS; i++) {
@@ -1340,11 +1340,11 @@ static int music_preview(const char *covers, const char *out) {
     draw();
     snprintf(p, sizeof p, "%s/music-albums.png", out);
     if (!png_write(p, W, H, 1)) return 4;
-    snprintf(g_v.mgroup, sizeof g_v.mgroup, "Discovery");
+    snprintf(g_v.mgroup, sizeof g_v.mgroup, "Daybreak Lab");
     g_v.total = 14; g_v.cur = 2; g_v.sel = 3;
     for (int i = 0; i < ROWS; i++) {
-        snprintf(g_v.names[i], 256, "Daft Punk - %s", songs[i]);
-        snprintf(g_v.sub[i], 48, "Discovery");
+        snprintf(g_v.names[i], 256, "Copper Robots - %s", songs[i]);
+        snprintf(g_v.sub[i], 48, "Daybreak Lab");
         snprintf(g_v.pkey[i], 256, "%s", g_v.names[i]);
         g_v.idx[i] = 40 + i;
     }
@@ -1514,19 +1514,19 @@ static int demo_preview(const char *pics, const char *out) {
 static int shots_preview(const char *pics, const char *out) {
     static const char *const sc[][3] = {                    /* list name, artist, title */
         { "Demo Artist - First Light", "Demo Artist", "First Light" },
-        { "JAWEN - MoodClub", "JAWEN And The Late Night Recording Collective", "MoodClub [30.11.2025] - Extended Late Night Recording With Guests" },
-        { "Kollektiv Ost - HIVE", "Kollektiv Ost", "HIVE Zurich Nov 2016" },
-        { "svendohse - Fusion16", "svendohse", "Sven Dohse Bachstelzen Fusion16" },
+        { "KORVEN - DuskRoom", "KORVEN And The Late Night Recording Collective", "DuskRoom [30.11.2025] - Extended Late Night Recording With Guests" },
+        { "Kreis Nord - NEST", "Kreis Nord", "NEST Lindau Nov 2016" },
+        { "tomvelde - Gather16", "tomvelde", "Tom Velde Wiesenpfad Gather16" },
         { "Mira Sol - Night Bus", "Mira Sol", "Night Bus" },
         { "Neon Ferry - Pier 9", "Neon Ferry", "Pier 9" },
         { "Low Tide Club - Harbour Lights", "Low Tide Club", "Harbour Lights (Live Set)" },
         { "The Quiet Hours - Fog Machine", "The Quiet Hours", "Fog Machine" } };
     static const char *const cards[][5] = {                 /* file, title, artist, source, picture name */
         { "short", "First Light", "Demo Artist", "SoundCloud", "sample-cover" },
-        { "long", "MoodClub [30.11.2025] Extended Late Night Recording", "JAWEN", "SoundCloud", "sample-cover" },
+        { "long", "DuskRoom [30.11.2025] Extended Late Night Recording", "KORVEN", "SoundCloud", "sample-cover" },
         { "verylong", "Artist With A Rather Long Name feat. Another One - The Extended Twelve Inch Club Mix (Remastered 2026)", "",
           "Late Night Drive Mixes On A Very Long Folder Name", "sample-cover" },
-        { "station", "Macintosh Plus - Lisa Frank 420 / Modern Computing", "", "Nightwave Plaza", "no such picture" } };
+        { "station", "Pastel Arcade - Velvet Static 808 / Digital Lagoon", "", "Moonwave Avenue", "no such picture" } };
     char p[600];
     int ok = 1;
     tile_init();
@@ -1572,7 +1572,7 @@ static int shots_preview(const char *pics, const char *out) {
         {   /* the favourites: tracks, a station, a music file; the playing one marked (cross pauses it) */
             static const char *const fn[5][4] = { { "0", "Demo Artist", "First Light - SoundCloud", "sample-cover" },
                 { "1", "Harbour FM", "Info", "sample-cover" }, { "2", "Neon Ferry - Pier 9", "Harbour - PS5", "sample-cover" },
-                { "0", "Kollektiv Ost", "HIVE Zurich Nov 2016 - SoundCloud", "sample-cover" },
+                { "0", "Kreis Nord", "NEST Lindau Nov 2016 - SoundCloud", "sample-cover" },
                 { "2", "Mira Sol - Glass Garden", "Glass Garden - USB", "sample-cover" } };
             view keep = g_v;
             g_v.tab = TAB_FAV; g_v.nsrc = 0; g_v.nnames = 5; g_v.total = 5; g_v.cur = 0; g_v.sel = 0;
@@ -1631,10 +1631,10 @@ int main(int argc, char **argv) {
         char m[100];
         int keep = g_lang, ok = 1;
         g_lang = L_DE;
-        added_msg("Added Bassdrive", m, sizeof m); ok &= !strcmp(m, "Bassdrive hinzugefügt");
-        added_msg("Bassdrive is in your list already", m, sizeof m); ok &= !strcmp(m, "Bassdrive ist schon in deiner Liste");
+        added_msg("Added Subway Bass", m, sizeof m); ok &= !strcmp(m, "Subway Bass hinzugefügt");
+        added_msg("Subway Bass is in your list already", m, sizeof m); ok &= !strcmp(m, "Subway Bass ist schon in deiner Liste");
         added_msg("Your list is full: remove a station first", m, sizeof m); ok &= !strcmp(m, "Deine Liste ist voll. Entferne zuerst einen Sender.");
-        added_msg("Bassdrive: no MP3 stream", m, sizeof m); ok &= !strcmp(m, "Bassdrive: no MP3 stream");
+        added_msg("Subway Bass: no MP3 stream", m, sizeof m); ok &= !strcmp(m, "Subway Bass: no MP3 stream");
         g_lang = keep;
         if (!ok) return 6;
     }
@@ -1650,7 +1650,7 @@ int main(int argc, char **argv) {
     snprintf(g_covers, sizeof g_covers, "%s", argv[1]);
     snprintf(g_v.now, sizeof g_v.now, "Demo Artist - First Light");
     g_v.vol = 35; g_v.elapsed = 1375; g_v.dur = 4980; g_v.audible = 1;
-    const char *cats[] = { "SoundCloud", "Deutschlandfunk", "Nightwave Plaza", "Bassdrive DnB" };
+    const char *cats[] = { "SoundCloud", "Kanal Nordwelle", "Moonwave Avenue", "Lowend Drive DnB" };
     for (int i = 0; i < 4; i++) snprintf(g_v.cats[i], 48, "%s", cats[i]);
     g_v.ncat = 4; g_v.cat = 0;
     snprintf(g_icons, sizeof g_icons, "%s", argv[1]);
@@ -1673,7 +1673,7 @@ int main(int argc, char **argv) {
     g_v.web = argc > 5;                                     /* any sixth argument: the address panel */
     if (getenv("OPT")) { g_v.opt = 1; g_v.osel = 1; g_v.o_vol = 70; g_v.o_fvol = 25; g_v.o_foot = 1; g_v.o_shuffle = 1; }   /* OPT=1: the settings panel */
     if (argc > 6) {                                         /* a seventh argument: Browse, its stations; an eighth: its genres */
-        const char *nm[] = { "Bassdrive", "DnB Radio", "Jungletrain.net" }, *sub[] = { "drum and bass - US - 192 kbit/s", "drum and bass - GB - 128 kbit/s", "jungle - DE - 256 kbit/s" };
+        const char *nm[] = { "Subway Bass", "Breakline FM", "Junglecart.example" }, *sub[] = { "drum and bass - US - 192 kbit/s", "drum and bass - GB - 128 kbit/s", "jungle - DE - 256 kbit/s" };
         g_v.tab = 2; g_v.bview = argc < 8; g_v.cur = -1; g_v.sel = 1; g_v.bstate = 1; g_v.web = 0;
         g_v.nnames = g_v.bview ? 3 : ROWS; g_v.total = g_v.bview ? 3 : 18;
         for (int i = 0; i < g_v.nnames; i++) {
@@ -1684,12 +1684,12 @@ int main(int argc, char **argv) {
             else tr_fmt(g_v.sub[i], 48, "%s", T(T_NEXT_COUNTRY));
             snprintf(g_v.rgenre[i], 24, "%s", g_v.bview ? (i < 2 ? "drum and bass" : "jungle") : "");
         }
-        if (g_v.bview) tr_fmt(g_v.bmsg, sizeof g_v.bmsg, T(T_ADDED), "Bassdrive");
+        if (g_v.bview) tr_fmt(g_v.bmsg, sizeof g_v.bmsg, T(T_ADDED), "Subway Bass");
         draw();
     } else if (argc > 4) {                                  /* any fifth argument: the stations tab */
         const char *genre[] = { "Info", "Synth", "" };
         g_v.tab = 1; g_v.cat = 2; g_v.total = 3; g_v.cur = 1; g_v.sel = 0; g_v.nnames = 3; g_v.dur = 0;
-        snprintf(g_v.now, sizeof g_v.now, "MACINTOSH PLUS");
+        snprintf(g_v.now, sizeof g_v.now, "PASTEL ARCADE");
         for (int i = 0; i < 3; i++) { snprintf(g_v.names[i], 256, "%s", cats[i + 1]); snprintf(g_v.sub[i], 48, "%s", genre[i]); }
     }
     draw();

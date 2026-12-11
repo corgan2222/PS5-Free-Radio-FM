@@ -165,12 +165,12 @@ int main(void) {
     assert(!ar[0] && !strcmp(ti, "Only Title") && !strcmp(so, "X"));
 
     /* splitting a track's title */
-    sc_split_title("JAW\xCE\x9E" "N @ MoodClub [30.11.2025]", "uploader", ar, sizeof ar, ti, sizeof ti);
-    assert(!strcmp(ar, "JAW\xCE\x9E" "N") && !strcmp(ti, "MoodClub [30.11.2025]"));
-    sc_split_title("Kollektiv Ost @ HIVE Z\xC3\xBCrich Nov 2016", "u", ar, sizeof ar, ti, sizeof ti);
-    assert(!strcmp(ar, "Kollektiv Ost") && !strcmp(ti, "HIVE Z\xC3\xBCrich Nov 2016"));
-    sc_split_title("svendohse - Sven Dohse  Bachstelzen  Fusion16", "u", ar, sizeof ar, ti, sizeof ti);
-    assert(!strcmp(ar, "svendohse") && !strcmp(ti, "Sven Dohse Bachstelzen Fusion16"));
+    sc_split_title("KORV\xCE\x9E" "N @ DuskRoom [30.11.2025]", "uploader", ar, sizeof ar, ti, sizeof ti);
+    assert(!strcmp(ar, "KORV\xCE\x9E" "N") && !strcmp(ti, "DuskRoom [30.11.2025]"));
+    sc_split_title("Kreis Nord @ NEST L\xC3\xBC" "beck Nov 2016", "u", ar, sizeof ar, ti, sizeof ti);
+    assert(!strcmp(ar, "Kreis Nord") && !strcmp(ti, "NEST L\xC3\xBC" "beck Nov 2016"));
+    sc_split_title("tomvelde - Tom Velde  Wiesenpfad  Gather16", "u", ar, sizeof ar, ti, sizeof ti);
+    assert(!strcmp(ar, "tomvelde") && !strcmp(ti, "Tom Velde Wiesenpfad Gather16"));
     sc_split_title("A_B @ C - D", "u", ar, sizeof ar, ti, sizeof ti);          /* " - " before " @ " before "_" */
     assert(!strcmp(ar, "A_B @ C") && !strcmp(ti, "D"));
     sc_split_title("A_B @ C", "u", ar, sizeof ar, ti, sizeof ti);

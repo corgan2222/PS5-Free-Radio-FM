@@ -6,8 +6,8 @@ int main(void) {
     char l[192];
     wheel_label(l, sizeof l, "SoundCloud", "Demo Artist - Night Bus - Extended Mix");
     assert(!strcmp(l, "SoundCloud~n~Demo Artist - Night Bus - Extended Mix"));
-    wheel_label(l, sizeof l, "Deutschlandfunk", "");                       /* a station without a song name: one line */
-    assert(!strcmp(l, "Deutschlandfunk"));
+    wheel_label(l, sizeof l, "Kanal Nordwelle", "");                       /* a station without a song name: one line */
+    assert(!strcmp(l, "Kanal Nordwelle"));
     wheel_label(l, sizeof l, "A very long source name that does not fit into its forty-eight bytes", "x");
     assert(!strcmp(l, "A very long source name that does not fit into i~n~x"));
     wheel_label(l, sizeof l, "S", "Tilde ~ and \t tab");                   /* ~ would start a control code */
