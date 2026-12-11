@@ -319,7 +319,7 @@ static void scroll_text(int slot, const char *s, int x, int y, float size, int m
 typedef struct { char name[256]; const char *dir; int size, ok; uint32_t *px; } pic;
 static char g_covers[256] = RADIO_DATA "/covers", g_icons[256] = RADIO_DATA "/icons";
 static char g_mcovers[256] = RADIO_DATA "/mcovers";       /* a music folder's picture, copied for each of its files */
-static char g_cache[256] = RADIO_DATA "/dircache";        /* the logos of the directory page the player holds */
+static char g_cache[256] = RADIO_DATA "/dircache";        /* the directory's station logos the player keeps */
 
 static void file_name(char *s) {                            /* the same replacements the player makes for file names */
     for (; *s; s++)

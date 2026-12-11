@@ -103,114 +103,233 @@ void dir_parse_counts(const char *json, int counts[17]) {
     }
 }
 
+// ---------------- the cache's decisions ----------------
+void dir_cache_name(const char *tag, const char *cc, int offset, char *out, size_t cap) {
+    unsigned h = 2166136261u;
+    for (const char *p = tag; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
+    char c[3] = "xx";
+    if (cc[0] && cc[1] && !cc[2]) for (int i = 0; i < 2; i++) c[i] = (char)((cc[i] | 32) >= 'a' && (cc[i] | 32) <= 'z' ? cc[i] | 32 : 'x');
+    snprintf(out, cap, "q-%s-%d-%08x.json", c, offset < 0 ? 0 : offset, h);
+}
+
+int dir_cache_fresh(long long at, long long now) { return at > 0 && at <= now && now - at < DIR_FRESH; }
+
+int dir_evict(const long long *mtime, const long *size, int n, int max_n, long max_bytes, int *drop) {
+    long total = 0;
+    int left = n, out = 0;
+    for (int i = 0; i < n; i++) total += size[i];
+    while (left > 0 && (left > max_n || total > max_bytes)) {   /* the oldest that is still there */
+        int old = -1;
+        for (int i = 0; i < n; i++) {
+            int gone = 0;
+            for (int k = 0; k < out && !gone; k++) gone = drop[k] == i;
+            if (!gone && (old < 0 || mtime[i] < mtime[old])) old = i;
+        }
+        drop[out++] = old;
+        total -= size[old];
+        left--;
+    }
+    return out;
+}
+
+int dir_retry_ms(int round, long status) {
+    static const int wait[] = { 2000, 4000, 8000 };
+    if (status > 0 && status != 429 && status < 500) return -1;
+    return round >= 1 && round <= 3 ? wait[round - 1] : -1;
+}
+
+int dir_pass_due(long long last, long long now) { return last <= 0 || now < last || now - last >= DIR_FRESH; }
+
 #ifndef DIR_NO_NET
 #include <dirent.h>
 #include <pthread.h>
+#include <time.h>
 #include <unistd.h>
 #include "../player/audio_stream.h"
 #include "../player/radio_version.h"
 #include "../player/web.h"
+#include "picture.h"
 
+/* Asked in turn. radio-browser.info's documentation (api.radio-browser.info, read 2026-12-11) names de1 and the DNS
+   name all.api.radio-browser.info, which lists every server; it names no other mirror. */
 static const char *const SERVERS[] = { "https://de1.api.radio-browser.info", "https://de2.api.radio-browser.info", "https://all.api.radio-browser.info" };
-static char g_dir[128];
+#define LOGO_MAX (1024 * 1024)                  /* a logo as fetched; the picture store keeps it small (picture.h) */
+#define PRELOAD_GAP_MS 2000                     /* the preload's pause between two requests, at least */
+#define PRELOAD_PICS 300                        /* logos a preload pass fetches, at most */
+static char g_dir[128], g_cache[160];
 static int (*g_check)(const char *url, char *why, size_t cap);
 static int (*g_icon)(const char *name, const char *url);
+static int (*g_hold)(void);
 static log_fn L;
-static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER, g_trim_mx = PTHREAD_MUTEX_INITIALIZER;
 static struct dir_row g_row[DIR_PAGE];
 static int g_n, g_state = 2, g_offset, g_finding, g_adding, g_changed, g_counting;
 static unsigned g_gen;                          /* +1 with every question: an older one's work is dropped */
 static char g_tag[40], g_cc[4], g_result[200];
 static int g_counts[17] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+static long long g_asked_at;                    /* when the last request went out, ms */
 
-void dir_init(const char *data_dir, int (*check)(const char *url, char *why, size_t cap),
-                  int (*icon)(const char *name, const char *url), log_fn log) {
-    snprintf(g_dir, sizeof g_dir, "%s", data_dir);
-    g_check = check; g_icon = icon; L = log;
-}
+static long long now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+static void asked(void) { pthread_mutex_lock(&g_mx); g_asked_at = now_ms(); pthread_mutex_unlock(&g_mx); }
+static int superseded(unsigned gen) { pthread_mutex_lock(&g_mx); int s = gen != g_gen; pthread_mutex_unlock(&g_mx); return s; }
 
-/* One GET at the first server that answers 200. Returns the body's length, -1 when none did. */
-static long ask(const char *path, char *out, size_t cap) {
+/* One GET at the first server that answers 200; while dir_retry_ms allows, `rounds` times across them with a pause
+   between. gen: the question it answers (0 none), a newer one ends the waiting. Returns the body's length, -1 when no
+   server answered, -2 when a newer question came. */
+static long ask(const char *path, char *out, size_t cap, int rounds, unsigned gen) {
     char url[520];
-    for (size_t s = 0; s < sizeof SERVERS / sizeof *SERVERS; s++) {
-        void *keep = NULL;
-        size_t len = 0;
-        snprintf(url, sizeof url, "%s%s", SERVERS[s], path);
-        long st = http_fetch(&keep, url, out, cap - 1, &len);
-        http_keep_close(&keep);
-        if (st == 200 && len < cap) { out[len] = 0; return (long)len; }
-        L("directory: %s answered %ld", SERVERS[s], st);
+    for (int r = 1;; r++) {
+        long st = -1;
+        for (size_t s = 0; s < sizeof SERVERS / sizeof *SERVERS; s++) {
+            void *keep = NULL;
+            size_t len = 0;
+            snprintf(url, sizeof url, "%s%s", SERVERS[s], path);
+            asked();
+            st = http_fetch(&keep, url, out, cap - 1, &len);
+            http_keep_close(&keep);
+            if (st == 200 && len < cap) { out[len] = 0; return (long)len; }
+            L("directory: %s answered %ld", SERVERS[s], st);
+        }
+        int ms = r < rounds ? dir_retry_ms(r, st) : -1;
+        if (ms < 0) return -1;
+        for (int t = 0; t < ms; t += 100) { usleep(100000); if (gen && superseded(gen)) return -2; }
     }
-    return -1;
 }
 
-/* A station's logo into <data>/dircache/<key>.png or .jpg for the menu's list; only PNG and JPEG, at most 300 KB. */
-static void logo(const struct dir_row *r) {
-    static char buf[300 * 1024];
-    char path[300];
-    void *keep = NULL;
+/* A cached answer's body into out and the time it was fetched into *at. Returns the body's length, -1 for none. */
+static long cache_read(const char *name, char *out, size_t cap, long long *at) {
+    char p[300], head[32];
+    snprintf(p, sizeof p, "%s/%s", g_cache, name);
+    FILE *f = fopen(p, "rb");
+    if (!f) return -1;
+    if (!fgets(head, sizeof head, f)) { fclose(f); return -1; }
+    *at = atoll(head);
+    size_t n = fread(out, 1, cap - 1, f);
+    fclose(f);
+    out[n] = 0;
+    return (long)n;
+}
+static void cache_write(const char *name, const char *body, size_t len) {
+    char p[300], tmp[310];
+    snprintf(p, sizeof p, "%s/%s", g_cache, name);
+    snprintf(tmp, sizeof tmp, "%s.tmp", p);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) return;
+    fprintf(f, "%lld\n", (long long)time(NULL));
+    int ok = fwrite(body, 1, len, f) == len;
+    if (fclose(f) || !ok || rename(tmp, p)) remove(tmp);
+}
+/* The cache folder within its caps, the cached answers (q-*) and the logos (*.png, *.jpg) each on their own. */
+static void cache_trim(void) {
+    static char names[1200][40];
+    static long long mt[1200];
+    static long sz[1200];
+    static int drop[1200];
+    char p[300];
+    struct stat st;
+    pthread_mutex_lock(&g_trim_mx);
+    for (int logos = 0; logos < 2; logos++) {
+        int n = 0;
+        DIR *d = opendir(g_cache);
+        for (struct dirent *e; d && n < 1200 && (e = readdir(d));) {
+            const char *dot = strrchr(e->d_name, '.');
+            int logo = dot && (!strcmp(dot, ".png") || !strcmp(dot, ".jpg"));
+            if ((logos ? !logo : strncmp(e->d_name, "q-", 2)) || strlen(e->d_name) >= sizeof names[0]) continue;
+            snprintf(p, sizeof p, "%s/%s", g_cache, e->d_name);
+            if (stat(p, &st)) continue;
+            snprintf(names[n], sizeof names[0], "%s", e->d_name);
+            mt[n] = st.st_mtime;
+            sz[n++] = (long)st.st_size;
+        }
+        if (d) closedir(d);
+        int k = dir_evict(mt, sz, n, logos ? DIR_LOGO_FILES : DIR_Q_FILES, logos ? DIR_LOGO_BYTES : DIR_Q_BYTES, drop);
+        for (int i = 0; i < k; i++) { snprintf(p, sizeof p, "%s/%s", g_cache, names[drop[i]]); remove(p); }
+        if (k) L("directory: %d old %s out of the cache", k, logos ? "logos" : "answers");
+    }
+    pthread_mutex_unlock(&g_trim_mx);
+}
+
+/* A station's logo into <data>/dircache/<key>.png or .jpg through the picture store (which scales a large one
+   down), unless it is there. buf: LOGO_MAX bytes of the caller's. Returns 1 when it asked the network. */
+static int logo(const struct dir_row *r, char *buf) {
+    char base[300], p[310];
     size_t len = 0;
-    long st = http_fetch(&keep, r->icon, buf, sizeof buf, &len);
+    void *keep = NULL;
+    snprintf(base, sizeof base, "%s/%s", g_cache, r->key);
+    snprintf(p, sizeof p, "%s.png", base);
+    if (!access(p, F_OK)) return 0;
+    snprintf(p, sizeof p, "%s.jpg", base);
+    if (!access(p, F_OK)) return 0;
+    asked();
+    long st = http_fetch(&keep, r->icon, buf, LOGO_MAX, &len);
     http_keep_close(&keep);
-    const unsigned char *b = (const unsigned char *)buf;
-    int png = len > 8 && !memcmp(b, "\x89PNG", 4), jpg = len > 3 && b[0] == 0xFF && b[1] == 0xD8;
-    if (st != 200 || (!png && !jpg)) return;
-    snprintf(path, sizeof path, "%s/dircache/%s.%s", g_dir, r->key, png ? "png" : "jpg");
-    FILE *f = fopen(path, "wb");
-    if (f) { fwrite(buf, 1, len, f); fclose(f); }
+    if (st == 200 && len) pic_store(base, (const unsigned char *)buf, len);
+    return 1;
+}
+
+/* A page of the directory's answer into rows, each with the name of its logo's file (a number of its address). */
+static int page_rows(const char *json, struct dir_row *rows) {
+    int n = dir_parse(json, rows, DIR_PAGE);
+    for (int i = 0; i < n; i++) {
+        unsigned h = 2166136261u;
+        for (const char *p = rows[i].icon; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
+        if (rows[i].icon[0]) snprintf(rows[i].key, sizeof rows[i].key, "%08x", h);
+    }
+    return n;
+}
+/* The address of a page: stations with this tag and country code ("" any) from offset, most listened first. */
+static void page_path(const char *tag, const char *cc, int offset, char *path, size_t cap) {
+    char enc[130] = "";
+    for (size_t i = 0, o = 0; tag[i] && o + 4 < sizeof enc; i++) {        /* the tag as part of an address */
+        unsigned char c = (unsigned char)tag[i];
+        if ((c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'z')) enc[o++] = (char)c; else o += (size_t)snprintf(enc + o, 4, "%%%02X", c);
+        enc[o] = 0;
+    }
+    snprintf(path, cap, "/json/stations/search?limit=%d&offset=%d&hidebroken=true&codec=MP3&order=clickcount&reverse=true%s%s%s%s",
+             DIR_PAGE, offset, enc[0] ? "&tag=" : "", enc, cc[0] ? "&countrycode=" : "", cc);
+}
+/* The page for question gen, when that is still the one asked. Returns 1 when it is. */
+static int publish(unsigned gen, const struct dir_row *rows, int n, int state) {
+    pthread_mutex_lock(&g_mx);
+    int current = gen == g_gen;
+    if (current) { memcpy(g_row, rows, sizeof g_row); g_n = n; g_state = state; }
+    pthread_mutex_unlock(&g_mx);
+    return current;
 }
 
 static void *find_thread(void *arg) {
     static char json[192 * 1024];
     static struct dir_row rows[DIR_PAGE];
+    char *buf = malloc(LOGO_MAX);
     (void)arg;
     for (;;) {
-        char tag[40], cc[4], enc[130] = "", path[400];
+        char tag[40], cc[4], path[400], name[64];
         unsigned gen;
         int offset, n = 0;
+        long long at = 0;
         pthread_mutex_lock(&g_mx);
         snprintf(tag, sizeof tag, "%s", g_tag);
         snprintf(cc, sizeof cc, "%s", g_cc);
         offset = g_offset;
         gen = g_gen;
         pthread_mutex_unlock(&g_mx);
-        for (size_t i = 0, o = 0; tag[i] && o + 4 < sizeof enc; i++) {     /* the tag as part of an address */
-            unsigned char c = (unsigned char)tag[i];
-            if ((c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'z')) enc[o++] = (char)c; else o += (size_t)snprintf(enc + o, 4, "%%%02X", c);
-            enc[o] = 0;
+        page_path(tag, cc, offset, path, sizeof path);
+        dir_cache_name(tag, cc, offset, name, sizeof name);
+        long len = cache_read(name, json, sizeof json, &at);       /* the cached answer at once, */
+        int cached = len >= 0;
+        if (cached) { n = page_rows(json, rows); publish(gen, rows, n, 1); }
+        if (!cached || !dir_cache_fresh(at, (long long)time(NULL))) {   /* then, when it is older than a day, the directory */
+            len = ask(path, json, sizeof json, 4, gen);
+            if (len >= 0) { cache_write(name, json, (size_t)len); n = page_rows(json, rows); publish(gen, rows, n, 1); }
+            else if (len == -1 && !cached) publish(gen, rows, 0, 2);   /* no answer and nothing cached: the error */
+            L("directory: tag \"%s\" country \"%s\" from %d: %s, %d stations%s", tag, cc, offset, len >= 0 ? "answered" : "no answer", n,
+              len < 0 && cached ? " (the cached ones)" : "");
         }
-        snprintf(path, sizeof path, "/json/stations/search?limit=%d&offset=%d&hidebroken=true&codec=MP3&order=clickcount&reverse=true%s%s%s%s",
-                 DIR_PAGE, offset, enc[0] ? "&tag=" : "", enc, cc[0] ? "&countrycode=" : "", cc);
-        long len = ask(path, json, sizeof json);
-        if (len >= 0) n = dir_parse(json, rows, DIR_PAGE);
-        for (int i = 0; i < n; i++) {                                      /* a name for each logo's file: a number of its address */
-            unsigned h = 2166136261u;
-            for (const char *p = rows[i].icon; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
-            if (rows[i].icon[0]) snprintf(rows[i].key, sizeof rows[i].key, "%08x", h);
-        }
+        for (int i = 0; buf && len != -2 && i < n && !superseded(gen); i++)   /* the page is out; now its logos */
+            if (rows[i].key[0]) logo(&rows[i], buf);
+        cache_trim();
         pthread_mutex_lock(&g_mx);
-        int current = gen == g_gen;
-        if (current) { memcpy(g_row, rows, sizeof g_row); g_n = len >= 0 ? n : 0; g_state = len >= 0 ? 1 : 2; }
-        pthread_mutex_unlock(&g_mx);
-        L("directory: tag \"%s\" country \"%s\" from %d: %s, %d stations", tag, cc, offset, len >= 0 ? "answered" : "no answer", n);
-        if (current) {                                                     /* the list is out; now its logos, older ones away first */
-            char dirp[200], file[520];
-            snprintf(dirp, sizeof dirp, "%s/dircache", g_dir);
-            mkdir(dirp, 0755);
-            DIR *d = opendir(dirp);
-            for (struct dirent *e; d && (e = readdir(d));)
-                if (e->d_name[0] != '.') { snprintf(file, sizeof file, "%s/%s", dirp, e->d_name); remove(file); }
-            if (d) closedir(d);
-            for (int i = 0; i < n; i++) {
-                pthread_mutex_lock(&g_mx);
-                current = gen == g_gen;
-                pthread_mutex_unlock(&g_mx);
-                if (!current) break;                                       /* another page was asked for meanwhile */
-                if (rows[i].key[0]) logo(&rows[i]);
-            }
-        }
-        pthread_mutex_lock(&g_mx);
-        if (gen == g_gen) { g_finding = 0; pthread_mutex_unlock(&g_mx); return NULL; }
+        if (gen == g_gen) { g_finding = 0; pthread_mutex_unlock(&g_mx); free(buf); return NULL; }
         pthread_mutex_unlock(&g_mx);                                       /* a newer question waits: answer that */
     }
 }
@@ -239,23 +358,127 @@ int dir_found(char *out, size_t cap) {
     return m;
 }
 
-static void *count_thread(void *arg) {
+/* The stations per genre (counts.txt in the cache: the time fetched, then the 17 numbers): the cached ones at once,
+   the directory's when those are older than a day. preload: a pass asks once, with a pause between its two requests.
+   Returns 1 when the counts are known. */
+static int counts_get(int preload) {
     static char json[256 * 1024];
-    int c[17];
-    (void)arg;
-    for (int i = 0; i < 17; i++) c[i] = 0;
-    long len = ask("/json/tags?order=stationcount&reverse=true&limit=400&hidebroken=true", json, sizeof json);
-    if (len >= 0) dir_parse_counts(json, c);
-    if (ask("/json/stats", json, sizeof json) >= 0) {                      /* all stations, for "Most popular" */
-        const char *p = strstr(json, "\"stations\":");
-        if (p) c[0] = atoi(p + 11);
+    static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;       /* the counting thread and the preload share json */
+    int c[17], ok = 0;
+    long long at = 0;
+    pthread_mutex_lock(&one);
+    if (cache_read("counts.txt", json, sizeof json, &at) >= 0) {
+        char *p = json;
+        for (int i = 0; i < 17; i++) c[i] = (int)strtol(p, &p, 10);
+        pthread_mutex_lock(&g_mx);
+        memcpy(g_counts, c, sizeof g_counts);
+        pthread_mutex_unlock(&g_mx);
+        ok = 1;
     }
+    if (!(ok && dir_cache_fresh(at, (long long)time(NULL)))) {
+        for (int i = 0; i < 17; i++) c[i] = 0;
+        long len = ask("/json/tags?order=stationcount&reverse=true&limit=400&hidebroken=true", json, sizeof json, preload ? 1 : 4, 0);
+        if (len >= 0) {
+            dir_parse_counts(json, c);
+            if (preload) usleep(PRELOAD_GAP_MS * 1000);
+            if (ask("/json/stats", json, sizeof json, preload ? 1 : 4, 0) >= 0) {   /* all stations, for "Most popular" */
+                const char *p = strstr(json, "\"stations\":");
+                if (p) c[0] = atoi(p + 11);
+            }
+            int m = 0;
+            for (int i = 0; i < 17; i++) m += snprintf(json + m, sizeof json - (size_t)m, "%s%d", i ? " " : "", c[i]);
+            cache_write("counts.txt", json, (size_t)m);
+            pthread_mutex_lock(&g_mx);
+            memcpy(g_counts, c, sizeof g_counts);
+            pthread_mutex_unlock(&g_mx);
+            ok = 1;
+        }
+        L("directory: station counts %s (techno %d)", len >= 0 ? "read" : ok ? "not read, the cached ones" : "not read", c[1]);
+    }
+    pthread_mutex_unlock(&one);
+    return ok;
+}
+static void *count_thread(void *arg) {
+    (void)arg;
+    int ok = counts_get(0);                                           /* the cached counts at once, then the directory's */
     pthread_mutex_lock(&g_mx);
-    if (len >= 0) memcpy(g_counts, c, sizeof g_counts);
-    g_counting = len >= 0 ? 2 : 0;                                         /* no answer: the next question tries again */
+    g_counting = ok ? 2 : 0;                                               /* none: the next question tries again */
     pthread_mutex_unlock(&g_mx);
-    L("directory: station counts %s (techno %d)", len >= 0 ? "read" : "not read", c[1]);
     return NULL;
+}
+
+// ---------------- the preload ----------------
+/* Waits until the preload may send its next request: no question of the menu under way, the player not holding it
+   back (g_hold), and PRELOAD_GAP_MS since the last request. */
+static void preload_wait(void) {
+    for (;;) {
+        pthread_mutex_lock(&g_mx);
+        int menu = g_finding || g_counting == 1 || g_adding;
+        long long since = now_ms() - g_asked_at;
+        pthread_mutex_unlock(&g_mx);
+        if (!menu && since >= PRELOAD_GAP_MS && !(g_hold && g_hold())) return;
+        usleep(500000);
+    }
+}
+/* Once a day, while the player is idle: for "all countries" and each country of the menu's list (genres.h), the first
+   page of "Most popular" and of each of the sixteen genres, the genre counts, and the logos of those pages. A page
+   cached less than a day ago is not asked again. One request at a time, PRELOAD_GAP_MS apart at least; after two
+   failures in a row ten minutes of rest. At most 2 + 10 x 17 = 172 requests to the directory and PRELOAD_PICS logos
+   (to the stations' own servers) a pass. The time of the last full pass: <data>/dircache/preload.time. */
+static void *preload_thread(void *arg) {
+    static char json[192 * 1024];
+    static struct dir_row rows[DIR_PAGE];
+    char *buf = malloc(LOGO_MAX), stamp[200], path[400], name[64];
+    (void)arg;
+    snprintf(stamp, sizeof stamp, "%s/preload.time", g_cache);
+    sleep(120);                                                            /* the start of the game and the player first */
+    for (;;) {
+        long long last = 0;
+        FILE *f = fopen(stamp, "r");
+        if (f) { if (fscanf(f, "%lld", &last) != 1) last = 0; fclose(f); }
+        if (!buf || !dir_pass_due(last, (long long)time(NULL))) { sleep(600); continue; }
+        int fails = 0, requests = 0, pics = 0;
+        L("directory: preload pass starts");
+        preload_wait();
+        counts_get(1);
+        for (int job = 0; job < RADIO_COUNTRIES * 17; job++) {
+            const char *cc = RADIO_COUNTRY[job / 17][0], *tag = job % 17 ? RADIO_GENRES[job % 17 - 1] : "";
+            long long at = 0;
+            dir_cache_name(tag, cc, 0, name, sizeof name);
+            long len = cache_read(name, json, sizeof json, &at);
+            if (len < 0 || !dir_cache_fresh(at, (long long)time(NULL))) {
+                preload_wait();
+                requests++;
+                page_path(tag, cc, 0, path, sizeof path);
+                if ((len = ask(path, json, sizeof json, 1, 0)) < 0) {
+                    if (++fails >= 2) { L("directory: preload rests ten minutes after two failures"); sleep(600); fails = 0; }
+                    continue;
+                }
+                fails = 0;
+                cache_write(name, json, (size_t)len);
+            }
+            int n = page_rows(json, rows);
+            for (int i = 0; i < n && pics < PRELOAD_PICS; i++) {
+                if (!rows[i].key[0]) continue;
+                preload_wait();
+                pics += logo(&rows[i], buf);
+            }
+        }
+        cache_trim();
+        if ((f = fopen(stamp, "w"))) { fprintf(f, "%lld\n", (long long)time(NULL)); fclose(f); }
+        L("directory: preload pass done, %d pages asked, %d logos fetched", requests, pics);
+    }
+    return NULL;
+}
+
+void dir_init(const char *data_dir, int (*check)(const char *url, char *why, size_t cap),
+                  int (*icon)(const char *name, const char *url), int (*hold)(void), log_fn log) {
+    pthread_t t;
+    snprintf(g_dir, sizeof g_dir, "%s", data_dir);
+    snprintf(g_cache, sizeof g_cache, "%s/dircache", data_dir);
+    mkdir(g_cache, 0755);
+    g_check = check; g_icon = icon; g_hold = hold; L = log;
+    if (!pthread_create(&t, NULL, preload_thread, NULL)) pthread_detach(t);
 }
 
 int dir_counts(char *out, size_t cap) {

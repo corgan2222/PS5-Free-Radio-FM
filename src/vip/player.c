@@ -690,6 +690,7 @@ static int g_notify = 1, g_note_pending;   /* a PS5 message for every new title,
 
 static char g_last_folder[64], g_last_track[256];   /* what played last: the folder's name and, for SoundCloud, the track's */
 static int g_offline;                   /* two opens failed and a plain request to the internet too */
+static volatile int g_opening;          /* a title is being opened (the directory's preload waits) */
 
 static void opts_save(void);
 static void opts_load(void) {
@@ -1279,8 +1280,10 @@ static int play(const char *entry, int live) {
     /* is it this address, or the internet? After a second failure in a row, one plain request tells */
     g_can_seek = 0;
     g_seek_ms = -1;
+    g_opening = 1;
     struct opening *o = open_start(url_of(entry), fails >= 1 && now_s() - asked > 60, NULL, 0);
     as_stream *s = open_wait(o, &rate, &ch, &cmd);
+    g_opening = 0;
     g_open_failed = !s && !cmd;
     if (cmd) return cmd;
     if (!s) {
@@ -1446,11 +1449,20 @@ static int net_op(const char *op, char *body, char *out, size_t cap) {
     return -snprintf(out, cap, "{\"error\":\"unknown operation\"}");
 }
 
+static volatile int g_syncing;
 static void *sync_thread(void *arg) {
     (void)arg;
+    g_syncing = 1;
     int n = sc_sync(DATA);
+    g_syncing = 0;
     L("soundcloud: %d tracks listed", n);
     return NULL;
+}
+/* 1 while the directory's preload must wait: a title is being opened, the SoundCloud list or the network sources are
+   being read, or there is no internet. */
+static int dir_hold(void) {
+    char p[8192];
+    return g_opening || g_syncing || g_offline || (netfs_progress(p, sizeof p) > 0 && strstr(p, "\"running\":true"));
 }
 
 int main(void) {
@@ -1499,7 +1511,7 @@ int main(void) {
     game_init(L);
     wheel_icon_init(L);
     foot_audio_init(L);
-    dir_init(DATA, check_station, fetch_icon, L);
+    dir_init(DATA, check_station, fetch_icon, dir_hold, L);
     mkdir(DATA "/icons", 0755);
     g_ctl = socket(AF_INET, SOCK_DGRAM, 0);
     a.sin_port = htons(RADIO_CTL_PORT);           /* loopback only: the web page and the menu run on the PS5 itself */

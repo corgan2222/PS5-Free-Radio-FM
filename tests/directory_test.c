@@ -32,6 +32,32 @@ int main(void) {
     dir_parse_counts("[{\"name\":\"pop\",\"stationcount\":4123},{\"name\":\"techno pop\",\"stationcount\":7},"
                          "{\"name\":\"techno\",\"stationcount\":1558},{\"name\":\"drum and bass\",\"stationcount\":301}]", c);
     assert(c[0] == 0 && c[1] == 1558 && c[4] == 301 && c[10] == 4123 && c[2] == 0);   /* only the exact names count */
+
+    /* the cache: a file per query, kept apart by tag, country and offset; no sign of the tag reaches the name */
+    char a[64], b[64];
+    dir_cache_name("drum and bass", "DE", 0, a, sizeof a);
+    assert(!strncmp(a, "q-de-0-", 7) && strlen(a) == 7 + 8 + 5 && !strcmp(a + strlen(a) - 5, ".json"));
+    dir_cache_name("drum and bass", "", 8, b, sizeof b);
+    assert(!strncmp(b, "q-xx-8-", 7) && strcmp(a + 7, b + 7) == 0);
+    dir_cache_name("house", "DE", 0, b, sizeof b);
+    assert(strcmp(a, b));
+    dir_cache_name("../x", "../", -3, b, sizeof b);
+    assert(!strncmp(b, "q-xx-0-", 7) && !strchr(b + 2, '/'));
+    /* a day long fresh; a time ahead of the clock or none is not */
+    assert(dir_cache_fresh(1000, 1000 + DIR_FRESH - 1) && !dir_cache_fresh(1000, 1000 + DIR_FRESH) && !dir_cache_fresh(2000, 1000) && !dir_cache_fresh(0, 5));
+    /* eviction: the oldest go until count and bytes fit */
+    long long mt[5] = { 50, 10, 40, 20, 30 };
+    long sz[5] = { 100, 100, 100, 100, 700 };
+    int drop[5];
+    assert(dir_evict(mt, sz, 5, 5, 2000, drop) == 0);
+    assert(dir_evict(mt, sz, 5, 3, 2000, drop) == 2 && drop[0] == 1 && drop[1] == 3);
+    assert(dir_evict(mt, sz, 5, 5, 500, drop) == 3 && drop[0] == 1 && drop[1] == 3 && drop[2] == 4);   /* 1100 bytes, then 300 */
+    assert(dir_evict(mt, sz, 0, 0, 0, drop) == 0);
+    /* retries: no answer, 429 and 5xx three more times with a growing pause; other statuses and a fourth not */
+    assert(dir_retry_ms(1, 503) == 2000 && dir_retry_ms(2, 502) == 4000 && dir_retry_ms(3, -1) == 8000 && dir_retry_ms(1, 429) == 2000);
+    assert(dir_retry_ms(4, 503) < 0 && dir_retry_ms(1, 404) < 0 && dir_retry_ms(1, 400) < 0 && dir_retry_ms(0, 503) < 0);
+    /* a preload pass at most once a day */
+    assert(dir_pass_due(0, 100) && !dir_pass_due(1000, 1000 + DIR_FRESH - 1) && dir_pass_due(1000, 1000 + DIR_FRESH) && dir_pass_due(5000, 100));
     puts("ok");
     return 0;
 }
