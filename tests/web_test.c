@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include "web.h"
 #include "radio_version.h"
+#include "index_html.h"
 
 static char g_last_cmd[300];
 
@@ -149,7 +150,27 @@ int main(int argc, char **argv) {
     pthread_create(&t, NULL, fake_player, NULL);
     assert(web_start(dir, port) == 0);
 
-    assert(http(port, "GET", "/", "", out, sizeof out) == 200 && strstr(out, "<h1>page</h1>"));
+    {   /* the page: built in; a file on the PS5 only when its version marker is at least the built-in one's */
+        static const char mark[] = "<meta name=\"free-radio-version\" content=\"" RADIO_VERSION "\">";
+        long built = web_page_version((const char *)g_index_html, g_index_html_len);
+        assert(built > 0 && built == web_page_version(mark, sizeof mark - 1));   /* web/index.html names radio_version.h's version */
+        static const char v123[] = "<meta name=\"free-radio-version\" content=\"1.2.3\">", bad[] = "<meta name=\"free-radio-version\" content=\"0.9x\">";
+        assert(web_page_version(v123, strlen(v123)) == 1002003);
+        assert(web_page_version(bad, strlen(bad)) == 0);
+        assert(http(port, "GET", "/", "", out, sizeof out) == 200 && strstr(out, mark) && !strstr(out, "<h1>page</h1>"));   /* no marker */
+        char pg[512];
+        snprintf(pg, sizeof pg, "%s/web/index.html", dir);
+        f = fopen(pg, "w");
+        fprintf(f, "%s<h1>dev page</h1>", mark);
+        fclose(f);
+        assert(http(port, "GET", "/", "", out, sizeof out) == 200 && strstr(out, "<h1>dev page</h1>"));
+        f = fopen(pg, "w");
+        fputs("<meta name=\"free-radio-version\" content=\"0.1\"><h1>old page</h1>", f);
+        fclose(f);
+        assert(http(port, "GET", "/", "", out, sizeof out) == 200 && strstr(out, mark) && !strstr(out, "<h1>old page</h1>"));
+        remove(pg);
+        assert(http(port, "GET", "/", "", out, sizeof out) == 200 && strstr(out, mark));   /* no file at all */
+    }
     assert(http(port, "GET", "/api/tracks", "", out, sizeof out) == 200 && strstr(out, "[\"A - One\",\"B: \\\"Two\\\"\"]"));
     assert(http(port, "GET", "/cover?n=1", "", out, sizeof out) == 200 && strstr(out, "image/jpeg") && strstr(out, "JPEGDATA"));
     assert(http(port, "GET", "/cover?n=0", "", out, sizeof out) == 404);      /* no picture stored */

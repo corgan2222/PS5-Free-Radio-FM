@@ -16,6 +16,10 @@ extern int (*web_fetch_icon)(const char *name, const char *url);
 extern int (*web_net)(const char *op, char *body, char *out, size_t cap);
 /* Held by everyone who writes <data>/stations.txt: the web page, the directory's add and the player's del. */
 extern pthread_mutex_t web_stations_mx;
+/* Set by the player: its log, for which page is served. */
+extern void (*web_log)(const char *fmt, ...);
+/* The page's version marker as a number (0.68 -> 68000), 0 without one. */
+long web_page_version(const char *html, size_t len);
 /* Exposed for the host check. */
 size_t web_json_str(char *out, size_t o, size_t cap, const char *s);
 int web_split_station(char *line, char **name, char **genre, char **url);

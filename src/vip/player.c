@@ -1532,6 +1532,7 @@ int main(void) {
     web_check_station = check_station;
     web_fetch_icon = fetch_icon;
     web_net = net_op;
+    web_log = L;
     if (web_start(DATA, 9180)) L("web: could not start"); else L("web: page on port 9180");
     if (!g_nt) { L("nothing to play: " DATA "/stations.txt and soundcloud.list are empty"); }
 

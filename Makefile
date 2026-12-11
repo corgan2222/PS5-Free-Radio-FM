@@ -17,6 +17,7 @@ PYTHON  ?= python3
 PLAYER  := gta6-free-radio-fm-player.elf
 MENU    := gta6-free-radio-fm-menu.elf
 FONT_H  := build/roboto_ttf.h
+PAGE_H  := build/index_html.h
 
 .PHONY: all test preview clean
 all: $(PLAYER) $(MENU)
@@ -43,14 +44,17 @@ PLAYER_SRCS := src/vip/player.c src/vip/game_hook.c src/vip/pad.c src/vip/wheel_
                src/vip/foot_audio.c src/vip/directory.c src/player/audio_stream.c src/player/as_core.c \
                src/player/resampler.c src/player/soundcloud.c src/player/hls_aac.c src/player/fmp4.c src/player/web.c \
                src/player/netfs.c src/player/jellyfin.c src/player/dlna.c src/player/klock.c
-PLAYER_DEPS := $(wildcard src/player/*.h src/vip/*.h)
+PLAYER_DEPS := $(wildcard src/player/*.h src/vip/*.h) $(PAGE_H)
 
 $(PLAYER): build/smb2/.done $(PLAYER_SRCS) $(PLAYER_DEPS)
-	$(CC) $(CFLAGS) -Isrc/player -Isrc/third_party $(SMB_INC) -o $@ $(PLAYER_SRCS) build/smb2/*.o \
+	$(CC) $(CFLAGS) -Isrc/player -Isrc/third_party -Ibuild $(SMB_INC) -o $@ $(PLAYER_SRCS) build/smb2/*.o \
 		$(FAAD_FLAGS) $(FAAD_SRCS) $(NET_LIBS) -lkernel_sys -lSceSystemService -lpthread -lkernel
 
 $(FONT_H): assets/Roboto-Medium.ttf tools/embed.py
 	$(PYTHON) tools/embed.py $< $@ g_roboto_ttf
+# the web page, built into the player (web.c serves it)
+$(PAGE_H): web/index.html tools/embed.py
+	$(PYTHON) tools/embed.py $< $@ g_index_html
 
 MENU_DEPS := src/menu/qr3.h src/menu/rm_block.h src/menu/rm_cave.h src/vip/genres.h src/player/radio_version.h \
              src/player/sysinfo.h src/player/mvfg_bridge.h src/player/lang.h src/player/logs.h src/player/klock.h $(FONT_H)
@@ -94,8 +98,8 @@ $(T)/lang: tests/lang_test.c src/player/lang.h $(FONT_H)
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -Isrc/third_party -Ibuild -o $@ $< -lm
 $(T)/picture: tests/picture_test.c src/vip/picture.c src/vip/picture.h
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/vip -o $@ tests/picture_test.c src/vip/picture.c
-$(T)/web: tests/web_test.c tests/sc_stub.c src/player/web.c src/player/web.h
-	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ tests/web_test.c src/player/web.c tests/sc_stub.c -lpthread
+$(T)/web: tests/web_test.c tests/sc_stub.c src/player/web.c src/player/web.h $(PAGE_H)
+	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -Ibuild -o $@ tests/web_test.c src/player/web.c tests/sc_stub.c -lpthread
 $(T)/netfs: build/host-smb2/.done tests/netfs_test.c src/player/netfs.c src/player/jellyfin.c src/player/dlna.c
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player $(SMB_INC) -o $@ tests/netfs_test.c src/player/netfs.c src/player/jellyfin.c \
 		src/player/dlna.c build/host-smb2/*.o -lpthread

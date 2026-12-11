@@ -2,7 +2,8 @@
 // One thread, one request at a time, HTTP/1.0 style answers. It reads the data folder and asks the player over its
 // control port (UDP 127.0.0.1:9181); station checks, station pictures and the network browser run player code on
 // this thread (web_check_station, web_fetch_icon, web_net), never anything that touches the game.
-//   GET  /                the page (<dir>/web/index.html)
+//   GET  /                the page, built in (web/index.html at build time); <dir>/web/index.html instead when that file
+//                         carries a version marker at least as new (page())
 //   GET  /api/state       {"version","now","paused","vol","folder","pos","tracks","elapsed","dur","audible" (somebody hears it),
 //                         "offline","foot","notify","fvol","shuffle","music" (the music folder's number),"mtracks",
 //                         "mlocal":[on the PS5, on USB],"infavs" (the favourites play),"stations":[{name,genre,url}],"profiles":[...],
@@ -49,6 +50,7 @@
 #include "radio_version.h"
 #include "soundcloud.h"
 #include "web.h"
+#include "index_html.h"             /* build/, made by tools/embed.py from web/index.html */
 
 #define BODY_MAX 65536
 #define HDR_MAX 4096
@@ -61,6 +63,52 @@ int (*web_check_station)(const char *url, char *why, size_t cap);
 int (*web_fetch_icon)(const char *name, const char *url);
 int (*web_net)(const char *op, char *body, char *out, size_t cap);
 pthread_mutex_t web_stations_mx = PTHREAD_MUTEX_INITIALIZER;
+void (*web_log)(const char *fmt, ...);
+
+/* "<meta name="free-radio-version" content="0.68">" in a page as one number (0.68 -> 68000, 1.2.3 -> 1002003), 0 without. */
+long web_page_version(const char *html, size_t len) {
+    static const char key[] = "<meta name=\"free-radio-version\" content=\"";
+    size_t kl = sizeof key - 1;
+    for (size_t i = 0; i + kl < len && i < 8192; i++) {
+        if (memcmp(html + i, key, kl)) continue;
+        long v = 0, part = 0;
+        int parts = 0;
+        for (size_t j = i + kl; j < len && parts < 3; j++) {
+            char c = html[j];
+            if (c >= '0' && c <= '9') part = part * 10 + (c - '0');
+            else if (c == '.' || c == '"') { v = v * 1000 + part; part = 0; parts++; if (c == '"') break; }
+            else return 0;
+        }
+        while (parts++ < 3) v *= 1000;
+        return v;
+    }
+    return 0;
+}
+
+/* The page: built in, or <dir>/web/index.html when that file is there and at least as new (its version marker) as the
+   built-in one, so that the page can be changed on the PS5 without a new build. An older file, or one without a
+   marker, is left over from an earlier install: the built-in page is served and the log says so, once per change. */
+static size_t page(char *out, size_t cap, const char **body) {
+    static int said = -1;                   /* 0 built in, 1 the file, 2 the file is too old */
+    char p[256];
+    long built = web_page_version((const char *)g_index_html, g_index_html_len), have = 0;
+    snprintf(p, sizeof p, "%s/web/index.html", g_dir);
+    FILE *f = fopen(p, "rb");
+    size_t len = f ? fread(out, 1, cap, f) : 0;
+    if (f) fclose(f);
+    int use = !len ? 0 : (have = web_page_version(out, len)) >= built && len < cap ? 1 : 2;
+    if (use != said && web_log) {
+        if (use == 0) web_log("web: the built-in page (%u bytes)", g_index_html_len);
+        else if (use == 1) web_log("web: the page from %s (version %ld.%ld, %zu bytes) instead of the built-in one", p, have / 1000000,
+                                   have / 1000 % 1000, len);
+        else web_log("web: %s is older than the built-in page (version %ld.%ld, built in %ld.%ld) or too large: the built-in page "
+                     "is served; delete the file", p, have / 1000000, have / 1000 % 1000, built / 1000000, built / 1000 % 1000);
+    }
+    said = use;
+    if (use == 1) { *body = out; return len; }
+    *body = (const char *)g_index_html;
+    return g_index_html_len;
+}
 
 static size_t logs_json(char *out, size_t cap);
 static int log_path(const char *name, char *path, size_t cap);
@@ -490,13 +538,9 @@ static void serve(int c) {
     }
 
     if (!post && (!strcmp(path, "/") || !strcmp(path, "/index.html"))) {
-        char p[256];
-        snprintf(p, sizeof p, "%s/web/index.html", g_dir);
-        FILE *f = fopen(p, "rb");
-        size_t len = f ? fread(out, 1, sizeof out, f) : 0;
-        if (f) fclose(f);
-        if (len) reply(c, "200 OK", "text/html; charset=utf-8", out, len);
-        else reply(c, "404 Not Found", "text/plain", "page file missing", 17);
+        const char *html;
+        size_t len = page(out, sizeof out, &html);
+        reply(c, "200 OK", "text/html; charset=utf-8", html, len);
     } else if (!post && !strcmp(path, "/api/tracks")) {
         reply(c, "200 OK", "application/json", out, tracks_json(out, sizeof out));
     } else if (post && !strncmp(path, "/api/net/", 9) && web_net) {
