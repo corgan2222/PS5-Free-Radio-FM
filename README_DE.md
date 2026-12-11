@@ -106,10 +106,10 @@ Jedes Release enthält diese Dateien:
 | Datei | Wofür |
 |---|---|
 | `gta6-free-radio-fm.elf` | Das Radio: Player, Menü und Webseite in einer Datei |
-| `ps5-mvfg-v0.10.elf` | ps5-mvfg V0.10, für Menü und Einblendung; startet vor GTA VI |
+| `auto-mvfg120_custom_0.10.elf` | ps5-mvfg V0.10, für Menü und Einblendung; startet vor GTA VI |
 | `SHA256SUMS.txt` | Die Prüfsummen aller Dateien |
 
-Für die normale Nutzung brauchst du `gta6-free-radio-fm.elf` und `ps5-mvfg-v0.10.elf`. Die Webseite ist eingebaut; mehr musst du nicht auf die PS5 kopieren.
+Für die normale Nutzung brauchst du `gta6-free-radio-fm.elf` und `auto-mvfg120_custom_0.10.elf`. Die Webseite ist eingebaut; mehr musst du nicht auf die PS5 kopieren.
 
 ### Mit Payload Manager NG
 
@@ -127,19 +127,19 @@ Ohne Starter-Paket: Installiere das Radio und ps5-mvfg aus der Gruppe „GTAVI�
 
 Der ursprüngliche [PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-manager) kennt eine Autoload-Liste, aber keine Gruppen.
 
-1. Lege `ps5-mvfg-v0.10.elf` und `gta6-free-radio-fm.elf` auf ein USB-Laufwerk.
+1. Lege `auto-mvfg120_custom_0.10.elf` und `gta6-free-radio-fm.elf` auf ein USB-Laufwerk.
 2. Importiere beide Dateien im Payload Manager vom USB-Laufwerk auf die PS5 („Import Payloads“).
-3. Öffne den Tab „Autoload“. Trage zuerst `ps5-mvfg-v0.10.elf` ein, dann `gta6-free-radio-fm.elf`.
+3. Öffne den Tab „Autoload“. Trage zuerst `auto-mvfg120_custom_0.10.elf` ein, dann `gta6-free-radio-fm.elf`.
 4. Braucht ps5-mvfg Zeit zum Starten, setze mit „Add Delay“ eine Pause zwischen beide Einträge.
 5. Starte den Payload Manager neu oder die PS5. Die Liste läuft bei jedem Start des Payload Managers.
 6. Starte GTA VI innerhalb von etwa zwei Minuten nach ps5-mvfg.
 
 ### Von Hand
 
-1. Sende `ps5-mvfg-v0.10.elf` an den ELF-Loader auf Port 9021, dann `gta6-free-radio-fm.elf`, zum Beispiel mit `nc`:
+1. Sende `auto-mvfg120_custom_0.10.elf` an den ELF-Loader auf Port 9021, dann `gta6-free-radio-fm.elf`, zum Beispiel mit `nc`:
 
    ```sh
-   nc -q 0 192.168.1.50 9021 < ps5-mvfg-v0.10.elf
+   nc -q 0 192.168.1.50 9021 < auto-mvfg120_custom_0.10.elf
    nc -q 0 192.168.1.50 9021 < gta6-free-radio-fm.elf
    ```
 

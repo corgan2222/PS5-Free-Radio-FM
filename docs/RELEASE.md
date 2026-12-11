@@ -7,7 +7,7 @@ The radio's ELF files are built by `.github/workflows/release.yml` when a releas
 3. Save the draft, then attach the ps5-mvfg V0.10 build under the name the READMEs use:
 
    ```sh
-   gh release upload v0.80 ps5-mvfg-v0.10.elf
+   gh release upload v0.80 auto-mvfg120_custom_0.10.elf
    ```
 
    Dropping the file into the draft's assets on the release page does the same.

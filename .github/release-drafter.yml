@@ -83,7 +83,7 @@ template: |
 
   ## Install
 
-  Send `ps5-mvfg-v0.10.elf` (a build of [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) V0.10, for the in-game
+  Send `auto-mvfg120_custom_0.10.elf` (a build of [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) V0.10, for the in-game
   menu) and then `gta6-free-radio-fm.elf` to the ELF loader of your PS5 on port 9021, or put both into an autoload
   group of your payload manager in that order. Start GTA VI after ps5-mvfg. The radio replaces a running Free Radio FM
   of any earlier version. `SHA256SUMS.txt` holds the checksums of every ELF file.

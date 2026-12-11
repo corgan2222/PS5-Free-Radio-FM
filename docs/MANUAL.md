@@ -232,7 +232,7 @@ The radio checks at start whether it reaches the internet. If not, it checks aga
 
 - A jailbroken PS5 with an ELF loader on port 9021. Tested on firmware 12.20.
 - GTA VI, `PPSA38500`, game version 01.002.001. During setup the radio checks a known place in the game's code. If it does not match, the radio writes nothing and logs `another game version or another mod, radio off`.
-- For the menu and the now-playing card: [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) V0.10 or later. ps5-mvfg provides a memory block in the game into which the radio draws a layer. Every release of this project contains, next to `gta6-free-radio-fm.elf`, a build of ps5-mvfg V0.10: `ps5-mvfg-v0.10.elf`.Start it before GTA VI. ps5-mvfg has requirements of its own, such as `Lossless.dll` for one of its kinds of frame generation; see its README.
+- For the menu and the now-playing card: [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) V0.10 or later. ps5-mvfg provides a memory block in the game into which the radio draws a layer. Every release of this project contains, next to `gta6-free-radio-fm.elf`, a build of ps5-mvfg V0.10: `auto-mvfg120_custom_0.10.elf`.Start it before GTA VI. ps5-mvfg has requirements of its own, such as `Lossless.dll` for one of its kinds of frame generation; see its README.
 - Without ps5-mvfg, the station in the radio wheel, the buttons in the radio wheel and the web page work. The menu and the overlay are missing then.
 
 Order: start ps5-mvfg, then GTA VI within about two minutes. The radio may start before or after the game. It waits for the game and finds a restarted game by itself. While ps5-mvfg runs, the radio waits five minutes at most until ps5-mvfg has loaded its module; both use the same free place in the code.
