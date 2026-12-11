@@ -281,21 +281,20 @@ int game_room(uint64_t out[2]) {
     int n = 0, listed = 0;
     if (g_pid <= 0 || !g_station || !rd(BASE + RADIO_OBJ, &obj, 8) || !obj || !rd(obj + 0x980, w, sizeof w)) return -1;
     for (int i = 0; i < 16; i += 2) listed |= w[i] == g_station;
-    for (int k = 0; listed && k < 2; k++) {
+    uint64_t seen[4] = { 0, 0, 0, 0 };              /* diagnosis: both sounds and the station each names */
+    for (int k = 0; k < 2; k++) {
         uint64_t p = w[(0xA20 - 0x980) / 8 + k * 2];
+        seen[k * 2] = p;
         if (!p || !rd(p, snd, sizeof snd)) continue;
-        for (unsigned i = 0; i < sizeof snd / 8; i++)
-            if (snd[i] == g_station) {
-                static uint64_t said[2];
-                if (said[k] != p) { said[k] = p; L("game: sound %llx plays our station (word +%x)", (unsigned long long)p, i * 8); }
-                out[n++] = p;
-                break;
-            }
+        seen[k * 2 + 1] = snd[0x78 / 8];
+        if (listed && snd[0x78 / 8] == g_station) out[n++] = p;
     }
-    if (listed && !n) {                             /* the station is in use, but no sound names it: say so once, and count it */
-        static int said;
-        if (!said) { said = 1; L("game: our station is in use, but no sound names it (%llx %llx)", (unsigned long long)w[20], (unsigned long long)w[22]); }
-        out[n++] = 1;
+    static uint64_t said[5];
+    if (memcmp(said, seen, sizeof seen) || said[4] != (uint64_t)listed) {
+        memcpy(said, seen, sizeof seen);
+        said[4] = (uint64_t)listed;
+        L("game: sounds %llx (station %llx), %llx (station %llx); ours %llx %s", (unsigned long long)seen[0], (unsigned long long)seen[1],
+          (unsigned long long)seen[2], (unsigned long long)seen[3], (unsigned long long)g_station, listed ? "in use" : "not in use");
     }
     return n;
 }
