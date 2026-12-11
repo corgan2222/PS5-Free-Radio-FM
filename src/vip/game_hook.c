@@ -272,30 +272,16 @@ int game_heard(int *on_foot) {
     return veh && cur == g_station && on == 1;
 }
 
-/* What the game plays for the radios near the player, seen on 2026-12-11 in 01.002.001: the radio object lists the
-   stations in use from +0x980 as pairs {station, state << 32 | index}, and at +0xA20 and +0xA30 two pairs whose
-   first word is the sound a radio plays right now, 0 when free. A sound names its station somewhere in its first
-   bytes. Into `out` go the sounds that play our station, at most two; returns how many, -1 when unreadable. */
-int game_room(uint64_t out[2]) {
-    uint64_t obj = 0, w[(0xA40 - 0x980) / 8], snd[0x400 / 8];
-    int n = 0, listed = 0;
-    if (g_pid <= 0 || !g_station || !rd(BASE + RADIO_OBJ, &obj, 8) || !obj || !rd(obj + 0x980, w, sizeof w)) return -1;
-    for (int i = 0; i < 16; i += 2) listed |= w[i] == g_station;
-    uint64_t seen[4] = { 0, 0, 0, 0 };              /* diagnosis: both sounds and the station each names */
-    for (int k = 0; k < 2; k++) {
-        uint64_t p = w[(0xA20 - 0x980) / 8 + k * 2];
-        seen[k * 2] = p;
-        if (!p || !rd(p, snd, sizeof snd)) continue;
-        seen[k * 2 + 1] = snd[0x78 / 8];
-        if (listed && snd[0x78 / 8] == g_station) out[n++] = p;
-    }
-    static uint64_t said[5];
-    if (memcmp(said, seen, sizeof seen) || said[4] != (uint64_t)listed) {
-        memcpy(said, seen, sizeof seen);
-        said[4] = (uint64_t)listed;
-        L("game: sounds %llx (station %llx), %llx (station %llx); ours %llx %s", (unsigned long long)seen[0], (unsigned long long)seen[1],
-          (unsigned long long)seen[2], (unsigned long long)seen[3], (unsigned long long)g_station, listed ? "in use" : "not in use");
-    }
+/* What the game plays for the radios near the player, seen on 2026-12-11 in 01.002.001: from +0xA20 the radio
+   object holds eight pairs whose first word is the sound a radio plays right now, 0 when free; a sound names its
+   station at +0x78. The game uses a sound's address again for another radio, so only their number says something.
+   Returns how many sounds play our station, -1 when unreadable. */
+int game_room(void) {
+    uint64_t obj = 0, w[16], st = 0;
+    int n = 0;
+    if (g_pid <= 0 || !g_station || !rd(BASE + RADIO_OBJ, &obj, 8) || !obj || !rd(obj + 0xA20, w, sizeof w)) return -1;
+    for (int k = 0; k < 16; k += 2)
+        if (w[k] && rd(w[k] + 0x78, &st, 8) && st == g_station) n++;
     return n;
 }
 

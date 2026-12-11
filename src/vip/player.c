@@ -764,9 +764,8 @@ static void put_gain(void) { float g = g_on_foot && !g_room ? 0.0f : (float)g_vo
 static void room_tick(double t, int got_out) {
     static double out_at = -100;
     static int was = -1, started;
-    uint64_t on[2] = { 0, 0 };
     if (got_out) out_at = t;
-    int n = game_room(on);
+    int n = game_room();
     if (n < 0) return;                              /* unreadable just now: keep what was */
     if (!g_on_foot || !n) started = 0;
     else if (n > was && t - out_at >= 3.0) started = 1;

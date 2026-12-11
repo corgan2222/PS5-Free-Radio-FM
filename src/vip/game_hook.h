@@ -8,9 +8,8 @@ void game_tick(pid_t pid, double now);
 /* Where the player stands: 1 = in a vehicle whose radio is on and tuned to our station, 0 = not, -1 = unknown
    (no game, station not set up yet). `on_foot` gets 1 when there is no vehicle. */
 int game_heard(int *on_foot);
-/* The sounds the game plays for radios near the player that are tuned to our station (a car's, a room's): their
-   addresses into `out`, returns how many (0..2), -1 when unknown. Reads only. */
-int game_room(uint64_t out[2]);
+/* How many radios near the player (a car's, a room's) play our station right now, -1 when unknown. Reads only. */
+int game_room(void);
 #include <stdint.h>
 /* Shows `label` ("<folder>~n~<title>") under our station in the radio wheel. Call a few times a second: it writes
    only when the text changed. The wheel reads the text when its selection moves onto the station. */
