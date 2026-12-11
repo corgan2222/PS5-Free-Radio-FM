@@ -13,8 +13,7 @@
 #include <string.h>
 #include <time.h>
 #include <sys/mman.h>
-#include <ps5/kernel.h>
-#include <ps5/mdbg.h>
+#include "../player/klock.h"
 #include "icon_cave.h"
 #include "txt_cave.h"
 #include "wheel_icon.h"
@@ -81,17 +80,17 @@ static int say_once(void) { return !g_said && (g_said = 1); }
 
 /* The debugger copy first, the kernel's process copy where it refuses (game heap, texture memory). */
 static int rd(uint64_t a, void *o, size_t n) {
-    return mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0 || kernel_proc_copyout(g_pid, (intptr_t)a, o, n) == 0;
+    return kx_mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0 || kx_proc_copyout(g_pid, (intptr_t)a, o, n) == 0;
 }
 static int wr(uint64_t a, const void *i, size_t n) {
-    return mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0 || kernel_proc_copyin(g_pid, i, (intptr_t)a, n) == 0;
+    return kx_mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0 || kx_proc_copyin(g_pid, i, (intptr_t)a, n) == 0;
 }
 /* A write into code: the page gets write permission first. */
 static int wr_prot(uint64_t a, const void *i, size_t n) {
     uint64_t start = a & ~0x3FFFULL, end = (a + n + 0x3FFFULL) & ~0x3FFFULL;
-    int cur = kernel_get_vmem_protection(g_pid, (intptr_t)start, end - start);
+    int cur = kx_get_vmem_protection(g_pid, (intptr_t)start, end - start);
     if (cur < 0 || !(cur & PROT_WRITE)) {
-        int rc = kernel_mprotect(g_pid, (intptr_t)start, end - start, (cur > 0 ? cur : PROT_READ | PROT_EXEC) | PROT_WRITE);
+        int rc = kx_mprotect(g_pid, (intptr_t)start, end - start, (cur > 0 ? cur : PROT_READ | PROT_EXEC) | PROT_WRITE);
         if (rc) { L("icon: page %llx not writable (now %x, rc %d)", (unsigned long long)start, cur, rc); return 0; }
     }
     return wr(a, i, n);
@@ -300,7 +299,7 @@ static void fill(const unsigned char *rgba, unsigned version) {
     static const char *const libs[] = { "libkernel.sprx", "libkernel_web.sprx", "libkernel_sys.sprx" };
     uint32_t h = 0;
     for (int i = 0; i < 3 && !pc; i++)
-        if (!kernel_dynlib_handle(g_pid, libs[i], &h) && h) pc = (uint64_t)kernel_dynlib_dlsym(g_pid, h, "pthread_create");
+        if (!kx_dynlib_handle(g_pid, libs[i], &h) && h) pc = (uint64_t)kx_dynlib_dlsym(g_pid, h, "pthread_create");
     if (!tm || !pc) OFF("icon: texture manager %llx or pthread_create %llx missing: no own picture", (unsigned long long)tm, (unsigned long long)pc);
     uint64_t t3[3] = { tm, pc, 0 };
     uint32_t req = 3;

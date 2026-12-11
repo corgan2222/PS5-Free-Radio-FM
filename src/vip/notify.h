@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <time.h>
+#include "../player/klock.h"
 
 static size_t notify_json_text(char *out, size_t o, size_t cap, const char *s) {
     for (; *s && o + 3 < cap; s++) {
@@ -25,7 +26,7 @@ static int notify_send(const char *title, const char *body, const char *icon) {
     static char p[2048];
     if (!tried) {
         tried = 1;
-        void *lib = dlopen("libSceNotification.sprx", RTLD_LAZY);
+        void *lib = kx_dlopen("libSceNotification.sprx", RTLD_LAZY);   /* dlopen reads kernel memory (klock.h) */
         if (lib) send = (send_fn)dlsym(lib, "sceNotificationSend");
     }
     if (!send) return -1;

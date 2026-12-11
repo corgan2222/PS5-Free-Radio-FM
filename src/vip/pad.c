@@ -5,7 +5,7 @@
 // station callback on the radio object while it is open, and that entry is looked for.
 #include <stdint.h>
 #include <string.h>
-#include <ps5/mdbg.h>
+#include "../player/klock.h"
 #include "game_hook.h"
 
 #define BASE 0x400000ULL
@@ -23,7 +23,7 @@
 
 static pid_t g_pid = -1;
 static uint32_t g_wheel_cb, g_last;
-static int rd(uint64_t a, void *o, size_t n) { return g_pid > 0 && mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
+static int rd(uint64_t a, void *o, size_t n) { return g_pid > 0 && kx_mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
 
 /* The script function a callback's handle runs; 0 = none or not readable. */
 static uint32_t cb_function(uint32_t h) {

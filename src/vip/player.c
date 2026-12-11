@@ -67,8 +67,7 @@
 #include <sys/user.h>
 #include <time.h>
 #include <unistd.h>
-#include <ps5/kernel.h>
-#include <ps5/mdbg.h>
+#include "../player/klock.h"
 #include "../player/resampler.h"
 #include "../player/soundcloud.h"
 #include "../player/audio_stream.h"
@@ -743,10 +742,10 @@ static pid_t game_pid(void) {
     free(buf);
     return pid;
 }
-static int rd(uint64_t a, void *o, size_t n) { return g_pid > 0 && mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
+static int rd(uint64_t a, void *o, size_t n) { return g_pid > 0 && kx_mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
 /* The debugger copy first; where it refuses (writes into the game, on this firmware), the kernel's process copy. */
 static int wr(uint64_t a, const void *i, size_t n) {
-    return g_pid > 0 && (mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0 || kernel_proc_copyin(g_pid, i, (intptr_t)a, n) == 0);
+    return g_pid > 0 && (kx_mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0 || kx_proc_copyin(g_pid, i, (intptr_t)a, n) == 0);
 }
 
 static int g_on_foot, g_heard = -1;     /* from the game, four times a second */

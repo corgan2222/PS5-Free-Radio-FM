@@ -4,9 +4,9 @@
 // Left out on purpose, because they identify the user or the unit: the serial number, the PSN account (id and name),
 // MAC and IP addresses, IDPS and PSID, the user's name. Nothing here reads them.
 //
-// Everything is read-only and in this process: sysctl, libkernel and a file of the system. The PS5 part calls
-// kernel_get_fw_version, which the SDK's kernel helpers back: call sysinfo_log and sysinfo_game from the main thread
-// only. A call that fails gives "unknown". The pure parts above SYSINFO_PURE are tested on the host.
+// Everything is read-only and in this process: sysctl, libkernel and a file of the system. The firmware version comes
+// through klock.h like every SDK helper. A call that fails gives "unknown". The pure parts above SYSINFO_PURE are
+// tested on the host.
 #pragma once
 #include <stdint.h>
 #include <stdio.h>
@@ -79,7 +79,7 @@ static int sysinfo_app_version(const char *json, char *out, size_t cap) {
 #include <sys/types.h>
 #include <sys/user.h>
 #include <time.h>
-#include <ps5/kernel.h>
+#include "klock.h"
 #include "radio_version.h"
 
 int sceKernelGetHwModelName(char *out);           /* libkernel_sys */
@@ -118,7 +118,7 @@ static void sysinfo_game(int pid, char *id, size_t idcap, char *ver, size_t vcap
 static void sysinfo_log(void (*say)(const char *fmt, ...), const char *data, int game_pid) {
     char fw[16], model[128] = "", sw[32] = "unknown";
     if (game_pid <= 0) {
-        uint32_t raw = kernel_get_fw_version();
+        uint32_t raw = kx_get_fw_version();
         unsigned char v[0x28];
         unsigned int size = sizeof v;
         int lang = -1;

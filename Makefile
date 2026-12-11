@@ -42,7 +42,7 @@ build/smb2/.done: $(SMB_SRCS) $(SMB_DIR)/config.h
 PLAYER_SRCS := src/vip/player.c src/vip/game_hook.c src/vip/pad.c src/vip/wheel_icon.c src/vip/picture.c \
                src/vip/foot_audio.c src/vip/directory.c src/player/audio_stream.c src/player/as_core.c \
                src/player/resampler.c src/player/soundcloud.c src/player/hls_aac.c src/player/fmp4.c src/player/web.c \
-               src/player/netfs.c src/player/jellyfin.c src/player/dlna.c
+               src/player/netfs.c src/player/jellyfin.c src/player/dlna.c src/player/klock.c
 PLAYER_DEPS := $(wildcard src/player/*.h src/vip/*.h)
 
 $(PLAYER): build/smb2/.done $(PLAYER_SRCS) $(PLAYER_DEPS)
@@ -53,10 +53,10 @@ $(FONT_H): assets/Roboto-Medium.ttf tools/embed.py
 	$(PYTHON) tools/embed.py $< $@ g_roboto_ttf
 
 MENU_DEPS := src/menu/qr3.h src/menu/rm_block.h src/menu/rm_cave.h src/vip/genres.h src/player/radio_version.h \
-             src/player/sysinfo.h src/player/mvfg_bridge.h src/player/lang.h src/player/logs.h $(FONT_H)
+             src/player/sysinfo.h src/player/mvfg_bridge.h src/player/lang.h src/player/logs.h src/player/klock.h $(FONT_H)
 
-$(MENU): src/menu/menu.c $(MENU_DEPS)
-	$(CC) $(CFLAGS) -Isrc/third_party -Ibuild -o $@ src/menu/menu.c -lkernel_sys -lSceSystemService -lkernel
+$(MENU): src/menu/menu.c src/player/klock.c $(MENU_DEPS)
+	$(CC) $(CFLAGS) -Isrc/third_party -Ibuild -o $@ src/menu/menu.c src/player/klock.c -lkernel_sys -lSceSystemService -lpthread -lkernel
 
 preview: build/menu-preview
 build/menu-preview: src/menu/menu.c $(MENU_DEPS)
@@ -115,6 +115,7 @@ test: $(addprefix $(T)/,$(TESTS)) build/menu-preview
 		$(PYTHON) tests/$${c}_check.py > $(T)/$$c.log 2>&1 || { cat $(T)/$$c.log; exit 1; }; tail -n 1 $(T)/$$c.log; done
 	@echo "== i18n"; if command -v node > /dev/null 2>&1; then node tests/i18n_check.js; else echo "skipped: node missing"; fi
 	@echo "== menu preview"; d=$$(mktemp -d); ./build/menu-preview $$d $(T)/menu.ppm; rm -rf $$d
+	@echo "== kernel lock"; $(PYTHON) tools/check_klock.py
 	@echo "== foreign code"; if git rev-parse --git-dir > /dev/null 2>&1; then $(PYTHON) tools/check_no_foreign.py; \
 		else echo "skipped: no usable git repository here"; fi
 

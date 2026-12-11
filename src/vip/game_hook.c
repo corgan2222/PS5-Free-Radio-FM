@@ -12,8 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <ps5/kernel.h>
-#include <ps5/mdbg.h>
+#include "../player/klock.h"
 #include "ri_cave.h"
 #include "txt_cave.h"
 #include "icon_cave.h"
@@ -49,17 +48,17 @@ static uint64_t g_station;
 static double g_stable_since;
 static uint64_t g_stable_obj;
 
-static int rd(uint64_t a, void *o, size_t n) { return mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
+static int rd(uint64_t a, void *o, size_t n) { return kx_mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
 /* The debugger copy first; on this firmware it refuses writes into the game, then the kernel's process copy. */
 static int wr(uint64_t a, const void *i, size_t n) {
-    return mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0 || kernel_proc_copyin(g_pid, i, (intptr_t)a, n) == 0;
+    return kx_mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0 || kx_proc_copyin(g_pid, i, (intptr_t)a, n) == 0;
 }
 /* A write into code or read-only data: the page gets write permission first. */
 static int wr_prot(uint64_t a, const void *i, size_t n) {
     uint64_t start = a & ~0x3FFFULL, end = (a + n + 0x3FFFULL) & ~0x3FFFULL;
-    int cur = kernel_get_vmem_protection(g_pid, (intptr_t)start, end - start);
+    int cur = kx_get_vmem_protection(g_pid, (intptr_t)start, end - start);
     if (cur < 0 || !(cur & PROT_WRITE)) {
-        int rc = kernel_mprotect(g_pid, (intptr_t)start, end - start, (cur > 0 ? cur : PROT_READ | PROT_EXEC) | PROT_WRITE);
+        int rc = kx_mprotect(g_pid, (intptr_t)start, end - start, (cur > 0 ? cur : PROT_READ | PROT_EXEC) | PROT_WRITE);
         if (rc) { L("game: page %llx not writable (now %x, rc %d)", (unsigned long long)start, cur, rc); return 0; }
     }
     return wr(a, i, n);
@@ -101,7 +100,7 @@ static int install(void) {
     intptr_t m = 0;
     static const char *const libs[] = { "libSceLibcInternal.sprx", "libc.prx", "libSceLibcInternal.prx" };
     for (int i = 0; i < 3 && !m; i++)
-        if (!kernel_dynlib_handle(g_pid, libs[i], &handle) && handle) m = kernel_dynlib_dlsym(g_pid, handle, "malloc");
+        if (!kx_dynlib_handle(g_pid, libs[i], &handle) && handle) m = kx_dynlib_dlsym(g_pid, handle, "malloc");
     if (!m) { L("game: malloc not found"); return 0; }
     uint64_t mallocfn = (uint64_t)m;
     rd(BASE + RI_ST + 0x2C, &ver, 4);

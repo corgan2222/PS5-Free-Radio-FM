@@ -4,8 +4,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/time.h>
-#include <ps5/kernel.h>
-#include <ps5/mdbg.h>
+#include "../player/klock.h"
 #include "out_block.h"
 #include "out_cave.h"
 #include "foot_audio.h"
@@ -22,17 +21,17 @@ static struct out_block B;
 static uint32_t g_w;                /* frames written so far */
 
 static long long now_ms(void) { struct timeval tv; gettimeofday(&tv, NULL); return tv.tv_sec * 1000LL + tv.tv_usec / 1000; }
-static int rd(uint64_t a, void *o, size_t n) { return mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
+static int rd(uint64_t a, void *o, size_t n) { return kx_mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
 /* The debugger copy first; on this firmware it refuses writes into the game, then the kernel's process copy. */
 static int wr(uint64_t a, const void *i, size_t n) {
-    return mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0 || kernel_proc_copyin(g_pid, i, (intptr_t)a, n) == 0;
+    return kx_mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0 || kx_proc_copyin(g_pid, i, (intptr_t)a, n) == 0;
 }
 /* A write into code: the page gets write permission first. */
 static int wr_prot(uint64_t a, const void *i, size_t n) {
     uint64_t start = a & ~0x3FFFULL, end = (a + n + 0x3FFFULL) & ~0x3FFFULL;
-    int cur = kernel_get_vmem_protection(g_pid, (intptr_t)start, end - start);
+    int cur = kx_get_vmem_protection(g_pid, (intptr_t)start, end - start);
     if (cur < 0 || !(cur & PROT_WRITE)) {
-        int rc = kernel_mprotect(g_pid, (intptr_t)start, end - start, (cur > 0 ? cur : PROT_READ | PROT_EXEC) | PROT_WRITE);
+        int rc = kx_mprotect(g_pid, (intptr_t)start, end - start, (cur > 0 ? cur : PROT_READ | PROT_EXEC) | PROT_WRITE);
         if (rc) { L("out: page %llx not writable (now %x, rc %d)", (unsigned long long)start, cur, rc); return 0; }
     }
     return wr(a, i, n);
@@ -41,7 +40,7 @@ static uint64_t sym(const char *const *libs, int n, const char *name) {
     for (int i = 0; i < n; i++) {
         uint32_t h = 0;
         intptr_t p = 0;
-        if (!kernel_dynlib_handle(g_pid, libs[i], &h) && h && (p = kernel_dynlib_dlsym(g_pid, h, name))) return (uint64_t)p;
+        if (!kx_dynlib_handle(g_pid, libs[i], &h) && h && (p = kx_dynlib_dlsym(g_pid, h, name))) return (uint64_t)p;
     }
     return 0;
 }

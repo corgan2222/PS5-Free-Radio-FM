@@ -1720,8 +1720,7 @@ int main(int argc, char **argv) {
 #include <sys/user.h>
 #include <time.h>
 #include <unistd.h>
-#include <ps5/kernel.h>
-#include <ps5/mdbg.h>
+#include "../player/klock.h"
 #include "../player/mvfg_bridge.h"
 #include "../player/logs.h"
 #include "../player/sysinfo.h"
@@ -1785,17 +1784,17 @@ static pid_t game_pid(void) {
     free(buf);
     return pid;
 }
-static int rd(uint64_t a, void *o, size_t n) { return g_pid > 0 && mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
+static int rd(uint64_t a, void *o, size_t n) { return g_pid > 0 && kx_mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
 /* The debugger copy first; on this firmware it refuses writes into the game, then the kernel's process copy. */
 static int wr(uint64_t a, const void *i, size_t n) {
-    return g_pid > 0 && (mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0 || kernel_proc_copyin(g_pid, i, (intptr_t)a, n) == 0);
+    return g_pid > 0 && (kx_mdbg_copyin(g_pid, i, (intptr_t)a, n) == 0 || kx_proc_copyin(g_pid, i, (intptr_t)a, n) == 0);
 }
 /* A write into code: the page gets write permission first. */
 static int wr_prot(uint64_t a, const void *i, size_t n) {
     uint64_t start = a & ~0x3FFFULL, end = (a + n + 0x3FFFULL) & ~0x3FFFULL;
-    int cur = kernel_get_vmem_protection(g_pid, (intptr_t)start, end - start);
+    int cur = kx_get_vmem_protection(g_pid, (intptr_t)start, end - start);
     if (cur < 0 || !(cur & PROT_WRITE)) {
-        int rc = kernel_mprotect(g_pid, (intptr_t)start, end - start, (cur > 0 ? cur : PROT_READ | PROT_EXEC) | PROT_WRITE);
+        int rc = kx_mprotect(g_pid, (intptr_t)start, end - start, (cur > 0 ? cur : PROT_READ | PROT_EXEC) | PROT_WRITE);
         if (rc) { say("page %llx not writable (now %x, rc %d)", (unsigned long long)start, cur, rc); return 0; }
     }
     return wr(a, i, n);
@@ -2143,7 +2142,7 @@ static uint64_t sym(const char *const *libs, int n, const char *name) {
     for (int i = 0; i < n; i++) {
         uint32_t h = 0;
         intptr_t p = 0;
-        if (!kernel_dynlib_handle(g_pid, libs[i], &h) && h && (p = kernel_dynlib_dlsym(g_pid, h, name))) return (uint64_t)p;
+        if (!kx_dynlib_handle(g_pid, libs[i], &h) && h && (p = kx_dynlib_dlsym(g_pid, h, name))) return (uint64_t)p;
     }
     return 0;
 }
@@ -2233,7 +2232,7 @@ static int stage_copy(const uint8_t *src, size_t len, uint64_t dst) {
     uint64_t t0 = now_ms(), cur = 0, d[2] = { 0, 0 };
     for (size_t o = 0; o < len; o += 65536) {                       /* small pieces with a breath between: the game goes on */
         size_t k = len - o > 65536 ? 65536 : len - o;
-        if (kernel_proc_copyin(g_pid, src + o, (intptr_t)(g_rb.stage + o), k) != 0) { say("picture: staging write refused at %zu", o); return 0; }
+        if (kx_proc_copyin(g_pid, src + o, (intptr_t)(g_rb.stage + o), k) != 0) { say("picture: staging write refused at %zu", o); return 0; }
         if (o + k < len) usleep(1000);
     }
     uint64_t t1 = now_ms();
