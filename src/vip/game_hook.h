@@ -11,6 +11,7 @@ int game_heard(int *on_foot);
 /* The radios in the world (a car's, a room's) that are switched on and tuned to our station: their addresses into
    `out`, at most `cap`; returns how many, -1 when the game's table cannot be read. Reads only. */
 int game_emitters(uint64_t *out, int cap);
+void game_emitters_log(void);
 #include <stdint.h>
 /* Shows `label` ("<folder>~n~<title>") under our station in the radio wheel. Call a few times a second: it writes
    only when the text changed. The wheel reads the text when its selection moves onto the station. */

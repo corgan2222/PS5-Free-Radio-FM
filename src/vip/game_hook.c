@@ -277,6 +277,37 @@ int game_heard(int *on_foot) {
     return veh && cur == g_station && on == 1;
 }
 
+/* Diagnosis: every radio of the world with its station and state, written when the picture changes. */
+void game_emitters_log(void) {
+    static uint64_t last;
+    uint64_t obj = 0, tab = 0, cur = 0, sum = 0;
+    uint32_t n = 0;
+    char line[1600];
+    int o = 0, all = 0;
+    if (g_pid <= 0 || !g_station || !rd(BASE + RADIO_OBJ, &obj, 8) || !obj) return;
+    if (!rd(obj + O_EMIT_N, &n, 4) || !rd(obj + O_EMIT_TAB, &tab, 8) || !n || !tab || n > 4096) return;
+    rd(obj + 0xF68, &cur, 8);
+    for (uint32_t b = 0; b < n; b++) {
+        unsigned char bk[EMIT_BUCKET], e[E_ON + 1 - E_STATION];
+        if (!rd(tab + (uint64_t)b * EMIT_BUCKET, bk, sizeof bk)) return;
+        for (int s = 0; s < 16; s++) {
+            uint64_t radio = 0, station = 0;
+            uint16_t id = 0;
+            if (bk[s] & 0x80) continue;
+            memcpy(&radio, bk + 0x18 + s * 16, 8);
+            if (!radio || !rd(radio + E_STATION, e, sizeof e)) continue;
+            memcpy(&station, e, 8);
+            if (station) rd(station + 8, &id, 2);
+            all++;
+            sum = sum * 31 + radio + station * 7 + e[sizeof e - 1];
+            if (o < (int)sizeof line - 60) o += snprintf(line + o, sizeof line - (size_t)o, " %llx:%llx/%x%s", (unsigned long long)radio, (unsigned long long)station, id, e[sizeof e - 1] ? "*" : "");
+        }
+    }
+    if (sum == last) return;
+    last = sum;
+    L("game: radios %d in %u buckets, ours %llx, tuned %llx (radio:station/id, * = on):%s", all, n, (unsigned long long)g_station, (unsigned long long)cur, o ? line : " none");
+}
+
 int game_emitters(uint64_t *out, int cap) {
     uint64_t obj = 0, tab = 0;
     uint32_t n = 0;
