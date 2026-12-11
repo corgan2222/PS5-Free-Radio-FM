@@ -8,7 +8,7 @@
 # release.yml refuses a release whose tag is not v<RADIO_VERSION>. Edit the tag before publishing when they differ.
 # Syntax: release-drafter v7 (categories with `when`, version resolvers and pre-exclude as category types).
 
-name-template: 'PS5 GTAVI Free Radio FM v$RESOLVED_VERSION'
+name-template: 'PS5 Free Radio FM v$RESOLVED_VERSION'
 tag-template: 'v$RESOLVED_VERSION'
 
 # `exclusive: true` and the order: a pull request lands under the first heading it matches and under no other.
@@ -86,7 +86,6 @@ template: |
   Send `ps5-mvfg-v0.10.elf` (a build of [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) V0.10, for the in-game
   menu) and then `gta6-free-radio-fm.elf` to the ELF loader of your PS5 on port 9021, or put both into an autoload
   group of your payload manager in that order. Start GTA VI after ps5-mvfg. The radio replaces a running Free Radio FM
-  of any earlier version. `gta6-free-radio-fm-player.elf` and `gta6-free-radio-fm-menu.elf` are for development; you
-  do not need them. `SHA256SUMS.txt` holds the checksums of every ELF file.
+  of any earlier version. `SHA256SUMS.txt` holds the checksums of every ELF file.
 
   **Full changelog**: https://github.com/$OWNER/$REPOSITORY/compare/$PREVIOUS_TAG...v$RESOLVED_VERSION

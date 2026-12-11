@@ -11,7 +11,7 @@ Your own music on the in-game radio of GTA VI on a jailbroken PS5.
 </p>
 
 
-Demo of the web page: <https://corgan2222.github.io/ps5-GTA6-free-radio-FM/>. It runs with sample data, plays nothing and controls no PS5.
+Demo of the web page: <https://corgan2222.github.io/PS5-Free-Radio-FM/>. It runs with sample data, plays nothing and controls no PS5.
 
 ## What it is
 
