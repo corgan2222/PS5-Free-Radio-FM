@@ -836,6 +836,7 @@ static void legend(const legend_key *k, int n, int y0, int rows) {
     float ts = 17;
     while ((need = legend_rows(k, n, p, ts, row)) > rows && ts > 12.5f) { ts -= 0.5f; p = (int)(28.0f * ts / 17.0f + 0.5f); }
     if (need > rows || (ts < 16 && (g_lang == L_EN || g_lang == L_DE))) { g_ui_cut++; g_ui_what = "the key legend"; }
+    if (need < rows) y0 += (rows - need) * LEG_ROW_H / 2;   /* fewer rows than there is room for: in the middle, no empty row below */
     for (int i = 0, x = LEG_X0; i < n; i++) {
         if (i && row[i] != row[i - 1]) x = LEG_X0;
         legend_draw(&k[i], &x, y0 + row[i] * LEG_ROW_H + (28 - p) / 2, p, ts);
