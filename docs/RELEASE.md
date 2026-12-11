@@ -2,7 +2,7 @@
 
 The radio's ELF files are built by `.github/workflows/release.yml` when a release is published. The ps5-mvfg build that every release carries cannot be built in CI: its build needs a local toolchain (see ps5-mvfg's `BUILD.md`). It is attached by hand before publishing.
 
-1. Set `RADIO_VERSION` in `src/player/radio_version.h` and the version marker in `web/index.html` to the new version, and merge that to `master`.
+1. Set `RADIO_VERSION` in `src/player/radio_version.h` and the version marker in `web/index.html` to the new version, and merge that to `main`.
 2. Open the draft release that Release Drafter keeps on the repository's Releases page. Set its tag to `v<RADIO_VERSION>`, for example `v0.80`. The workflow refuses a tag that differs from `RADIO_VERSION`.
 3. Save the draft, then attach the ps5-mvfg V0.10 build under the name the READMEs use:
 

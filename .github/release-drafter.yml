@@ -1,6 +1,6 @@
 # Release Drafter keeps the notes of the next release up to date as pull requests are merged.
 #
-#   workflows/release-drafter.yml  rewrites the draft on every push to master
+#   workflows/release-drafter.yml  rewrites the draft on every push to main
 #   workflows/autolabeler.yml      labels a pull request from its branch, title and files
 #   workflows/release.yml          builds the ELF files when the release is published and attaches them
 #
