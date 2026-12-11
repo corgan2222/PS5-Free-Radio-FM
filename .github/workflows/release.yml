@@ -1,6 +1,6 @@
 name: Release build
 
-# Builds gta6-free-radio-fm.elf and the two development payloads with the public PS5 Payload SDK
+# Builds gta6-free-radio-fm.elf with the public PS5 Payload SDK
 # (.github/scripts/setup-sdk.sh) and writes SHA256SUMS.txt over every ELF of the release.
 #   release published   attaches the files to that release; its tag must be v<RADIO_VERSION>
 #   workflow_dispatch   keeps the files as a workflow artifact only
@@ -62,7 +62,7 @@ jobs:
       - name: Checksums
         run: |
           mkdir -p attached
-          cp gta6-free-radio-fm.elf gta6-free-radio-fm-player.elf gta6-free-radio-fm-menu.elf attached/
+          cp gta6-free-radio-fm.elf attached/
           (cd attached && sha256sum -- *.elf > ../SHA256SUMS.txt)
           cat SHA256SUMS.txt
 
@@ -71,8 +71,6 @@ jobs:
           name: free-radio-fm-${{ steps.version.outputs.version }}
           path: |
             gta6-free-radio-fm.elf
-            gta6-free-radio-fm-player.elf
-            gta6-free-radio-fm-menu.elf
             SHA256SUMS.txt
           if-no-files-found: error
 
@@ -83,4 +81,4 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           gh release upload "$TAG" --clobber \
-            gta6-free-radio-fm.elf gta6-free-radio-fm-player.elf gta6-free-radio-fm-menu.elf SHA256SUMS.txt
+            gta6-free-radio-fm.elf SHA256SUMS.txt

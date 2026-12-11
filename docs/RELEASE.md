@@ -12,6 +12,6 @@ The radio's ELF files are built by `.github/workflows/release.yml` when a releas
 
    Dropping the file into the draft's assets on the release page does the same.
 4. Publish the release.
-5. The workflow "Release build" builds `gta6-free-radio-fm.elf`, `gta6-free-radio-fm-player.elf` and `gta6-free-radio-fm-menu.elf` and attaches them with `SHA256SUMS.txt`. The checksums cover every `.elf` on the release at that moment, the ps5-mvfg build included. An ELF attached after publishing is missing from `SHA256SUMS.txt`, so attach the ps5-mvfg build before step 4.
+5. The workflow "Release build" builds `gta6-free-radio-fm.elf` and attaches it with `SHA256SUMS.txt`. The checksums cover every `.elf` on the release at that moment, the ps5-mvfg build included. An ELF attached after publishing is missing from `SHA256SUMS.txt`, so attach the ps5-mvfg build before step 4.
 
 "Release build" can also be started by hand (`workflow_dispatch`). It then keeps the radio's files and their checksums as a workflow artifact and attaches nothing.
