@@ -1,5 +1,8 @@
-// Makes the README's pictures with sample data: the web page in a headless browser, the in-game menu through its
-// host preview, and two composed pictures. Writes PNG files into docs/img/ and the list docs/SCREENSHOTS.md.
+// Makes the README's pictures from the web page's demo data: the web page in a headless browser, the in-game menu
+// through its host preview (both views), and the now-playing cards over a stand-in for the game. Writes PNG files into
+// docs/img/, removes the ones a run no longer makes, and writes the list docs/SCREENSHOTS.md. English only.
+// Every row, card and cover must show its picture from web/demo/: a placeholder, a failed request or an error on the
+// page ends the run.
 //
 //   node tools/screenshots.mjs [--image <docker image>] [--browser <path>] [--only web|menu]
 //
@@ -10,7 +13,7 @@
 //     --image names a Docker image that has them (the same image the host tests run in); the repository is mounted
 //     into it at /src.
 //
-// The same sources give the same pictures: the page runs in its preview mode (no PS5 answers), animations are off,
+// The same sources give the same pictures: the page runs in its demo mode (no PS5 answers), animations are off,
 // the browser profile is new for every run, and the menu's preview draws fixed sample states. Fonts come from the
 // system, so pictures made on another system differ in the glyphs.
 // The radio wheel is the game's own picture: docs/img/wheel.png is a photo, made by hand, and this script leaves it alone.
@@ -19,6 +22,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import vm from "node:vm";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 
@@ -173,13 +177,15 @@ function findBrowser() {
   }
   die("no Chrome, Chromium or Edge found; name one with --browser <path> or the CHROME variable");
 }
-/* The page's folder over HTTP on a free port of the loopback. /api/... is not there: the page turns into its preview. */
+/* The page's folder over HTTP on a free port of the loopback, as GitHub Pages serves it. /api/... is not there: the
+   page turns into its demo. */
 function serve() {
   const srv = http.createServer((req, res) => {
     const p = decodeURIComponent(new URL(req.url, "http://x").pathname);
     const file = path.join(ROOT, "web", p === "/" ? "index.html" : p);
     if (!file.startsWith(path.join(ROOT, "web")) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    const type = { ".jpg": "image/jpeg", ".png": "image/png" }[path.extname(file)] || "text/html; charset=utf-8";
+    res.writeHead(200, { "Content-Type": type });
     res.end(fs.readFileSync(file));
   });
   return new Promise((ok, fail) => { srv.on("error", fail); srv.listen(0, "127.0.0.1", () => ok(srv)); });
@@ -229,111 +235,115 @@ async function webShots(cdp, base) {
     document.addEventListener("DOMContentLoaded", () => { const s = document.createElement("style"); s.textContent = ${JSON.stringify(STILL)}; document.head.appendChild(s); });` });
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
 
+  /* what the page fetched: the page, its state (not there: the demo), its pictures under demo/; and what failed */
+  const failed = new Set();
+  cdp.events.length = 0;
   const sizes = [{ w: 1280, h: 900, tag: "", mobile: false }, { w: 420, h: 860, tag: "-phone", mobile: true }];
   for (const size of sizes) {
     await send("Emulation.setDeviceMetricsOverride", { width: size.w, height: size.h, deviceScaleFactor: 1, mobile: size.mobile });
-    const open = async () => {
-      await js("window.oldPage = true");                       /* gone once the new page stands */
-      await send("Page.navigate", { url: base });
-      for (let i = 0; i < 100; i++) { if (await js(`!window.oldPage && !!document.getElementById("demo") && !document.getElementById("demo").hidden`)) break; await new Promise((r) => setTimeout(r, 100)); }
-      if (!(await js(`!document.getElementById("demo").hidden`))) die("the page did not switch to its preview");
-      await js("scrollTo(0, 0)");
-    };
-    await open();
+    await js("window.oldPage = true");                         /* gone once the new page stands */
+    await send("Page.navigate", { url: base });
+    for (let i = 0; i < 100; i++) { if (await js(`!window.oldPage && !!document.getElementById("demo") && !document.getElementById("demo").hidden`)) break; await new Promise((r) => setTimeout(r, 100)); }
+    if (!(await js(`!document.getElementById("demo").hidden`))) die("the page did not switch to its demo");
     const phone = !!size.tag;
-    const shot = async (name, what, sel, { full = false, phoneToo = false } = {}) => {
-      if (phone && !phoneToo) return;
-      /* a card taller than the window: the page's fixed background would end at the window's bottom */
-      await js(`document.body.style.backgroundAttachment = ${JSON.stringify(sel ? "scroll" : "")}`);
+    /* name, what it shows, and where: a selector or a list of them (the box around all), none for the window */
+    const shot = async (name, what, sel, most) => {         /* most: the picture's greatest height */
+      await js(`document.body.style.backgroundAttachment = ${JSON.stringify(sel ? "scroll" : "")}`);   /* a tall card: the fixed background would end at the window's bottom */
       await settle();
+      const sels = sel ? [].concat(sel) : [];
+      /* no picture missing where the shot looks: every list picture and the cover has a source that loaded */
+      const empty = await js(`(() => { const roots = ${JSON.stringify(sels)}.map(s => document.querySelector(s)).filter(Boolean);
+        const r0 = roots.length ? null : { top: scrollY, bottom: scrollY + innerHeight };
+        const inside = (e) => roots.length ? roots.some(r => r.contains(e)) : (() => { const b = e.getBoundingClientRect(); return b.bottom + scrollY > r0.top && b.top + scrollY < r0.bottom; })();
+        return [...document.querySelectorAll(".artbox img, #cover")].filter(i => i.offsetParent && inside(i) && !(i.getAttribute("src") && i.complete && i.naturalWidth))
+          .map(i => (i.closest("li") || i.parentNode).textContent.trim().slice(0, 60)); })()`);
+      if (empty.length) die(name + ": no picture for " + empty.join(" | "));
       let clip;
-      if (sel) {
-        const r = await js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const b = e.getBoundingClientRect();
-          return { x: b.left + scrollX, y: b.top + scrollY, width: b.width, height: b.height }; })()`);
-        if (!r) die("nothing on the page matches " + sel);
+      if (sels.length) {
+        const r = await js(`(() => { const bs = ${JSON.stringify(sels)}.map(s => document.querySelector(s)).filter(Boolean).map(e => e.getBoundingClientRect());
+          if (!bs.length) return null; const x = Math.min(...bs.map(b => b.left)), y = Math.min(...bs.map(b => b.top));
+          return { x: x + scrollX, y: y + scrollY, width: Math.max(...bs.map(b => b.right)) - x, height: Math.max(...bs.map(b => b.bottom)) - y }; })()`);
+        if (!r) die("nothing on the page matches " + sels.join(", "));
         const pad = 12;
         clip = { x: Math.max(0, Math.floor(r.x - pad)), y: Math.max(0, Math.floor(r.y - pad)), width: Math.ceil(r.width + 2 * pad), height: Math.ceil(r.height + 2 * pad), scale: 1 };
         clip.width = Math.min(clip.width, size.w - clip.x);
-      } else if (full) {
-        const hgt = await js("document.documentElement.scrollHeight");
-        clip = { x: 0, y: 0, width: size.w, height: hgt, scale: 1 };
-      } else {
-        const y = await js("scrollY");
-        clip = { x: 0, y, width: size.w, height: size.h, scale: 1 };
-      }
+        if (most) clip.height = Math.min(clip.height, most);
+      } else clip = { x: 0, y: await js("scrollY"), width: size.w, height: size.h, scale: 1 };
       const r = await send("Page.captureScreenshot", { format: "png", clip, captureBeyondViewport: true });
       save(name + size.tag + ".png", decodePng(Buffer.from(r.data, "base64")), what + (phone ? ", phone width" : ""));
     };
     const click = (sel) => js(`document.querySelector(${JSON.stringify(sel)}).click()`);
     const pick = (id) => js(`(() => { const r = document.getElementById(${JSON.stringify(id)}); r.checked = true; r.onchange(); })()`);
-    const lang = (l) => js(`(() => { const s = document.getElementById("langSel"); s.value = ${JSON.stringify(l)}; s.onchange(); })()`);
     const clickText = (list, text) => js(`[...document.querySelectorAll(${JSON.stringify(list)})].find(e => e.textContent.trim().startsWith(${JSON.stringify(text)})).click()`);
 
     await js("scrollTo(0, 0)");
-    await shot("web-top", "The web page's top: title, language, on air", null, { phoneToo: true });
-    await shot("web-on-air", "On air: the title, position, volumes, the switches (shuffle on)", "#nowcard", { phoneToo: true });
-    await js(`setTab("sc")`);
-    await shot("web-soundcloud", "SoundCloud: the track list, the profiles, sync", "#library", { phoneToo: true });
-    await js(`setTab("st")`); await clickText("#f-tags button", "house");
-    await shot("web-stations", "Internet radio: the stations with genre chips, the directory with its 16 genres and the results for house", "#library", { phoneToo: true });
-    await js(`setTab("mu")`);
-    const views = [["mv-all", "all", "All titles"], ["mv-folder", "folders", "By folder"], ["mv-artist", "artists", "By artist"],
-      ["mv-album", "albums", "By album: the groups"], ["mv-genre", "genres", "By genre"], ["mv-playlist", "playlists", "Playlists from M3U files"]];
-    for (const [id, file, what] of views) {
-      await pick(id);
-      await shot("web-music-" + file, "Music, your music: " + what, "#c-music .area:nth-of-type(1)", { phoneToo: file === "albums" });
+    if (phone) {                                              /* the phone: the start, then the first list */
+      await shot("web-top", "The start: on air with the track's cover, the volumes and switches");
+      await shot("web-soundcloud", "The SoundCloud list below it", "#library", size.h);
+      continue;
     }
-    await pick("mv-album"); await clickText("#music li", "Harbour");
-    await shot("web-music-album", "Music, your music: one album open, its title playing", "#c-music .area:nth-of-type(1)", { phoneToo: true });
-    await js(`document.getElementById("m-back").click(); document.getElementById("mv-all").checked = true; document.getElementById("mv-all").onchange()`);
-    await shot("web-sources", "Music, sources: the PS5 folder, USB and one of each kind, a reading in progress", "#c-music .area:nth-of-type(2)", { phoneToo: true });
+    await shot("web-top", "The start: the page's top with the SoundCloud track that plays");
+    await shot("web-on-air", "On air: cover, title, position, the volumes and the settings (shuffle on)", "#nowcard");
+    await js(`setTab("sc")`); await pick("sv-source"); await clickText("#tracks li", "Fusion Festival 2026");
+    await shot("web-soundcloud", "SoundCloud by source: the playlist open, artist above and title below, the playing one marked", "#library");
+    await click("#t-back"); await pick("sv-all");
+    await js(`setTab("fv")`);
+    await shot("web-favorites", "Favorites from every source: tracks, a station, music files", "#library");
+    await js(`setTab("st")`);
+    await shot("web-stations", "Internet radio: the stations in the list with their logos and genres", ["#library .tabs", "#stations"]);
+    await click("#findstation button[type=submit]");
+    await shot("web-station-search", "Internet radio: the station directory, most listened first, with logos and Add", ["#findstation", "#f-tags", "#found"]);
+    await js(`setTab("mu")`); await pick("mv-album");
+    await shot("web-music-albums", "Music by album: one album from each kind of source", "#c-music .area:nth-of-type(1)");
+    await clickText("#music li", "Curses From Past Times");
+    await shot("web-music-album", "Music: one album open", "#c-music .area:nth-of-type(1)");
+    await click("#m-back"); await pick("mv-all");
+    await shot("web-sources", "Music, sources: the PS5 folder, USB, a network share, a web folder, DLNA and Jellyfin, a reading in progress", "#c-music .area:nth-of-type(2)");
     const add = "#c-music .area:nth-of-type(3)";
-    await pick("ak-smb"); await click("#n-find");
-    await shot("web-add-smb-hosts", "Add a source, network share: the computers found", add);
-    await clickText("#n-list button", "NAS");
-    await shot("web-add-smb-shares", "Add a source, network share: the shared folders of one computer", add);
-    await clickText("#n-list button", "Music");
-    await shot("web-add-smb-folders", "Add a source, network share: the folders inside a share", add, { phoneToo: true });
-    await pick("ak-web");
-    await shot("web-add-web", "Add a source: a web folder", add);
-    await pick("ak-dlna"); await click("#d-find"); await clickText("#d-list button", "Living Room Server");
-    await shot("web-add-dlna", "Add a source, DLNA: the folders of a media server", add);
+    await pick("ak-smb"); await click("#n-find"); await clickText("#n-list button", "NAS"); await clickText("#n-list button", "music");
+    await shot("web-add-smb", "Add a source, network share: the folders inside a share", add);
     await pick("ak-jellyfin"); await click("#j-find"); await click("#j-qc");
-    await shot("web-add-jellyfin", "Add a source, Jellyfin: a Quick Connect code", add, { phoneToo: true });
+    await shot("web-add-jellyfin", "Add a source, Jellyfin: the server found, sign-in or a Quick Connect code", add);
     await click("#j-cancel"); await pick("ak-smb");
-    await js(`document.querySelector(${JSON.stringify(add)}).scrollIntoView({ block: "center" }); toast("STATUS_ACCESS_DENIED")`);
-    await shot("web-notice", "A failure notice over the page", null, { phoneToo: true });
-    await js(`toast("")`);
-    await shot("web-controls", "The controls on the PS5", "section[aria-label='Controls on the PS5']");
-    await open();                                             /* the languages on a fresh page: no answers of the browsers left over */
-    for (const [l, what] of [["de", "German"], ["ja", "Japanese"], ["ar", "Arabic, right to left"]]) {
-      await lang(l); await js("scrollTo(0, 0)");
-      await shot("web-lang-" + l, "The page in " + what, null, { phoneToo: l === "ar" });
-      if (l === "ar") { await js(`setTab("mu")`); await shot("web-lang-ar-music", "Music in Arabic, right to left", "#library"); }
-    }
-    await lang("en");
+    await js(`document.getElementById("logcard").open = true`); await settle();
+    await clickText("#logs li", "player.log");
+    await shot("web-logs", "Logs: the player's log, to copy or download for a report", "#logcard");
   }
-  /* pictures for the menu: the made station logos the page would send to the PS5 */
-  const icons = await js(`[...SAMPLE.stations.map(s => [s.name, s.genre]), ...SAMPLE_FOUND.map(s => [s[0], "house"])]
-    .map(([n, g]) => [n, makeIcon(n, g).split(",")[1]])`);
-  fs.mkdirSync(path.join(WORK, "pics"), { recursive: true });
-  for (const [n, b64] of icons) fs.writeFileSync(path.join(WORK, "pics", n + ".png"), Buffer.from(b64, "base64"));
-  /* the preview on a static host: it asks for the page and once for the PS5's state, and throws nothing */
+  /* the demo on a static host: the page, once its state, its pictures, nothing else; nothing failed, nothing thrown */
   const asked = cdp.events.filter((e) => e.method === "Network.requestWillBeSent").map((e) => new URL(e.params.request.url))
-    .filter((u) => u.protocol !== "data:").map((u) => u.pathname);
-  const odd = [...new Set(asked)].filter((p) => !["/", "/api/state", "/favicon.ico"].includes(p));
-  if (odd.length) die("the preview asked for more than it should: " + odd.join(", "));
+    .filter((u) => u.protocol !== "data:" && u.protocol !== "blob:").map((u) => u.pathname);
+  const odd = [...new Set(asked)].filter((p) => !["/", "/api/state", "/favicon.ico"].includes(p) && !/^\/demo\/[a-z0-9-]+\.jpg$/.test(p));
+  if (odd.length) die("the demo asked for more than it should: " + odd.join(", "));
+  const urls = new Map(cdp.events.filter((e) => e.method === "Network.requestWillBeSent").map((e) => [e.params.requestId, new URL(e.params.request.url).pathname]));
+  for (const e of cdp.events) {
+    const p = urls.get(e.params?.requestId);
+    if (!p || p === "/api/state" || p === "/favicon.ico") continue;
+    if (e.method === "Network.loadingFailed" || (e.method === "Network.responseReceived" && e.params.response.status >= 400)) failed.add(p);
+  }
+  if (failed.size) die("requests failed: " + [...failed].join(", "));
   const thrown = cdp.events.filter((e) => e.method === "Runtime.exceptionThrown" ||
     (e.method === "Runtime.consoleAPICalled" && e.params.type === "error"));
   if (thrown.length) die("the page reported errors: " + JSON.stringify(thrown.map((e) => e.params)).slice(0, 500));
+  log("  demo: " + new Set(asked.filter((p) => p.startsWith("/demo/"))).size + " pictures, no failed request, no error");
 }
 
 // ---------------- the menu ----------------
 function have(cmd) { return spawnSync(process.platform === "win32" ? "where" : "sh", process.platform === "win32" ? [cmd] : ["-c", "command -v " + cmd], { stdio: "ignore" }).status === 0; }
+/* The menu's pictures: every name the demo knows (a track's, a station's, a music file's) as <name>.jpg, with the
+   replacements the player makes for file names, copied from web/demo/. The names come from the page's demo data. */
+function menuPictures(dir) {
+  const html = fs.readFileSync(path.join(ROOT, "web", "index.html"), "utf8");
+  const data = html.slice(html.indexOf("var SAMPLE_PL"), html.indexOf("function load()"));
+  const box = {};
+  vm.runInNewContext(data + "\nthis.d = [SAMPLE_SC.map((s, i) => [s[0], SAMPLE_SCPARTS[i][3]]), SAMPLE_FOUND.map((s) => [s[0], samplePic(s[5])]), SAMPLE_MUSIC.map((m) => [m[0], m[7]])];", box);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [name, file] of box.d.flat()) fs.copyFileSync(path.join(ROOT, "web", file), path.join(dir, name.replace(/[/\\:*?"<>|]/g, "_") + ".jpg"));
+}
 function menuShots() {
   const out = path.join(WORK, "menu");
   fs.mkdirSync(out, { recursive: true });
-  fs.mkdirSync(path.join(WORK, "pics"), { recursive: true });
+  menuPictures(path.join(WORK, "pics"));
   const cc = ["cc", "gcc", "clang"].find(have), image = opt("--image");
   const run = "make preview && ./build/menu-preview demo build/shots/pics build/shots/menu";
   let r;
@@ -342,22 +352,23 @@ function menuShots() {
     log("  building the menu preview in " + image);
     r = spawnSync("docker", ["run", "--rm", "-v", ROOT.split(path.sep).join("/") + ":/src", "-w", "/src", image, "sh", "-c", run], { stdio: "inherit", env: { ...process.env, MSYS_NO_PATHCONV: "1" } });
   } else die("the menu preview needs make and a C compiler (cc, gcc or clang), or --image <docker image> with both");
-  if (r.status !== 0) die("the menu preview failed");
-  const views = [["menu-soundcloud", "Menu: the SoundCloud tab"], ["menu-stations", "Menu: the stations"],
-    ["menu-browse-genres", "Menu: Browse, the genres of the directory"], ["menu-browse-results", "Menu: Browse, the stations of one genre"],
-    ["menu-music-all", "Menu: Music, all titles"], ["menu-music-albums", "Menu: Music by album"], ["menu-music-album", "Menu: Music, one album open"],
-    ["menu-music-playlists", "Menu: Music, the playlists"], ["menu-settings", "Menu: the settings panel"], ["menu-phone", "Menu: the web page's address as a QR code"]];
+  if (r.status !== 0) die("the menu preview failed (a row without its picture fails it too)");
+  const views = [["menu-favorites", "the favorites from every source"], ["menu-soundcloud", "the SoundCloud tab, artist above and title below"],
+    ["menu-stations", "the stations with their logos"], ["menu-browse-results", "Browse, the most listened stations of the directory"], ["menu-music-albums", "Music by album"],
+    ["menu-music-album", "Music, one album open"], ["menu-settings", "the settings panel"], ["menu-phone", "the web page's address as a QR code"]];
   const img = {};
-  for (const [v, what] of views) { img[v] = readPam(path.join(out, v + ".pam")); save(v + ".png", img[v], what); }
+  for (const [classic, kind] of [["", "large view"], ["-classic", "classic view"]])
+    for (const [v, what] of views) { img[v + classic] = readPam(path.join(out, v + classic + ".pam")); save(v + classic + ".png", img[v + classic], "Menu, " + kind + ": " + what); }
   /* the strip for the README's head: four panels at half size */
   const strip = ["menu-soundcloud", "menu-stations", "menu-music-albums", "menu-settings"].map((v) => half(img[v]));
   const gap = 16, s = blank(strip.length * 256 + (strip.length - 1) * gap, 512);
   strip.forEach((p, i) => over(s, p, i * (256 + gap), 0));
   save("menu-strip.png", s, "Menu panels side by side: SoundCloud, stations, Music by album, settings");
-  for (const [v, file, what] of [["toast-music", "now-playing.png", "The now-playing card over a stand-in for the game"],
+  for (const [v, file, what] of [["toast-music", "now-playing.png", "The now-playing card over a stand-in for the game: a SoundCloud track with its cover"],
+    ["toast-music-small", "now-playing-small.png", "The small now-playing card"],
     ["toast-station", "now-playing-station.png", "The now-playing card for a station, with its logo"]]) {
-    const bg = scene(1024, 288);
-    over(bg, readPam(path.join(out, v + ".pam")), 256, 0);
+    const card = readPam(path.join(out, v + ".pam")), bg = scene(1024, Math.max(card.h, 160));
+    over(bg, card, 256, 0);
     save(file, bg, what);
   }
 }
@@ -373,7 +384,11 @@ if (only !== "menu") {
 }
 if (only !== "web") { log("menu"); menuShots(); }
 if (!only) {
-  const lines = ["# Screenshots", "", "Made by `node tools/screenshots.mjs` with sample data. The names, stations and addresses are invented.", "",
+  /* a picture no run makes any more goes; the photo of the radio wheel stays */
+  const made = new Set(written.map(([n]) => n));
+  for (const f of fs.readdirSync(OUT)) if (f.endsWith(".png") && f !== "wheel.png" && !made.has(f)) { fs.rmSync(path.join(OUT, f)); log("  removed " + f); }
+  const lines = ["# Screenshots", "", "Made by `node tools/screenshots.mjs` from the web page's demo data: real stations, a public SoundCloud playlist and",
+    "albums, each with its own picture from `web/demo/`. The network addresses are made up.", "",
     "| Picture | What it shows |", "|---|---|", ...written.map(([n, w]) => `| [${n}](img/${n}) | ${w} |`),
     "| `wheel.png` | The station in the game's radio wheel: a photo, not made by the script |", ""];
   fs.writeFileSync(path.join(ROOT, "docs", "SCREENSHOTS.md"), lines.join("\n"));
