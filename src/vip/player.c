@@ -84,6 +84,7 @@
 #include "wheel_icon.h"
 #include "notify.h"
 #include "foot_audio.h"
+#include <netdb.h>
 #include "picture.h"
 #include "music.h"
 #include "netfs.h"
@@ -750,6 +751,7 @@ static int wr(uint64_t a, const void *i, size_t n) {
 }
 
 static int g_on_foot, g_heard = -1;     /* from the game, four times a second */
+static void net_warn(void);
 static int g_room;                      /* on foot, and a radio that is not the car just left plays our station */
 static int g_pad_event;                 /* PAD_* waiting for poll_cmd */
 /* Silent while the player is on foot: the game keeps a parked car's radio audible, here it stops. */
@@ -863,8 +865,9 @@ static long ri_fill(void) {
             if (hold && said != g_pid) { said = g_pid; L("game: ps5-mvfg is still loading, the radio waits for it (five minutes at most)"); }
         }
         if (hold) return -1;
+        net_warn();
         game_tick(g_pid, t);
-        game_label(g_label, sources_count(), g_room ? -1 : g_volume, player_lang());   /* a room's radio has the game's own volume key */
+        game_label(g_label, g_room ? -1 : sources_count(), g_room ? -1 : g_volume, player_lang());   /* a room's radio: the label alone */
         wheel_icon_tick(g_pid, game_station(), g_pic_ver ? g_pic : NULL, g_pic_ver);
         g_game_paused = ((game_flags() >> 8) & 0xFF) != 0;   /* the game's own pause screen */
         int foot = 0, heard = game_heard(&foot);
@@ -1504,6 +1507,40 @@ static int dir_hold(void) {
 
 /* The PS5's plain text notice, as other payloads show it when they load. */
 int sceKernelSendNotificationRequest(int device, void *req, size_t size, int blocking);
+static void ps5_notice(const char *head, const char *second);
+
+/* The internet, asked at the start and every minute while it is away: an address without a name first, then two of
+   the names the radio needs. A PS5 that reaches addresses but not names has a name service in the way. */
+static void *net_watch(void *arg) {
+    (void)arg;
+    for (;;) {
+        char b[256];
+        int off = http_get("https://1.1.1.1/cdn-cgi/trace", b, sizeof b) != 200, names = 0;
+        if (!off) {
+            struct addrinfo *a = NULL, *c = NULL;
+            names = getaddrinfo("soundcloud.com", "443", NULL, &a) || getaddrinfo("all.api.radio-browser.info", "443", NULL, &c);
+            if (a) freeaddrinfo(a);
+            if (c) freeaddrinfo(c);
+        }
+        if ((off || names) != g_offline) L("net: %s", off ? "no internet access" : names ? "addresses answer, names do not resolve" : "the internet answers");
+        g_offline = off || names;
+        sleep(g_offline ? 60 : 600);
+    }
+    return NULL;
+}
+
+/* A PS5 notice once per outage, from the main thread. */
+static void net_warn(void) {
+    static int told;
+    if (!g_offline) { told = 0; return; }
+    if (told) return;
+    told = 1;
+    char head[96];
+    int lang = player_lang();
+    snprintf(head, sizeof head, "Free Radio FM: %s", tr_in(lang, T_NO_INTERNET));
+    ps5_notice(head, tr_in(lang, T_CHECK_DNS));
+}
+
 static void ps5_notice(const char *head, const char *second) {
     struct { char pad[45]; char message[3075]; } req;
     memset(&req, 0, sizeof req);
@@ -1580,6 +1617,7 @@ int main(void) {
         tr_fmt(head, sizeof head, tr_in(lang, T_LOADED), RADIO_VERSION);
         ps5_notice(head, tr_in(lang, T_LOADED_HINT));
     }
+    { pthread_t th; if (!pthread_create(&th, NULL, net_watch, NULL)) pthread_detach(th); }
     g_seed = (unsigned)time(NULL) ^ (unsigned)getpid() << 16;
     opts_load();
     fav_load();

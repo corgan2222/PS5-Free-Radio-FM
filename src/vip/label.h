@@ -32,6 +32,7 @@ static void wheel_text(char out[WHEEL_CAP], const char *label, int sources, int 
     lang = lang_for_game(lang);
     snprintf(l, sizeof l, "%.120s", label[0] ? label : tr_in(lang, T_CUSTOM));
     utf8_cut(l);
+    if (sources < 0) { snprintf(out, WHEEL_CAP, "%s", l); return; }   /* a room's radio: its keys are the game's */
     int n = snprintf(out, WHEEL_CAP, "%s~n~~INPUT_SCRIPT_LT~ ~INPUT_SCRIPT_RT~ %s", l, tr_in(lang, T_SKIP));
     if (sources > 1) n += snprintf(out + n, WHEEL_CAP - (size_t)n, "  ~INPUT_SCRIPT_RS~ %s", tr_in(lang, T_SOURCE));
     if (volume >= 0) {
