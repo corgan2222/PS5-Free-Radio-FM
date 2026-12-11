@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include "web.h"
 #include "radio_version.h"
@@ -374,6 +375,28 @@ int main(int argc, char **argv) {
     assert(http(port, "GET", "/api/log?name=notes.txt", "", out, sizeof out) == 404);
     assert(http(port, "GET", "/api/log?name=..%2fsettings.log", "", out, sizeof out) == 404);
     assert(http(port, "GET", "/api/log?name=other.log", "", out, sizeof out) == 404);
+
+    {   /* a client that asks for the page and then neither reads nor closes must not hold the server:
+           after SEND_SECONDS (1 in this build) the next client is served */
+        int stalled = socket(AF_INET, SOCK_STREAM, 0);
+        int small = 2048;
+        setsockopt(stalled, SOL_SOCKET, SO_RCVBUF, &small, sizeof small);   /* so the page does not fit in the buffers */
+        struct sockaddr_in a;
+        memset(&a, 0, sizeof a);
+        a.sin_family = AF_INET;
+        a.sin_port = htons((uint16_t)port);
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        for (int i = 0; connect(stalled, (struct sockaddr *)&a, sizeof a); i++) { assert(i < 50); usleep(50000); }
+        static const char get[] = "GET / HTTP/1.1\r\nHost: x\r\n\r\n";
+        assert(send(stalled, get, sizeof get - 1, 0) == (ssize_t)(sizeof get - 1));
+        assert(g_index_html_len > 200000);            /* the built-in page: far more than a socket buffer takes */
+        time_t before = time(NULL);
+        alarm(20);                                    /* a server held for good ends this test instead of hanging it */
+        assert(http(port, "GET", "/api/logs", "", out, sizeof out) == 200);
+        alarm(0);
+        assert(time(NULL) - before <= 6);
+        close(stalled);
+    }
     puts("ok");
     return 0;
 }

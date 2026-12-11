@@ -114,7 +114,7 @@ $(T)/lang: tests/lang_test.c src/player/lang.h $(FONT_H)
 $(T)/picture: tests/picture_test.c src/vip/picture.c src/vip/picture.h
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/vip -o $@ tests/picture_test.c src/vip/picture.c
 $(T)/web: tests/web_test.c tests/sc_stub.c src/player/web.c src/player/web.h $(PAGE_H)
-	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -Ibuild -o $@ tests/web_test.c src/player/web.c tests/sc_stub.c -lpthread
+	$(HOSTCC) $(HOSTCFLAGS) -DSEND_SECONDS=1 -DWEB_TEST_SNDBUF=4096 -Isrc/player -Ibuild -o $@ tests/web_test.c src/player/web.c tests/sc_stub.c -lpthread
 $(T)/netfs: build/host-smb2/.done tests/netfs_test.c src/player/netfs.c src/player/jellyfin.c src/player/dlna.c
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player $(SMB_INC) -o $@ tests/netfs_test.c src/player/netfs.c src/player/jellyfin.c \
 		src/player/dlna.c build/host-smb2/*.o -lpthread

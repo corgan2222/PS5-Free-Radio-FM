@@ -55,6 +55,9 @@
 #define BODY_MAX 65536
 #define HDR_MAX 4096
 #define REQ_SECONDS 10                 /* one request, all of it */
+#ifndef SEND_SECONDS
+#define SEND_SECONDS 5                 /* one send() without progress */
+#endif
 #define OUT_MAX (1536 * 1024)          /* the music list: up to 4096 lines of seven columns */
 #define CTL_PORT RADIO_CTL_PORT
 
@@ -506,6 +509,13 @@ static void serve(int c) {
     struct timeval tv = { 2, 0 };
     time_t until = time(NULL) + REQ_SECONDS;        /* a client that sends a byte now and then does not hold the page */
     setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    /* One client is served at a time. A client that asks for the page and then neither reads nor closes would hold
+       send() for good, and with it every other client: after SEND_SECONDS without progress the answer is given up. */
+    struct timeval stv = { SEND_SECONDS, 0 };
+    setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof stv);
+#ifdef WEB_TEST_SNDBUF   /* the host test: a send buffer the page does not fit in, as on the PS5 */
+    { int sb = WEB_TEST_SNDBUF; setsockopt(c, SOL_SOCKET, SO_SNDBUF, &sb, sizeof sb); }
+#endif
     while (n < sizeof req - 1 && time(NULL) < until) {   /* headers, then as much body as Content-Length says */
         ssize_t k = recv(c, req + n, sizeof req - 1 - n, 0);
         if (k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) continue;
