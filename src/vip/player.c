@@ -28,7 +28,13 @@
 //                         direct (on foot: go on through the PS5's own audio output, until a vehicle is entered) |
 //                         volstep N (the volume that counts right now, by N; answers "<1 on foot> <volume>") |
 //                         seek +N | -N | =N (seconds from here or from the start; answers "<position> <length>", "0 0"
-//                         when what plays cannot be sought; past the end: the next entry)
+//                         when what plays cannot be sought; past the end: the next entry) |
+//                         fav F N [K name] | fav fav N (entry N of folder F, or favourite N, in or out of the favourites;
+//                         answers 1 added, 0 removed, full) | favs N ("<favourites> <the playing one or -1>", then 8 lines
+//                         "kind<TAB>name<TAB>second line<TAB>source<TAB>picture name<TAB>F<TAB>N", kind 0 SoundCloud,
+//                         1 station, 2 music) | goto fav N (favourite N; next, prev and shuffle stay in the favourites).
+//                         The rows of list, glist and cats end in a field 1 for a favourite, 0 for none; time's fifth
+//                         number is 1 while the favourites play
 //                         and for the menu's station directory (directory.h): find <offset> <country or -> <tag> |
 //                         found | counts | add N | added | try N (plays station N of the page without adding
 //                         it) | del N (takes station N out of stations.txt)
@@ -160,6 +166,7 @@ static void music_list_write(void);
 static int g_m3u_first;                 /* music entries from here on were added by playlists */
 static const char *source_of(int k);
 static void playlists_load(void);
+static void fav_index(void);
 static void add_entry(const char *line) { if (g_nt < MAX_TRACKS) g_tracks[g_nt++] = strdup(line); }
 static void load_list(void) {
     char l[768], path[256];
@@ -223,6 +230,7 @@ static void load_list(void) {
     g_ord0_ok = 0;
     g_hist_folder = -1;
     music_list_write();
+    fav_index();
 }
 static const char *url_of(const char *e) { const char *u = strstr(e, "=http"); return u ? u + 1 : e; }
 static void name_of(const char *e, char *out, size_t cap) { music_entry_name(e, out, cap); }
@@ -436,6 +444,135 @@ static int group_members(int f, int kind, const char *name, int *out) {
     return n;
 }
 
+// ---------------- favourites: <data>/favorites.txt ----------------
+/* One line per favourite, "<kind><TAB><key><TAB><name><TAB><second line>", kind soundcloud, station or music. The key
+   finds the entry again when the lists are read anew: a SoundCloud track's page address, a station's stream address,
+   a music entry's path or address (a media server's sign-in token cut off, it changes). Name and second line are what
+   the entry showed when it was marked. A favourite whose entry is gone stays in the file and is listed again once the
+   entry is back. */
+#define FAV_MAX 500
+static const char *const FAV_KIND[3] = { "soundcloud", "station", "music" };
+struct fav { int kind; char *key; char name[128], sub[128]; };
+static struct fav g_fav[FAV_MAX];
+static int g_nfav;
+static int g_fav_of[MAX_TRACKS];        /* entry g's favourite, -1 for none */
+static int g_favlist[FAV_MAX], g_nfavlist;   /* the entries of the favourites that are there, in the file's order */
+static int g_in_favs, g_want_favs;      /* next / prev / shuffle stay in the favourites; asked for by the last command */
+
+static int entry_kind(int g) { return g < g_f[0].n ? 0 : g >= g_f[g_music].first ? 2 : 1; }
+static int folder_of(int g) {
+    if (entry_kind(g) != 1) return entry_kind(g) ? g_music : 0;
+    for (int f = 1; f < g_music; f++) if (g_f[f].first == g) return f;
+    return 0;
+}
+static void fav_key(int g, char *out, size_t cap) {
+    char *t;
+    snprintf(out, cap, "%s", url_of(g_tracks[g]));
+    if ((t = strstr(out, "api_key="))) *t = 0;
+    for (char *c = out; *c; c++) if (*c == '\t' || *c == '\n' || *c == '\r') *c = ' ';
+}
+/* Entry g as a row: first and second line as its own list shows them, where it comes from ("" for a station: the
+   menu names it), the key of its picture. */
+static void fav_fields(int g, char *name, char *sub, size_t cap, char *src, size_t scap, char *pic, size_t pcap) {
+    int f = folder_of(g), k = g - g_f[f].first;
+    name_of(g_tracks[g], pic, pcap);
+    src[0] = 0;
+    if (!f) {
+        char ar[96], ti[176], so[96];
+        sc_parts(pic, g_sc_parts[k], ar, sizeof ar, ti, sizeof ti, so, sizeof so);
+        int both = ar[0] && ti[0];
+        snprintf(name, cap, "%s", both ? ar : ti[0] ? ti : pic);
+        snprintf(sub, cap, "%s", both ? ti : "");
+        snprintf(src, scap, "SoundCloud");
+    } else if (f != g_music) {
+        snprintf(name, cap, "%s", g_f[f].name);
+        snprintf(sub, cap, "%s", g_genre[f]);
+        snprintf(pic, pcap, "%s", g_f[f].name);
+    } else {
+        snprintf(name, cap, "%s", pic);
+        snprintf(sub, cap, "%s", g_mm[k].folder);
+        snprintf(src, scap, "%s", source_of(k));
+    }
+    utf8_cut(name);
+    utf8_cut(sub);
+}
+/* Which entries are favourites, after the lists or the favourites changed.
+   ponytail: every entry against every favourite (4096 x 500 at most), only when something changed; a hash of the
+   keys if that ever shows. */
+static void fav_index(void) {
+    char k[2100];
+    int first[FAV_MAX];
+    for (int i = 0; i < g_nfav; i++) first[i] = -1;
+    for (int g = 0; g < g_nt; g++) {
+        g_fav_of[g] = -1;
+        if (!g_nfav) continue;
+        int kind = entry_kind(g);
+        fav_key(g, k, sizeof k);
+        for (int i = 0; i < g_nfav; i++)
+            if (g_fav[i].kind == kind && !strcmp(g_fav[i].key, k)) { g_fav_of[g] = i; if (first[i] < 0) first[i] = g; break; }
+    }
+    g_nfavlist = 0;
+    for (int i = 0; i < g_nfav; i++) if (first[i] >= 0) g_favlist[g_nfavlist++] = first[i];
+}
+static void fav_load(void) {
+    char l[2400];
+    FILE *f = fopen(DATA "/favorites.txt", "r");
+    while (f && g_nfav < FAV_MAX && fgets(l, sizeof l, f)) {
+        char *c[4] = { l, NULL, NULL, NULL };
+        l[strcspn(l, "\r\n")] = 0;
+        for (int i = 1; i < 4 && c[i - 1]; i++) if ((c[i] = strchr(c[i - 1], '\t'))) *c[i]++ = 0;
+        int kind = -1;
+        for (int i = 0; i < 3; i++) if (!strcmp(c[0], FAV_KIND[i])) kind = i;
+        if (kind < 0 || !c[1] || !c[1][0] || !(g_fav[g_nfav].key = strdup(c[1]))) continue;
+        g_fav[g_nfav].kind = kind;
+        snprintf(g_fav[g_nfav].name, sizeof g_fav[0].name, "%s", c[2] ? c[2] : "");
+        snprintf(g_fav[g_nfav].sub, sizeof g_fav[0].sub, "%s", c[3] ? c[3] : "");
+        g_nfav++;
+    }
+    if (f) fclose(f);
+    L("favorites: %d", g_nfav);
+}
+static int fav_save(void) {
+    FILE *f = fopen(DATA "/favorites.txt.tmp", "w");
+    for (int i = 0; f && i < g_nfav; i++) fprintf(f, "%s\t%s\t%s\t%s\n", FAV_KIND[g_fav[i].kind], g_fav[i].key, g_fav[i].name, g_fav[i].sub);
+    if (!f || fclose(f) || rename(DATA "/favorites.txt.tmp", DATA "/favorites.txt")) { L("favorites: not saved"); return -1; }
+    return 0;
+}
+/* Entry g in or out of the favourites. Returns 1 added, 0 removed, -1 full or not stored. */
+static int fav_toggle(int g) {
+    int i = g_fav_of[g];
+    if (i >= 0) {
+        free(g_fav[i].key);
+        memmove(&g_fav[i], &g_fav[i + 1], (size_t)(g_nfav - i - 1) * sizeof *g_fav);
+        g_nfav--;
+    } else {
+        char k[2100], src[16], pic[256];
+        struct fav *v = &g_fav[g_nfav];
+        if (g_nfav >= FAV_MAX) return -1;
+        fav_key(g, k, sizeof k);
+        if (!(v->key = strdup(k))) return -1;
+        v->kind = entry_kind(g);
+        fav_fields(g, v->name, v->sub, sizeof v->name, src, sizeof src, pic, sizeof pic);
+        for (char *c = v->name; *c; c++) if (*c == '\t') *c = ' ';
+        for (char *c = v->sub; *c; c++) if (*c == '\t') *c = ' ';
+        g_nfav++;
+    }
+    fav_save();
+    fav_index();
+    L("favorites: %s, %d now", i >= 0 ? "one removed" : "one added", g_nfav);
+    return i < 0;
+}
+/* Where entry g stands in the favourites list, -1 when it is none of them. */
+static int fav_pos(int g) {
+    for (int i = 0; g_fav_of[g] >= 0 && i < g_nfavlist; i++) if (g_fav_of[g_favlist[i]] == g_fav_of[g]) return i;
+    return -1;
+}
+/* "<TAB>1" or "<TAB>0" behind a list's row: entry g is a favourite or not. */
+static int fav_mark(char *a, int m, size_t cap, int g) {
+    if ((size_t)m + 3 < cap) m += snprintf(a + m, cap - (size_t)m, "\t%d", g_fav_of[g] >= 0);
+    return m;
+}
+
 // ---------------- what plays next: the play scope, shuffle, what played before ----------------
 static int g_shuffle;                   /* SoundCloud and music: the next entry is a random one */
 static unsigned g_seed;
@@ -464,8 +601,11 @@ static int step_pos(int back) {
     return at < 0 ? g_scope[0] : g_scope[(at + (back ? n - 1 : 1)) % n];
 }
 static int is_live(int f) { return f > 0 && f != g_music; }
-/* The sources the wheel steps through: SoundCloud, the stations, then each kind of music source that has entries. */
-static const char *const WHEEL_SRC[9] = { "SoundCloud", "Stations", "PS5", "USB", "Net", "Web", "DLNA", "Jellyfin", "M3U" };
+/* The sources the wheel steps through: SoundCloud, the stations, each kind of music source that has entries, then the
+   favourites when there are any. */
+#define WHEEL_FAV 9
+#define WHEEL_N 10
+static const char *const WHEEL_SRC[WHEEL_N] = { "SoundCloud", "Stations", "PS5", "USB", "Net", "Web", "DLNA", "Jellyfin", "M3U", "Favorites" };
 static int g_station_last = 1;          /* the station to come back to */
 static int g_want_folder;
 static char g_want_src[16];             /* with g_want_folder: the music source to stay in, "" for none */
@@ -474,10 +614,13 @@ static int music_first_of(const char *src) {
     for (int k = 0; k < g_f[g_music].n; k++) if (!strcmp(source_of(k), src)) return k;
     return -1;
 }
-static int wheel_src_has(int s) { return s == 0 ? g_f[0].n > 0 : s == 1 ? g_music > 1 : music_first_of(WHEEL_SRC[s]) >= 0; }
-static int sources_count(void) { int n = 0; for (int s = 0; s < 9; s++) n += wheel_src_has(s); return n; }
+static int wheel_src_has(int s) {
+    return s == 0 ? g_f[0].n > 0 : s == 1 ? g_music > 1 : s == WHEEL_FAV ? g_nfavlist > 0 : music_first_of(WHEEL_SRC[s]) >= 0;
+}
+static int sources_count(void) { int n = 0; for (int s = 0; s < WHEEL_N; s++) n += wheel_src_has(s); return n; }
 /* What plays belongs to which of them. */
 static int wheel_src_now(void) {
+    if (g_in_favs) return WHEEL_FAV;
     if (g_fcur != g_music) return g_fcur ? 1 : 0;
     const char *src = g_f[g_music].n ? source_of(g_f[g_music].pos) : "";
     for (int s = 2; s < 9; s++) if (!strcmp(WHEEL_SRC[s], src)) return s;
@@ -487,11 +630,12 @@ static int wheel_src_now(void) {
    music entry: the kind of source and the folder or album it lies in. */
 static const char *wheel_src_name(void) {
     int lang = lang_for_game(player_lang());
-    const char *shown[9] = { "SoundCloud", "", "PS5", "USB", tr_in(lang, T_NETWORK), tr_in(lang, T_WEB_FOLDER), "DLNA", "Jellyfin",
-                             tr_in(lang, T_PLAYLIST) };
+    const char *shown[WHEEL_N] = { "SoundCloud", "", "PS5", "USB", tr_in(lang, T_NETWORK), tr_in(lang, T_WEB_FOLDER), "DLNA", "Jellyfin",
+                                   tr_in(lang, T_PLAYLIST), tr_in(lang, T_FAVORITES) };
     static char out[160];
     int s = wheel_src_now();
-    const char *more = s == 1 ? g_genre[g_fcur] : s >= 2 && g_f[g_music].n ? (s == 8 ? g_mm[g_f[g_music].pos].playlist : g_mm[g_f[g_music].pos].folder) : "";
+    const char *more = s == 1 ? g_genre[g_fcur] : s >= 2 && s < WHEEL_FAV && g_f[g_music].n ?
+                       (s == 8 ? g_mm[g_f[g_music].pos].playlist : g_mm[g_f[g_music].pos].folder) : "";
     snprintf(out, sizeof out, more[0] ? "%s - %s" : "%s", s == 1 ? g_f[g_fcur].name : shown[s], more);
     utf8_cut(out);
     return out;
@@ -500,10 +644,18 @@ static const char *wheel_src_name(void) {
 static int next_source(void) {
     int now = wheel_src_now();
     if (now == 1) g_station_last = g_fcur;
-    for (int i = 1; i < 9; i++) {
-        int s = (now + i) % 9;
+    for (int i = 1; i < WHEEL_N; i++) {
+        int s = (now + i) % WHEEL_N;
         if (!wheel_src_has(s)) continue;
-        if (s < 2) g_scope_kind = -1;            /* SoundCloud from the wheel: all of it */
+        if (s < 2 || s == WHEEL_FAV) g_scope_kind = -1;   /* SoundCloud from the wheel: all of it */
+        if (s == WHEEL_FAV) {                    /* the current entry when it is one of them, else the first */
+            int at = fav_pos(cur_index()), g = g_favlist[at < 0 ? 0 : at];
+            g_want_folder = folder_of(g);
+            g_f[g_want_folder].pos = g - g_f[g_want_folder].first;
+            g_want_src[0] = 0;
+            g_want_favs = 1;
+            return 1;
+        }
         g_want_folder = s == 0 ? 0 : s == 1 ? (g_station_last >= 1 && g_station_last < g_music && g_f[g_station_last].n ? g_station_last : 1) : g_music;
         snprintf(g_want_src, sizeof g_want_src, "%s", s >= 2 ? WHEEL_SRC[s] : "");
         return 1;
@@ -713,6 +865,35 @@ static void ri_write(const int16_t *frames, uint32_t n) {
 /* Drop what is still queued. Only with a ring: without one the state block may belong to another game. */
 static void ri_flush(void) { static uint32_t n; if (!g_ring) return; n++; wr(RI_STATE + 0x40, &n, 4); }
 
+/* Asks for favourite i: its folder in g_want_folder or, when it is the current one, its entry in g_want_play. */
+static int fav_goto(int i) {
+    int g = g_favlist[i], f = folder_of(g);
+    g_f[f].pos = g - g_f[f].first;
+    g_want_favs = 1;
+    g_scope_kind = -1;
+    if (f == g_fcur) { g_want_play = g_f[f].pos; return C_PLAY; }
+    g_want_folder = f;
+    return C_FOLDER;
+}
+static int g_fhist[32], g_nfhist;       /* the favourites that played before, for prev while shuffling */
+/* The favourite after (back: before) the current one becomes the current entry. Returns 0 when there is none. */
+static int fav_step(int back) {
+    int n = g_nfavlist, at = fav_pos(cur_index()), pick, all[FAV_MAX];
+    if (!n) return 0;
+    if (g_shuffle && back && g_nfhist) pick = g_fhist[--g_nfhist];
+    else if (g_shuffle && !back) {
+        for (int i = 0; i < n; i++) all[i] = i;
+        if (g_nfhist == 32) { memmove(g_fhist, g_fhist + 1, 31 * sizeof *g_fhist); g_nfhist--; }
+        if (at >= 0) g_fhist[g_nfhist++] = at;
+        pick = shuffle_pick(all, n, g_fhist, g_nfhist, at, &g_seed);
+    } else pick = at < 0 ? 0 : (at + (back ? n - 1 : 1)) % n;
+    if (pick < 0 || pick >= n) pick = 0;    /* a position kept from before the list changed */
+    int g = g_favlist[pick];
+    g_fcur = folder_of(g);
+    g_f[g_fcur].pos = g - g_f[g_fcur].first;
+    return 1;
+}
+
 // ---------------- control ----------------
 static int g_ctl = -1;
 /* A SoundCloud track as a line of an answer: "name<TAB>artist<TAB>title", the name being the key of its picture. */
@@ -796,6 +977,10 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         g_scope_kind = -1;
         return C_FOLDER;
     }
+    if (!strncmp(c, "goto fav ", 9)) {              /* favourite N: next, prev and shuffle stay in the favourites */
+        int i = atoi(c + 9);
+        return i >= 0 && i < g_nfavlist ? fav_goto(i) : C_NONE;
+    }
     if (!strncmp(c, "goto ", 5)) {                  /* "goto F N [K name]": entry N of folder F, a group as play scope */
         int f = -1, k = -1, at = 0, kind = -1;
         size_t kl = 0;
@@ -818,9 +1003,26 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     }
     if (!strncmp(c, "status", 6))
         m = snprintf(a, sizeof a, "%s %d/%d vol %d %s", g_paused ? "paused" : "playing", g_f[g_fcur].pos + 1, g_f[g_fcur].n, g_volume, g_title);
-    else if (!strncmp(c, "time", 4))                /* seconds played, length, and 1 while somebody hears it */
-        m = snprintf(a, sizeof a, "%d %d %d %d", g_seek_ms >= 0 ? (int)(g_seek_ms / 1000) : (int)(g_played / 48000), g_dur_s,
-                     !g_paused && (g_heard == 1 || (g_direct && g_on_foot && !g_game_paused)), g_offline);
+    else if (!strncmp(c, "time", 4))                /* seconds played, length, 1 while somebody hears it, offline, in the favourites */
+        m = snprintf(a, sizeof a, "%d %d %d %d %d", g_seek_ms >= 0 ? (int)(g_seek_ms / 1000) : (int)(g_played / 48000), g_dur_s,
+                     !g_paused && (g_heard == 1 || (g_direct && g_on_foot && !g_game_paused)), g_offline, g_in_favs);
+    else if (!strncmp(c, "favs ", 5)) {            /* "favs N": "<favourites> <the playing one or -1>", then 8 rows from N */
+        int first = atoi(c + 5), g0 = g_nt ? cur_index() : -1;
+        if (first < 0 || first > g_nfavlist) first = first < 0 ? 0 : g_nfavlist;
+        m = snprintf(a, sizeof a, "%d %d", g_nfavlist, g0 >= 0 ? fav_pos(g0) : -1);
+        for (int i = first; i < g_nfavlist && i < first + 8 && m < (int)sizeof a - 560; i++) {   /* a row is at most 555 bytes */
+            char nm[128], sub[128], src[16], pic[256];
+            int g = g_favlist[i], f = folder_of(g);
+            fav_fields(g, nm, sub, sizeof nm, src, sizeof src, pic, sizeof pic);
+            m += snprintf(a + m, sizeof a - (size_t)m, "\n%d\t%s\t%s\t%s\t%s\t%d\t%d", entry_kind(g), nm, sub, src, pic, f, g - g_f[f].first);
+        }
+    } else if (!strncmp(c, "fav ", 4)) {            /* "fav F N [K name]" or "fav fav N": answers 1 added, 0 removed, full */
+        int f = -1, k = -1, g = -1, r;
+        if (!strncmp(c + 4, "fav ", 4)) { k = atoi(c + 8); if (k >= 0 && k < g_nfavlist) g = g_favlist[k]; }
+        else if (sscanf(c + 4, "%d %d", &f, &k) == 2 && f >= 0 && f < g_nf && k >= 0 && k < g_f[f].n) g = g_f[f].first + k;
+        r = g >= 0 ? fav_toggle(g) : -2;
+        m = snprintf(a, sizeof a, "%s", r == 1 ? "1" : r == 0 ? "0" : r == -1 ? "full" : "?");
+    }
     else if (!strncmp(c, "opts", 4)) m = snprintf(a, sizeof a, "%s %d %d %d", g_foot_pause ? "pause" : "play", g_notify, g_foot_vol, g_shuffle);
     else if (!strncmp(c, "find ", 5)) {            /* "find <offset> <country or -> <tag>": the tag may be missing or hold blanks */
         char cc[4] = "";
@@ -842,13 +1044,14 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         if (sscanf(c + 5, "%d %d", &f, &first) >= 1 && f >= 0 && f < g_nf) {
             if (first < 0 || first > g_f[f].n) first = first < 0 ? 0 : g_f[f].n;   /* first + 8 below must not overflow */
             m = snprintf(a, sizeof a, "%d %d", g_f[f].n, f == g_fcur ? g_f[f].pos : -1);
-            for (int k = first; k < g_f[f].n && k < first + 8 && m < (int)sizeof a - 520; k++) {
+            for (int k = first; k < g_f[f].n && k < first + 8 && m < (int)sizeof a - 540; k++) {   /* a row: 532 bytes at most */
                 char nm[256];
                 const char *e = g_tracks[g_f[f].first + k], *dir = f == g_music ? g_mm[k].folder : "";
                 name_of(e, nm, sizeof nm);
                 if (!f) { a[m++] = '\n'; m += sc_row(a + m, sizeof a - (size_t)m, k, nm); }
                 else if (f != g_music) m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", nm);
                 else m += snprintf(a + m, sizeof a - (size_t)m, "\n%s\t%s%s%s", nm, dir, dir[0] ? " - " : "", source_of(k));   /* a music entry: folder and source after a tab */
+                m = fav_mark(a, m, sizeof a, g_f[f].first + k);   /* the last field: 1 for a favourite */
             }
         }
     } else if (!strncmp(c, "groups ", 7)) {          /* "groups [F] K N": F the music folder, or 0 for SoundCloud by source */
@@ -884,19 +1087,25 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
             for (int i = 0; i < n && g_fcur == f; i++) if (g_scope[i] == g_f[f].pos) mine = i;
             m = snprintf(a, sizeof a, "%d %d", n, mine);
             if (first < 0 || first > n) first = first < 0 ? 0 : n;
-            for (int i = first; i < n && i < first + 8 && m < (int)sizeof a - 520; i++) {
+            for (int i = first; i < n && i < first + 8 && m < (int)sizeof a - 550; i++) {   /* a row: 538 bytes at most */
                 char nm[256];
                 name_of(g_tracks[g_f[f].first + g_scope[i]], nm, sizeof nm);
                 m += snprintf(a + m, sizeof a - (size_t)m, "\n%d", g_scope[i]);
-                if (!f) { a[m++] = '\t'; m += sc_row(a + m, sizeof a - (size_t)m, g_scope[i], nm); continue; }
-                const char *dir = g_mm[g_scope[i]].folder;
-                m += snprintf(a + m, sizeof a - (size_t)m, "\t%s\t%s%s%s", nm, dir, dir[0] ? " - " : "", source_of(g_scope[i]));
+                if (!f) { a[m++] = '\t'; m += sc_row(a + m, sizeof a - (size_t)m, g_scope[i], nm); }
+                else {
+                    const char *dir = g_mm[g_scope[i]].folder;
+                    m += snprintf(a + m, sizeof a - (size_t)m, "\t%s\t%s%s%s", nm, dir, dir[0] ? " - " : "", source_of(g_scope[i]));
+                }
+                m = fav_mark(a, m, sizeof a, g_f[f].first + g_scope[i]);   /* the last field: 1 for a favourite */
             }
         }
     }
     else if (!strncmp(c, "cats", 4)) {
         m = snprintf(a, sizeof a, "%d", g_fcur);
-        for (int k = 0; k < g_music && m < (int)sizeof a - 80; k++) m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", g_f[k].name);
+        for (int k = 0; k < g_music && m < (int)sizeof a - 80; k++) {   /* a station's line: its name, 1 when a favourite */
+            m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", g_f[k].name);
+            if (k) m = fav_mark(a, m, sizeof a, g_f[k].first);
+        }
     } else if (!strncmp(c, "music", 5)) {             /* where the MP3 files are: the folder's number, how many, how many local */
         m = snprintf(a, sizeof a, "%d %d %d %d", g_music, g_f[g_music].n, g_nlocal[0], g_nlocal[1]);
     }
@@ -1275,7 +1484,8 @@ int main(void) {
     }
     g_seed = (unsigned)time(NULL) ^ (unsigned)getpid() << 16;
     opts_load();
-    chmod(DATA, 0755);                            /* the system UI reads the pictures for its messages from here */
+    fav_load();
+    chmod(DATA, 0755);                           /* the system UI reads the pictures for its messages from here */
     chmod(DATA "/covers", 0755);
     game_init(L);
     wheel_icon_init(L);
@@ -1312,6 +1522,8 @@ int main(void) {
         if (c == C_FOLDER && g_want_folder >= 0) {
             g_fcur = g_want_folder;
             g_want_folder = -1;
+            g_in_favs = g_want_favs;                /* started from the favourites, or from anywhere else */
+            g_want_favs = 0;
             if (g_fcur == g_music && g_want_src[0]) {   /* a music source: next and previous stay in it */
                 g_scope_kind = 5;
                 snprintf(g_scope_name, sizeof g_scope_name, "%s", g_want_src);
@@ -1320,7 +1532,8 @@ int main(void) {
             }
             continue;
         }
-        if (c == C_PLAY && g_want_play >= 0) { f->pos = g_want_play; g_want_play = -1; continue; }
+        if (c == C_PLAY && g_want_play >= 0) { f->pos = g_want_play; g_want_play = -1; g_in_favs = g_want_favs; g_want_favs = 0; continue; }
+        g_want_favs = 0;
         if (!g_open_failed || c != C_NONE) fails = 0;
         if (c == C_NONE && f->n == 1) {             /* a station's stream ended or failed: the same station again, */
             if (!g_open_failed || ++fails < 2) continue;
@@ -1328,6 +1541,8 @@ int main(void) {
             fails = 0;
             c = C_NEXT;
         }
+        if (!g_nfavlist) g_in_favs = 0;             /* the last favourite went: on through its own list */
+        if (g_in_favs && (c == C_NONE || c == C_NEXT || c == C_PREV) && fav_step(c == C_PREV)) continue;   /* among the favourites */
         if (f->n > 1) f->pos = step_pos(c == C_PREV);
         else if (c == C_NEXT || c == C_PREV) {      /* a station has one entry: next / previous change the station */
             int k = g_fcur;

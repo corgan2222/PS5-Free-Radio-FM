@@ -1,6 +1,6 @@
 // One version number for the radio player, its web page and the in-game menu.
 #pragma once
-#define RADIO_VERSION "0.65"
+#define RADIO_VERSION "0.66"
 #define RADIO_MAX_STATIONS 15              /* lines of stations.txt: the player, its menu, the directory and the page */
 #define RADIO_DATA "/data/gta6-free-radio-fm"   /* everything the radio keeps on the PS5 */
 #define RADIO_MENU_CONF RADIO_DATA "/menu.txt"   /* the menu's settings; the player reads its lang= line too */
