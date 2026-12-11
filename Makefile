@@ -1,6 +1,7 @@
-# The radio's two PS5 payloads and its host tests.
+# The radio's PS5 payloads and its host tests.
 #
-#   make            both payloads (needs PS5_PAYLOAD_SDK)
+#   make            the two payloads for development and the single-file release (needs PS5_PAYLOAD_SDK)
+#   make one        only the release, gta6-free-radio-fm.elf: player and menu in one process, the web page built in
 #   make test       the host tests (clang or cc, python3, objdump)
 #   make preview    the menu's host preview: build/menu-preview <covers dir> out.ppm
 #   make clean
@@ -16,11 +17,13 @@ PYTHON  ?= python3
 
 PLAYER  := gta6-free-radio-fm-player.elf
 MENU    := gta6-free-radio-fm-menu.elf
+ONE     := gta6-free-radio-fm.elf
 FONT_H  := build/roboto_ttf.h
 PAGE_H  := build/index_html.h
 
-.PHONY: all test preview clean
-all: $(PLAYER) $(MENU)
+.PHONY: all one test preview clean
+all: $(PLAYER) $(MENU) $(ONE)
+one: $(ONE)
 
 # libcurl with mbedTLS from the SDK; the CA roots come from src/player/cacert_pem.h
 NET_LIBS := -I$(SDK)/target/include $(SDK)/target/lib/libcurl.a $(SDK)/target/lib/libmbedtls.a \
@@ -62,6 +65,18 @@ MENU_DEPS := src/menu/qr3.h src/menu/rm_block.h src/menu/rm_cave.h src/vip/genre
 $(MENU): src/menu/menu.c src/player/klock.c $(MENU_DEPS)
 	$(CC) $(CFLAGS) -Isrc/third_party -Ibuild -o $@ src/menu/menu.c src/player/klock.c -lkernel_sys -lSceSystemService -lpthread -lkernel
 
+# The release: player and menu as two threads of one process (src/one/main.c). The same sources once more, player.c
+# and menu.c each as its own translation unit with its main renamed; every other source, klock.c with the one lock
+# among them, is linked once.
+$(ONE): build/smb2/.done $(PLAYER_SRCS) $(PLAYER_DEPS) src/menu/menu.c $(MENU_DEPS) src/one/main.c
+	mkdir -p build/one
+	$(CC) $(CFLAGS) -DRADIO_ONE -Dmain=player_main -Isrc/player -Isrc/third_party -Ibuild $(SMB_INC) -I$(SDK)/target/include \
+		-c src/vip/player.c -o build/one/player.o
+	$(CC) $(CFLAGS) -DRADIO_ONE -Dmain=menu_main -Isrc/third_party -Ibuild -c src/menu/menu.c -o build/one/menu.o
+	$(CC) $(CFLAGS) -DRADIO_ONE -Isrc/player -Isrc/third_party -Ibuild $(SMB_INC) -o $@ src/one/main.c build/one/player.o \
+		build/one/menu.o $(filter-out src/vip/player.c,$(PLAYER_SRCS)) build/smb2/*.o \
+		$(FAAD_FLAGS) $(FAAD_SRCS) $(NET_LIBS) -lkernel_sys -lSceSystemService -lpthread -lkernel
+
 preview: build/menu-preview
 build/menu-preview: src/menu/menu.c $(MENU_DEPS)
 	$(HOSTCC) -DHOST -O1 -Isrc/third_party -Isrc/player -Ibuild -o $@ src/menu/menu.c -lm
@@ -74,13 +89,13 @@ build/host-smb2/.done: $(SMB_SRCS) $(SMB_DIR)/config.h
 	mkdir -p build/host-smb2 && cd build/host-smb2 && $(HOSTCC) -O1 -w -DHAVE_CONFIG_H -I../../$(SMB_DIR) \
 		-I../../$(SMB_DIR)/include -I../../$(SMB_DIR)/include/smb2 -I../../$(SMB_DIR)/lib -c $(addprefix ../../,$(SMB_SRCS)) && touch .done
 
-TESTS := audio_stream resampler jsmin m3u music shuffle qr3 directory label lang picture web netfs soundcloud fmp4 radio_hook logs sysinfo
+TESTS := audio_stream resampler jsmin m3u music shuffle qr3 directory label lang picture web netfs soundcloud fmp4 radio_hook logs sysinfo instance
 
 $(T)/audio_stream: tests/audio_stream_test.c src/player/as_core.c src/player/as_core.h
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ tests/audio_stream_test.c src/player/as_core.c -lpthread
 $(T)/resampler: tests/resampler_test.c src/player/resampler.c src/player/resampler.h
 	$(HOSTCC) $(HOSTCFLAGS) -O2 -Isrc/player -o $@ tests/resampler_test.c src/player/resampler.c -lm
-$(T)/jsmin $(T)/m3u $(T)/music $(T)/shuffle $(T)/logs $(T)/sysinfo: $(T)/%: tests/%_test.c $(wildcard src/player/*.h)
+$(T)/jsmin $(T)/m3u $(T)/music $(T)/shuffle $(T)/logs $(T)/sysinfo $(T)/instance: $(T)/%: tests/%_test.c $(wildcard src/player/*.h)
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ $<
 $(T)/soundcloud: tests/soundcloud_test.c src/player/soundcloud.c src/player/soundcloud.h
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ tests/soundcloud_test.c -lpthread
@@ -109,7 +124,7 @@ $(T):
 	mkdir -p $@
 
 test: $(addprefix $(T)/,$(TESTS)) build/menu-preview
-	@set -e; for t in audio_stream resampler jsmin m3u music shuffle directory label lang picture netfs soundcloud fmp4 radio_hook sysinfo; do \
+	@set -e; for t in audio_stream resampler jsmin m3u music shuffle directory label lang picture netfs soundcloud fmp4 radio_hook sysinfo instance; do \
 		echo "== $$t"; ./$(T)/$$t > $(T)/$$t.log 2>&1 || { cat $(T)/$$t.log; exit 1; }; tail -n 1 $(T)/$$t.log; done
 	@echo "== web"; d=$$(mktemp -d); ./$(T)/web $$d > $(T)/web.log 2>&1 || { cat $(T)/web.log; exit 1; }; rm -rf $$d; tail -n 1 $(T)/web.log
 	@echo "== logs"; d=$$(mktemp -d); ./$(T)/logs $$d > $(T)/logs.log 2>&1 || { cat $(T)/logs.log; exit 1; }; rm -rf $$d; tail -n 1 $(T)/logs.log
@@ -124,4 +139,4 @@ test: $(addprefix $(T)/,$(TESTS)) build/menu-preview
 		else echo "skipped: no usable git repository here"; fi
 
 clean:
-	rm -rf build $(PLAYER) $(MENU)
+	rm -rf build $(PLAYER) $(MENU) $(ONE)

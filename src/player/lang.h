@@ -29,7 +29,7 @@ enum {
     T_C_ALL, T_C_DE, T_C_AT, T_C_CH, T_C_GB, T_C_US, T_C_NL, T_C_FR, T_C_IT, T_C_ES,   /* RADIO_COUNTRY's order */
     T_REMOVED, T_PRESS_AGAIN, T_CHECKING, T_LISTENING, T_ADDED, T_ALREADY, T_FULL, T_NOT_WRITTEN,
     T_BY, T_NOW_PLAYING,
-    T_SKIP, T_W_VOLUME, T_CUSTOM, T_NETWORK, T_WEB_FOLDER, T_PLAYLIST, T_FAVORITES, T_LOADED, T_LOADED_HINT,
+    T_SKIP, T_W_VOLUME, T_CUSTOM, T_NETWORK, T_WEB_FOLDER, T_PLAYLIST, T_FAVORITES, T_LOADED, T_LOADED_HINT, T_REFUSED,
     T_KEYS
 };
 
@@ -331,6 +331,14 @@ static const char *const TR[T_KEYS][LANGS] = {
                         "În GTA VI: L1 + R1 + dreapta deschide meniul", "A GTA VI-ban: L1 + R1 + jobbra megnyitja a menüt",
                         "GTA VI'da: L1 + R1 + sağ menüyü açar", "В GTA VI: L1 + R1 + вправо открывает меню",
                         "У GTA VI: L1 + R1 + праворуч відкриває меню" },
+    /* the plain notice when a start ends because the other kind of build runs (instance.h) */
+    [T_REFUSED] = { "Free Radio FM %s not started: another build of it is running", "Free Radio FM %s nicht gestartet: eine andere Ausgabe läuft schon",
+                    "Free Radio FM %s no se inició: ya se ejecuta otra versión", "Free Radio FM %s non démarré : une autre version tourne déjà",
+                    "Free Radio FM %s non avviato: è già in esecuzione un'altra versione", "Free Radio FM %s não iniciado: outra versão já está a correr",
+                    "Free Radio FM %s niet gestart: er draait al een andere versie", "Nie uruchomiono Free Radio FM %s: działa już inna wersja",
+                    "Free Radio FM %s nu a pornit: rulează deja altă versiune", "A Free Radio FM %s nem indult el: már fut egy másik változata",
+                    "Free Radio FM %s başlatılmadı: başka bir sürümü zaten çalışıyor", "Free Radio FM %s не запущен: уже работает другая сборка",
+                    "Free Radio FM %s не запущено: вже працює інша збірка" },
 };
 
 static const char *tr_in(int lang, int key) {

@@ -77,6 +77,7 @@
 #include "../player/web.h"
 #include "../player/logs.h"
 #include "../player/sysinfo.h"
+#include "../player/instance.h"
 #include "directory.h"
 #include "game_hook.h"
 #include "label.h"
@@ -1014,7 +1015,9 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         g_want_play = k;
         return C_PLAY;
     }
-    if (!strncmp(c, "status", 6))
+    if (!strncmp(c, "build", 5))                    /* the kind of build and the version, for a new start (instance.h) */
+        m = snprintf(a, sizeof a, "%s %s", RADIO_BUILD, RADIO_VERSION);
+    else if (!strncmp(c, "status", 6))
         m = snprintf(a, sizeof a, "%s %d/%d vol %d %s", g_paused ? "paused" : "playing", g_f[g_fcur].pos + 1, g_f[g_fcur].n, g_volume, g_title);
     else if (!strncmp(c, "time", 4))                /* seconds played, length, 1 while somebody hears it, offline, in the favourites */
         m = snprintf(a, sizeof a, "%d %d %d %d %d", g_seek_ms >= 0 ? (int)(g_seek_ms / 1000) : (int)(g_played / 48000), g_dur_s,
@@ -1469,6 +1472,35 @@ static int dir_hold(void) {
     return g_opening || g_syncing || g_offline || (netfs_progress(p, sizeof p) > 0 && strstr(p, "\"running\":true"));
 }
 
+/* The PS5's plain text notice, as other payloads show it when they load. */
+int sceKernelSendNotificationRequest(int device, void *req, size_t size, int blocking);
+static void ps5_notice(const char *head, const char *second) {
+    struct { char pad[45]; char message[3075]; } req;
+    memset(&req, 0, sizeof req);
+    snprintf(req.message, sizeof req.message, second[0] ? "%s\n%s" : "%s%s", head, second);
+    sceKernelSendNotificationRequest(0, &req, sizeof req, 0);
+}
+/* One command to a player already running on the control port; its answer in `reply`, "" without one. */
+static void ask_running(const char *cmd, char *reply, size_t cap) {
+    struct sockaddr_in to;
+    struct timeval tv = { 0, 300 * 1000 };
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    reply[0] = 0;
+    if (s < 0) return;
+    memset(&to, 0, sizeof to);
+    to.sin_family = AF_INET;
+    to.sin_port = htons(RADIO_CTL_PORT);
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    sendto(s, cmd, strlen(cmd), 0, (struct sockaddr *)&to, sizeof to);
+    ssize_t n = recv(s, reply, cap - 1, 0);
+    reply[n > 0 ? n : 0] = 0;
+    close(s);
+}
+#ifdef RADIO_ONE
+int radio_one_started(void);                      /* src/one/main.c: starts the menu's thread */
+#endif
+
 int main(void) {
     mkdir(DATA, 0777);
     mkdir(DATA "/music", 0755);
@@ -1483,10 +1515,21 @@ int main(void) {
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     int lock = socket(AF_INET, SOCK_DGRAM, 0);
-    for (int i = 0;; i++) {                       /* VI-Patch's own player may hold the lock: ask it to stop */
+    for (int i = 0;; i++) {                       /* an older copy, or VI-Patch's own player, may hold the lock: ask it to stop */
         a.sin_port = htons(RADIO_LOCK_PORT);
         if (lock >= 0 && !bind(lock, (struct sockaddr *)&a, sizeof a)) break;
         if (i >= 30) return 1;
+        if (!i) {                                 /* the other kind of build is left running (instance.h) */
+            char r[64], head[160];
+            ask_running("build", r, sizeof r);
+            if (instance_foreign(RADIO_BUILD, r)) {
+                instance_refused("player", r);
+                if (sceSystemServiceParamGetInt(1, &g_sys_lang)) g_sys_lang = -1;
+                tr_fmt(head, sizeof head, tr_in(player_lang(), T_REFUSED), RADIO_VERSION);
+                ps5_notice(head, "");
+                return 1;
+            }
+        }
         int c = socket(AF_INET, SOCK_DGRAM, 0);
         a.sin_port = htons(RADIO_CTL_PORT);
         if (c >= 0) { sendto(c, "stop", 4, 0, (struct sockaddr *)&a, sizeof a); close(c); }
@@ -1495,18 +1538,17 @@ int main(void) {
     remove(DATA "/vipradio.log");                 /* the log's name before 0.56 */
     log_rotate(DATA, "player");                   /* the last run's log into <data>/logs */
     g_log = fopen(DATA "/player.log", "w");
-    L("Free Radio FM player " RADIO_VERSION);
+    L("Free Radio FM player " RADIO_VERSION " (%s)", !strcmp(RADIO_BUILD, "one") ? "single file, the menu a thread of it" : "two payloads");
     sysinfo_log(L, DATA, 0);                      /* the PS5's facts for a report (sysinfo.h) */
+#ifdef RADIO_ONE
+    if (radio_one_started()) L("menu: its thread did not start: no in-game menu");
+#endif
     if (sceSystemServiceParamGetInt(1, &g_sys_lang)) g_sys_lang = -1;   /* 1: SCE_SYSTEM_SERVICE_PARAM_ID_LANG */
-    {   /* the PS5's plain text notice, as other payloads show it when they load */
-        struct { char pad[45]; char message[3075]; } req;
-        int sceKernelSendNotificationRequest(int device, void *req, size_t size, int blocking);
+    {
         int lang = player_lang();
         char head[128];
-        memset(&req, 0, sizeof req);
         tr_fmt(head, sizeof head, tr_in(lang, T_LOADED), RADIO_VERSION);
-        snprintf(req.message, sizeof req.message, "%s\n%s", head, tr_in(lang, T_LOADED_HINT));
-        sceKernelSendNotificationRequest(0, &req, sizeof req, 0);
+        ps5_notice(head, tr_in(lang, T_LOADED_HINT));
     }
     g_seed = (unsigned)time(NULL) ^ (unsigned)getpid() << 16;
     opts_load();

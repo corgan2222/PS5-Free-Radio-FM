@@ -6,3 +6,8 @@
 #define RADIO_MENU_CONF RADIO_DATA "/menu.txt"   /* the menu's settings; the player reads its lang= line too */
 #define RADIO_CTL_PORT 9181                /* UDP, loopback: the player's commands */
 #define RADIO_LOCK_PORT 9182               /* UDP, loopback: one player at a time */
+#ifdef RADIO_ONE
+#define RADIO_BUILD "one"                  /* gta6-free-radio-fm.elf: player and menu as two threads of one process */
+#else
+#define RADIO_BUILD "two"                  /* the player and the menu as two payloads */
+#endif

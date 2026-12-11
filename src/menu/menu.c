@@ -1724,6 +1724,7 @@ int main(int argc, char **argv) {
 #include "../player/mvfg_bridge.h"
 #include "../player/logs.h"
 #include "../player/sysinfo.h"
+#include "../player/instance.h"
 #include "rm_block.h"
 #include "rm_cave.h"
 
@@ -2393,6 +2394,13 @@ static int toast_step(uint64_t now, uint8_t *pic, struct mvfg_bridge *b, uint64_
 }
 
 int main(void) {
+#ifndef RADIO_ONE
+    {   /* the single file runs its own menu: this payload ends before it touches that one's log (instance.h) */
+        char r[64];
+        player("build", r, sizeof r);
+        if (instance_foreign(RADIO_BUILD, r)) { instance_refused("menu", r); return 1; }
+    }
+#endif
     remove(RADIO_DATA "/radiomenu.log");          /* the log's name before 0.56 */
     log_rotate(RADIO_DATA, "menu");               /* the last run's log into <data>/logs */
     g_log = fopen(RADIO_DATA "/menu.log", "w");
