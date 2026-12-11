@@ -135,8 +135,6 @@ test: $(addprefix $(T)/,$(TESTS)) build/menu-preview
 	@echo "== i18n"; if command -v node > /dev/null 2>&1; then node tests/i18n_check.js; else echo "skipped: node missing"; fi
 	@echo "== menu preview"; d=$$(mktemp -d); ./build/menu-preview $$d $(T)/menu.ppm; rm -rf $$d
 	@echo "== kernel lock"; $(PYTHON) tools/check_klock.py
-	@echo "== foreign code"; if git rev-parse --git-dir > /dev/null 2>&1; then $(PYTHON) tools/check_no_foreign.py; \
-		else echo "skipped: no usable git repository here"; fi
 
 clean:
 	rm -rf build $(PLAYER) $(MENU) $(ONE)

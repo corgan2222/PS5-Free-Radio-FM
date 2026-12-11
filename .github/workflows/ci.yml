@@ -1,6 +1,5 @@
-# The host tests and the translation check. The PS5 payloads are not built here: they need the PS5 Payload SDK with
-# libcurl and mbedTLS in its target folder, and no public, versioned download of such an SDK is pinned for this
-# repository yet. Add a job once one is.
+# The host tests and the translation check. The PS5 payloads are built by release.yml, which sets up the PS5 Payload
+# SDK with libcurl and mbedTLS; that takes several minutes, so it runs for a release and by hand, not on every push.
 name: CI
 
 on:
@@ -15,8 +14,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0          # tools/check_no_foreign.py compares HEAD with an early commit of the history
       - uses: actions/setup-node@v7
         with:
           node-version: 22

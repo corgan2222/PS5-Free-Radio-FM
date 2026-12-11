@@ -1,3 +1,16 @@
+# Build output: the payloads, objects, the host tests and the screenshot script's work folder (build/shots)
 /build/
 *.elf
 *.o
+*.a
+*.sha256
+SHA256SUMS*
+# Editors and systems
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+# Node, should a tool ever install packages
+node_modules/
