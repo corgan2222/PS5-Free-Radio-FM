@@ -278,9 +278,10 @@ int game_heard(int *on_foot) {
 int game_room(void) {
     uint64_t obj = 0, w[(0xA18 - 0x980) / 8];
     if (g_pid <= 0 || !g_station || !rd(BASE + RADIO_OBJ, &obj, 8) || !obj || !rd(obj + 0x980, w, sizeof w)) return -1;
+    int slots = 0;
     for (unsigned i = 0; i < sizeof w / 8; i++)
-        if (w[i] == g_station) return 1;
-    return 0;
+        if (w[i] == g_station) slots |= 1 << i;
+    return slots;
 }
 
 void game_tick(pid_t pid, double now) {

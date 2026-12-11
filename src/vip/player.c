@@ -755,18 +755,19 @@ static int g_pad_event;                 /* PAD_* waiting for poll_cmd */
 /* Silent while the player is on foot: the game keeps a parked car's radio audible, here it stops. */
 static void put_gain(void) { float g = g_on_foot && !g_room ? 0.0f : (float)g_volume / 100.0f / 32768.0f; if (g_ring) wr(RI_STATE + 0x20, &g, 4); }
 
-/* A radio in a room is heard on foot, the radio of the car just left is not. Should the game list the car's radio
-   like a room's, it is the one already on when the player gets out (and for three seconds after): that one does
-   not count until it went off once. Four times a second. */
+/* A radio in a room is heard on foot, the radio of the car just left is not. Should the game give the car's radio
+   a slot like a room's, it is a slot already taken when the player gets out (and for three seconds after): such a
+   slot does not count until it was free once. Four times a second. */
 static void room_tick(double t, int got_out) {
     static double out_at = -100;
-    static int car;
+    static int car, said = -1;
     if (got_out) out_at = t;
     int on = g_on_foot ? game_room() : 0;
     if (on < 0) return;                             /* unreadable just now: keep what was */
-    if (!on) car = 0;
-    else if (t - out_at < 3.0) car = 1;
-    int room = on && !car;
+    if (t - out_at < 3.0) car |= on;
+    car &= on;
+    int room = (on & ~car) != 0;
+    if (on != said) { said = on; L("game: radios nearby on our station: slots %x, the car's %x", on, car); }
     if (room != g_room) {
         g_room = room;
         L("game: %s", room ? "a radio nearby plays our station" : "no radio nearby plays our station");
@@ -774,7 +775,6 @@ static void room_tick(double t, int got_out) {
         if (g_ring) put_gain();
     }
 }
-
 static void put_label(void) { if (g_ring) wr(RI_TITLE, g_label, strlen(g_label) + 1); }
 
 /* The picture the wheel shows for our station: a track's cover, a station's own file <data>/icons/<name>.jpg or
@@ -840,7 +840,7 @@ static long ri_fill(void) {
     static double pad_at;
     if (t - pad_at > 0.05) {                      /* the pad in the radio wheel */
         pad_at = t;
-        int ev = pad_poll(g_pid, game_station(), g_heard == 1 || (g_direct && g_on_foot && !g_room), (long long)(t * 1000.0));
+        int ev = pad_poll(g_pid, game_station(), g_heard == 1 || g_room || (g_direct && g_on_foot), (long long)(t * 1000.0));
         if (ev != PAD_NONE) g_pad_event = ev;
     }
     if (t - tick_at > 0.25) {                     /* the hook and the station, once the game is ready */
@@ -1075,10 +1075,10 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     else if (!strncmp(c, "added", 5)) m = dir_added(a, sizeof a);
     else if (!strncmp(c, "add ", 4)) { dir_add(atoi(c + 4)); m = snprintf(a, sizeof a, "ok"); }
     else if (!strncmp(c, "volstep ", 8)) {         /* on foot the direct output's own volume, else the radio's */
-        int *v = g_on_foot ? &g_foot_vol : &g_volume, d = atoi(c + 8);
+        int foot = g_on_foot && !g_room, *v = foot ? &g_foot_vol : &g_volume, d = atoi(c + 8);
         *v = *v + d < 0 ? 0 : *v + d > 100 ? 100 : *v + d;
-        if (d) { if (!g_on_foot && g_ring) put_gain(); opts_save(); }
-        m = snprintf(a, sizeof a, "%d %d", g_on_foot, *v);
+        if (d) { if (!foot && g_ring) put_gain(); opts_save(); }
+        m = snprintf(a, sizeof a, "%d %d", foot, *v);
     } else if (!strncmp(c, "list ", 5)) {
         int f = -1, first = 0;
         if (sscanf(c + 5, "%d %d", &f, &first) >= 1 && f >= 0 && f < g_nf) {
