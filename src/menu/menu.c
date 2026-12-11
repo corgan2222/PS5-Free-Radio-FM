@@ -1363,10 +1363,10 @@ static int music_preview(const char *covers, const char *out) {
     return 0;
 }
 
-/* The pictures for the README (tools/screenshots.mjs): every tab and panel and the card, with the invented names of
-   the web page's sample data (SAMPLE, SAMPLE_TRACKS, SAMPLE_MUSIC, SAMPLE_FOUND in web/index.html), so that both
-   show the same library. Pictures come from `pics` (<name>.png); each view goes to <out>/<view>.pam, RGBA with
-   straight alpha, over nothing. */
+/* The pictures for the README (tools/screenshots.mjs): every tab and panel and the card, with the names of the web
+   page's sample data (SAMPLE_SC, SAMPLE_FOUND, SAMPLE_MUSIC in web/index.html), so that both show the same library.
+   Pictures come from `pics` (<name>.jpg, the name as the player stores it); each view goes to <out>/<view>.pam, RGBA
+   with straight alpha, over nothing. A row or the on-air card without its picture fails the run. */
 static int pam(const char *dir, const char *name, int w, int h) {
     char p[600];
     snprintf(p, sizeof p, "%s/%s.pam", dir, name);
@@ -1390,7 +1390,7 @@ static void demo_rows(int n, const char *const *names, const char *const *subs, 
     g_v.nnames = n;
     for (int i = 0; i < n; i++) {
         snprintf(g_v.names[i], 256, "%s", names[i]);
-        snprintf(g_v.sub[i], 48, "%s", subs ? subs[i] : "");
+        snprintf(g_v.sub[i], sizeof g_v.sub[i], "%s", subs ? subs[i] : "");
         snprintf(g_v.pkey[i], 256, "%s", keys ? keys[i] : names[i]);
         g_v.rgenre[i][0] = g_v.rkey[i][0] = 0;
     }
@@ -1412,45 +1412,58 @@ static int demo_shot(const char *out, const char *name) {
         g_v.nnames -= f; g_v.first = f;
     }
     draw();
+    int ok = g_now_pic.ok;                                  /* every picture there */
+    if (!ok) printf("demo: %s: no picture for what plays, %s\n", name, g_v.now);
+    for (int i = 0; !g_v.opt && !g_v.web && i < g_v.nnames && i < LY->rows; i++)
+        if (!g_row_pic[i].ok) { printf("demo: %s: no picture for %s\n", name, g_row_pic[i].name); ok = 0; }
     g_v = keep;
     snprintf(file, sizeof file, "%s%s", name, g_large ? "" : "-classic");
-    return pam(out, file, W, H);
+    return pam(out, file, W, H) && ok;
 }
 static int demo_preview(const char *pics, const char *out) {
-    static const char *const tracks[] = { "Low Tide Club - Harbour Lights (Live Set)", "Mira Sol - Night Bus", "Neon Ferry - Afterglow Mix #12",
-        "Kettle & Kite - Paper Planes", "The Quiet Hours - Fog Machine", "Demo Artist - First Light", "Saltwater Static - Late Train Home" };
-    static const char *const st[] = { "Harbour FM", "Neon Drive Radio", "Deep Tunnel DnB", "Coffeehouse Jazz" }, *const stg[] = { "Info", "Synth", "DnB", "Jazz" };
-    static const char *const mu[] = { "Mira Sol - Glass Garden", "Mira Sol - Paper Moon", "Mira Sol - Slow Rivers", "Neon Ferry - Afterglow",
-        "Neon Ferry - Night Shift", "Neon Ferry - Pier 9", "Neon Ferry - Tidal", "The Quiet Hours - Blue Lantern", "Mira Sol - Night Bus",
-        "Kettle & Kite - Paper Planes" };
-    static const char *const muf[] = { "Glass Garden", "Glass Garden", "Glass Garden", "Harbour", "Harbour", "Harbour", "Early Works", "Jazz",
-                                       "Night Bus", "Lanterns" };
-    static const char *const al[] = { "Early Works", "Glass Garden", "Harbour", "Lanterns", "Paper Planes", "Unknown" },
-        *const alk[] = { "Neon Ferry - Tidal", "Mira Sol - Glass Garden", "Neon Ferry - Afterglow", "The Quiet Hours - Blue Lantern",
-                         "Kettle & Kite - Paper Planes", "Low Tide Club - Harbour Lights" };
-    static const int aln_n[] = { 1, 3, 3, 2, 1, 4 }, pln_n[] = { 3, 4 }, counts[] = { 52000, 13000, 5777, 3250, 2080, 1444, 1061 };
-    static const char *const pl[] = { "Sunday Morning", "Workout" }, *const plk[] = { "Mira Sol - Glass Garden", "Neon Ferry - Afterglow" };
-    static const char *const found[] = { "Riverside Radio", "Night Bus FM", "Static Lounge", "Rooftop Radio", "Late Shift FM", "Signal Hill" },
-        *const foundsub[] = { "house - GB - 128 kbit/s", "house - DE - 192 kbit/s", "house - NL - 128 kbit/s", "house - US - 256 kbit/s",
-                              "house - FR - 128 kbit/s", "house - CA - 96 kbit/s" };
-    static char aln_t[6][48], pln_t[2][48], browse_t[2][96], browsesub_t[8][48];   /* the counted and fixed texts, in the menu's language */
-    const char *aln[6], *pln[2], *browse[ROWS], *browsesub[ROWS];
-    for (int i = 0; i < 6; i++) { tr_count(aln_t[i], sizeof aln_t[i], g_lang, T_N_TITLES, aln_n[i]); aln[i] = aln_t[i]; }
-    for (int i = 0; i < 2; i++) { tr_count(pln_t[i], sizeof pln_t[i], g_lang, T_N_TITLES, pln_n[i]); pln[i] = pln_t[i]; }
-    tr_fmt(browse_t[0], sizeof browse_t[0], T(T_COUNTRY_IS), T(T_C_ALL));
-    snprintf(browse_t[1], sizeof browse_t[1], "%s", T(T_MOST_POPULAR));
-    snprintf(browsesub_t[0], sizeof browsesub_t[0], "%s", T(T_NEXT_COUNTRY));
-    browse[0] = browse_t[0]; browse[1] = browse_t[1]; browsesub[0] = browsesub_t[0];
-    for (int i = 0; i < 7; i++) { tr_count(browsesub_t[i + 1], sizeof browsesub_t[i + 1], g_lang, T_N_STATIONS, counts[i]); browsesub[i + 1] = browsesub_t[i + 1]; }
-    for (int i = 2; i < ROWS; i++) browse[i] = GENRES[i - 2];
-    static char tt[7][128], ta[7][96];                       /* the SoundCloud rows: artist above, title below */
-    const char *ttp[7], *tap[7];
-    for (int i = 0; i < 7; i++) {
-        const char *d = strstr(tracks[i], " - ");
-        snprintf(ta[i], sizeof ta[i], "%.*s", (int)(d - tracks[i]), tracks[i]);
-        snprintf(tt[i], sizeof tt[i], "%s", d + 3);
-        ttp[i] = tt[i]; tap[i] = ta[i];
-    }
+    static const char *const sc[14][3] = {                  /* the list's name, artist, title (SAMPLE_SC) */
+        { "Horst Haller @ Fusion 2026 _ Der Floor ist Lava auf der Extravaganza", "Horst Haller", "Fusion 2026 | Der Floor ist Lava auf der Extravaganza" },
+        { "Avocado - Dave Dinger & Avocado @ Fusion Festival 2026 _ Extravaganza", "Dave Dinger & Avocado", "Fusion Festival 2026 / Extravaganza" },
+        { "Rad.Lez - __ Rad.Lez @ Fusion Festival 2026 __ Luftschloss", "Rad.Lez", "Fusion Festival 2026 // Luftschloss" },
+        { "Township Rebellion b2b Fab Massimo - Fusion Festival, Turmbühne 2026", "Township Rebellion b2b Fab Massimo", "Fusion Festival, Turmbühne 2026" },
+        { "Hidden Empire @ Sonnendeck - Fusion Festival 2026", "Hidden Empire @ Sonnendeck", "Fusion Festival 2026" },
+        { "Fabian Krooss I Fusion Festival 2026 _ Sunset @ FKK", "Fabian Krooss", "Fusion Festival 2026 | Sunset @ FKK" },
+        { "MIDAS 104 Live @ FUSION 2026  __ TANZWÜSTE __ JUNE 27", "MIDAS 104 Live", "FUSION 2026 // TANZWÜSTE // JUNE 27" },
+        { "Toni Haupt I Fusion Festival 2026 I Sonnendeck", "Toni Haupt", "Fusion Festival 2026 I Sonnendeck" },
+        { "Mila Stern - Fusion 2026 - ФУЗИОН - Tanzwüste", "Mila Stern", "Fusion 2026 - ФУЗИОН - Tanzwüste" },
+        { "LYDIA EISENBLÄTTER [OAM] - Lydia Eisenblätter live at Fusion 2026 Oaky Doaky Stage", "LYDIA EISENBLÄTTER [OAM]", "Lydia Eisenblätter live at Fusion 2026 Oaky Doaky Stage" },
+        { "Oliver Koletzki - OliverKoletzki @ Fusion Festival 2026, Sonnendeck", "Oliver Koletzki", "Fusion Festival 2026, Sonnendeck" },
+        { "NUAH @ Tanzwüste - Fusion Festival 2026", "NUAH @ Tanzwüste", "Fusion Festival 2026" },
+        { "MARIA Die RUHE (LiVE Set & LiVE Vocals ) - Opening TANZWÜSTE @ FUSION Festival 2026", "MARIA Die RUHE", "Opening TANZWÜSTE @ FUSION Festival 2026" },
+        { "madmotormiquel fusion festival 2026 - oaky d'oaky", "madmotormiquel", "Fusion Festival 2026 - oaky d'oaky" } };
+    static const char *const st[15][3] = {                  /* name, genre, the directory's line (SAMPLE_FOUND); the first twelve in the list */
+        { "Bassdrive", "drum and bass", "drum and bass - US - 128 kbit/s" },
+        { "Radio Paradise Main Mix (EU) 320k AAC", "eclectic", "eclectic - US - 320 kbit/s" },
+        { "SomaFM Groove Salad (128k MP3)", "ambient", "ambient - US - 128 kbit/s" },
+        { "SomaFM DEF CON Radio (128k AAC)", "ambient", "ambient - US - 128 kbit/s" },
+        { "FluxFM", "alternative", "alternative - DE - 320 kbit/s" },
+        { "NTS Radio 1", "community radio", "community radio - GB - 128 kbit/s" },
+        { "ByteFM (192k)", "indie", "indie - DE - 192 kbit/s" },
+        { "Radio Swiss Jazz", "jazz", "jazz - CH - 96 kbit/s" },
+        { "80s80s Radio", "80s", "80s - DE - 192 kbit/s" },
+        { "FLUX FM ChillHop – Chill Beats and LoFi HipHop", "chillout", "chillout - DE - 320 kbit/s" },
+        { "BBC Radio 1Xtra (128k)", "hip hop", "hip hop - GB - 128 kbit/s" },
+        { "WWSU", "college", "college - US - 128 kbit/s" },
+        { "Ibiza Global Radio", "dance", "dance - ES - 128 kbit/s" },
+        { "Radio FG 98.2", "house", "house - FR - 128 kbit/s" },
+        { "UK Bass Radio", "breakbeat hardcore", "breakbeat hardcore - GB - 128 kbit/s" } };
+    static const char *const al[7][2] = {                   /* the albums and their first entry (SAMPLE_MUSIC) */
+        { "8-bit lagerfeuer", "pornophonique - sad robot" }, { "Curses From Past Times", "ProleteR - April Showers" },
+        { "Free 20s Jazz Collection", "Bennie Moten - Kater St. Rag" }, { "Jazz Sampler", "Kevin MacLeod - Night on the Docks - Sax" },
+        { "Public Domain", "Tryad - The Final Rewind" }, { "The Open Goldberg Variations", "Kimiko Ishizaka - Aria" },
+        { "The Slip", "Nine Inch Nails - Discipline" } };
+    static const int al_n[7] = { 3, 3, 3, 2, 3, 3, 2 };
+    static const char *const album[] = { "ProleteR - April Showers", "ProleteR - Downtown Irony", "ProleteR - Soul Key" },
+        *const album_f[] = { "Curses From Past Times", "Curses From Past Times", "Curses From Past Times" };
+    static const int found[6] = { 12, 13, 14, 0, 5, 4 };     /* the most listened of the directory: three new, three in the list */
+    static char aln_t[7][48];                               /* the counted texts, in the menu's language */
+    const char *aln[7], *alk[7], *aln_k[7], *a[ROWS], *t[ROWS], *k[ROWS];
+    for (int i = 0; i < 7; i++) { tr_count(aln_t[i], sizeof aln_t[i], g_lang, T_N_TITLES, al_n[i]); aln[i] = aln_t[i]; alk[i] = al[i][1]; aln_k[i] = al[i][0]; }
     int ok = 1;
     for (int v = 0; v < 2; v++) {                           /* the large view, then the classic one */
         g_large = !v;
@@ -1458,60 +1471,64 @@ static int demo_preview(const char *pics, const char *out) {
         snprintf(g_covers, sizeof g_covers, "%s", pics); snprintf(g_icons, sizeof g_icons, "%s", pics);
         snprintf(g_mcovers, sizeof g_mcovers, "%s", pics); snprintf(g_cache, sizeof g_cache, "%s", pics);
         snprintf(g_v.cats[0], 48, "SoundCloud");
-        for (int i = 0; i < 4; i++) snprintf(g_v.cats[i + 1], 48, "%s", st[i]);
-        snprintf(g_v.cats[5], 48, "Music");
-        g_v.ncat = 6; g_v.mus = 5; g_v.cat = 5;                 /* a music file plays, as on the web page */
-        snprintf(g_v.now, sizeof g_v.now, "Neon Ferry - Pier 9");
-        g_v.vol = 35; g_v.elapsed = 95; g_v.dur = 262; g_v.audible = 1;
-        snprintf(g_v.addr, sizeof g_v.addr, "http://192.0.2.10:9180");   /* an address reserved for documentation */
+        for (int i = 0; i < 12; i++) snprintf(g_v.cats[i + 1], 48, "%s", st[i][0]);
+        snprintf(g_v.cats[13], 48, "Music");
+        g_v.ncat = 14; g_v.mus = 13; g_v.cat = 0;               /* a SoundCloud track plays, as on the web page */
+        snprintf(g_v.now, sizeof g_v.now, "%s", sc[4][0]);
+        snprintf(g_v.nart, sizeof g_v.nart, "%s", sc[4][1]); snprintf(g_v.nttl, sizeof g_v.nttl, "%s", sc[4][2]);
+        g_v.nsrc = 1;
+        g_v.vol = 35; g_v.elapsed = 2730; g_v.dur = 7260; g_v.audible = 1;
+        snprintf(g_v.addr, sizeof g_v.addr, "http://192.168.1.40:9180");
 
-        g_v.tab = 0; demo_rows(7, tap, ttp, tracks); g_v.total = 7; g_v.cur = -1; g_v.sel = 1;
-        g_v.fav[1] = g_v.fav[3] = 1;                            /* the web page's sample favourites */
+        for (int i = 0; i < ROWS; i++) { a[i] = sc[i][1]; t[i] = sc[i][2]; k[i] = sc[i][0]; }   /* artist above, title below */
+        g_v.tab = 0; demo_rows(ROWS, a, t, k); g_v.total = 14; g_v.cur = 4; g_v.sel = 1;
+        g_v.fav[4] = 1;                                         /* the web page's sample favourites */
         ok &= demo_shot(out, "menu-soundcloud");
-        g_v.fav[1] = g_v.fav[3] = 0;
-        {   /* the favourites: two tracks, a station and the music file that plays (SAMPLE_FAVS in web/index.html) */
-            static char fs[4][96];
-            const char *fn[4] = { ta[1], st[0], ta[3], mu[5] }, *fk[4] = { tracks[1], st[0], tracks[3], mu[5] }, *fsp[4];
-            tr_fmt(fs[0], sizeof fs[0], "%s - SoundCloud", tt[1]);
-            tr_fmt(fs[1], sizeof fs[1], "%s - %s", stg[0], T(T_STATION));
-            tr_fmt(fs[2], sizeof fs[2], "%s - SoundCloud", tt[3]);
-            tr_fmt(fs[3], sizeof fs[3], "%s - PS5", muf[5]);
-            for (int i = 0; i < 4; i++) fsp[i] = fs[i];
-            g_v.tab = TAB_FAV; demo_rows(4, fn, fsp, fk); g_v.total = 4; g_v.cur = 3; g_v.sel = 0;
-            for (int i = 0; i < 4; i++) { g_v.fav[i] = 1; g_v.kind[i] = i == 1 ? 1 : i == 3 ? 2 : 0; }
+        g_v.fav[4] = 0;
+        {   /* the favourites: two tracks, a station, two music files (the /api/favs sample in web/index.html) */
+            static char fs[5][96];
+            const char *fn[5] = { sc[4][1], st[2][0], "ProleteR - April Showers", sc[8][1], "Nine Inch Nails - Discipline" };
+            const char *fk[5] = { sc[4][0], st[2][0], fn[2], sc[8][0], fn[4] }, *fsp[5];
+            tr_fmt(fs[0], sizeof fs[0], "%s - SoundCloud", sc[4][2]);
+            tr_fmt(fs[1], sizeof fs[1], "%s - %s", st[2][1], T(T_STATION));
+            tr_fmt(fs[2], sizeof fs[2], "%s - Net", "Curses From Past Times");
+            tr_fmt(fs[3], sizeof fs[3], "%s - SoundCloud", sc[8][2]);
+            tr_fmt(fs[4], sizeof fs[4], "%s - Jellyfin", "The Slip");
+            for (int i = 0; i < 5; i++) fsp[i] = fs[i];
+            g_v.tab = TAB_FAV; demo_rows(5, fn, fsp, fk); g_v.total = 5; g_v.cur = 0; g_v.sel = 1;
+            for (int i = 0; i < 5; i++) { g_v.fav[i] = 1; g_v.kind[i] = i == 1 ? 1 : i == 2 || i == 4 ? 2 : 0; }
             ok &= demo_shot(out, "menu-favorites");
-            memset(g_v.fav, 0, sizeof g_v.fav);
-            g_v.cur = -1;
+            memset(g_v.fav, 0, sizeof g_v.fav); memset(g_v.kind, 0, sizeof g_v.kind);
         }
-        g_v.tab = 1; demo_rows(4, st, stg, NULL); g_v.total = 4; g_v.sel = 0;
+        g_v.cur = -1;
+        for (int i = 0; i < ROWS; i++) { a[i] = st[i][0]; t[i] = st[i][1]; }
+        g_v.tab = 1; demo_rows(ROWS, a, t, NULL); g_v.total = 12; g_v.sel = 0;
         ok &= demo_shot(out, "menu-stations");
-        g_v.tab = 2; g_v.bview = 0; g_v.bstate = 1; demo_rows(ROWS, browse, browsesub, NULL); g_v.total = 18; g_v.sel = 1;
-        ok &= demo_shot(out, "menu-browse-genres");
-        g_v.bview = 1; snprintf(g_v.btag, sizeof g_v.btag, "house"); demo_rows(6, found, foundsub, NULL); g_v.total = 6; g_v.sel = 0;
-        for (int i = 0; i < 6; i++) snprintf(g_v.rgenre[i], 24, "house");
+        g_v.tab = 2; g_v.bstate = 1;                            /* Browse: its genre rows have no pictures, so only the stations */
+        for (int i = 0; i < 6; i++) { a[i] = st[found[i]][0]; t[i] = st[found[i]][2]; }
+        g_v.bview = 1; demo_rows(6, a, t, NULL); g_v.total = 6; g_v.sel = 0;
+        for (int i = 0; i < 6; i++) snprintf(g_v.rgenre[i], 24, "%s", st[found[i]][1]);
         ok &= demo_shot(out, "menu-browse-results");
-        g_v.tab = 3; g_v.mview = 0; g_v.total = 14; g_v.cur = 5; g_v.sel = 5;
-        if (g_large) { demo_rows(5, mu + 5, muf + 5, NULL); g_v.first = 5; }   /* the page with the playing title */
-        else demo_rows(ROWS, mu, muf, NULL);
-        ok &= demo_shot(out, "menu-music-all");
-        g_v.first = 0;
-        g_v.mview = 3; demo_rows(6, al, aln, alk); g_v.total = 6; g_v.cur = 2; g_v.sel = 2;
+        g_v.bview = 0; memset(g_v.rgenre, 0, sizeof g_v.rgenre);
+        g_v.tab = 3; g_v.mview = 3; demo_rows(7, aln_k, aln, alk); g_v.total = 7; g_v.sel = 1;
         ok &= demo_shot(out, "menu-music-albums");
-        snprintf(g_v.mgroup, sizeof g_v.mgroup, "Harbour"); demo_rows(3, mu + 3, muf + 3, NULL); g_v.total = 3; g_v.cur = 2; g_v.sel = 2;
-        for (int i = 0; i < 3; i++) g_v.idx[i] = 3 + i;
+        snprintf(g_v.mgroup, sizeof g_v.mgroup, "Curses From Past Times"); demo_rows(3, album, album_f, NULL); g_v.total = 3; g_v.sel = 0;
+        for (int i = 0; i < 3; i++) g_v.idx[i] = 6 + i;
         ok &= demo_shot(out, "menu-music-album");
-        g_v.mgroup[0] = 0; g_v.mview = 5; demo_rows(2, pl, pln, plk); g_v.total = 2; g_v.cur = -1; g_v.sel = 0;
-        ok &= demo_shot(out, "menu-music-playlists");
+        g_v.mgroup[0] = 0; g_v.mview = 0;
         g_v.opt = 1; g_v.osel = 4; g_v.o_vol = 35; g_v.o_fvol = 40; g_v.o_foot = 1; g_v.o_notify = 1; g_v.o_shuffle = 1;
         ok &= demo_shot(out, "menu-settings");
         g_v.opt = 0; g_v.web = 1;
         ok &= demo_shot(out, "menu-phone");
     }
+    for (int s = 0; s < 2; s++) {                           /* the now-playing card, large and small */
+        g_card_small = s;
+        draw_toast(sc[4][2], sc[4][1], "SoundCloud", pics, sc[4][0], 2730, 7260);
+        ok &= g_toast_pic.ok && pam(out, s ? "toast-music-small" : "toast-music", TOAST_W, toast_h());
+    }
     g_card_small = 0;
-    draw_toast("Neon Ferry - Pier 9", "", "Harbour", pics, "Neon Ferry - Pier 9", 95, 262);
-    ok &= pam(out, "toast-music", TOAST_W, TOAST_H);
-    draw_toast("Morning Briefing", "", "Harbour FM", pics, "Harbour FM", 0, 0);
-    ok &= pam(out, "toast-station", TOAST_W, TOAST_H);
+    draw_toast("A nicely chilled plate of ambient beats and grooves", "", st[2][0], pics, st[2][0], 0, 0);
+    ok &= g_toast_pic.ok && pam(out, "toast-station", TOAST_W, toast_h());
     if (!ok) return 4;
     puts("ok");
     return 0;
