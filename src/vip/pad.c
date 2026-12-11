@@ -94,7 +94,7 @@ int pad_poll(pid_t pid, uint64_t station, int heard, long long now_ms) {
     uint32_t t = h & 3, which = 0;
     int fire = 0;
     if (t == 1 || t == 2) {
-        if (t == trig) trig_n++; else { trig = t; trig_n = 1; trig_in = open; }
+        if (t == trig) trig_n++; else { trig = t; trig_n = 1; trig_in = in_wheel; }   /* in_wheel: the wheel's mark flickers at a room's radio */
         up_since = 0;
         if (trig_n == 2 && !trig_done) { fire = 1; which = t; }
     } else {

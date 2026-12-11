@@ -755,9 +755,10 @@ static int g_pad_event;                 /* PAD_* waiting for poll_cmd */
 /* Silent while the player is on foot: the game keeps a parked car's radio audible, here it stops. */
 static void put_gain(void) { float g = g_on_foot && !g_room ? 0.0f : (float)g_volume / 100.0f / 32768.0f; if (g_ring) wr(RI_STATE + 0x20, &g, 4); }
 
-/* A radio in a room is heard on foot, the radio of the car just left is not. The game keeps the nearest radio in
-   the same slot whether it is a car's or a room's, so the car's is told by the state of the slots when the player
-   gets out (and for three seconds after): while that state stays, the radio is the car's. Four times a second. */
+/* On foot our station is heard while the game plays it for a radio nearby. With "pause when getting out" the radio
+   of the car just left is the exception. The game's list does not say whose radio it is, so the car's is told by
+   the list's state when the player gets out (and for three seconds after): while that state stays, it is the
+   car's. Four times a second. */
 static void room_tick(double t, int got_out) {
     static double out_at = -100;
     static uint64_t car;                            /* the slots' state that means "the car's radio", 0 = none */
@@ -767,7 +768,7 @@ static void room_tick(double t, int got_out) {
     int on = g_on_foot ? game_room(&which) : 0;
     if (on < 0) return;                             /* unreadable just now: keep what was */
     if (on && t - out_at < 3.0) car = which;
-    if (!on) car = 0;
+    if (!on || !g_foot_pause) car = 0;              /* "keep playing" when getting out: the car's radio goes on like a room's */
     int room = on && which != car;
     if (on != said) { said = on; L("game: radios nearby on our station: slots %x%s", on, on && !room ? ", the car's" : ""); }
     if (room != g_room) {
@@ -862,7 +863,7 @@ static long ri_fill(void) {
         }
         if (hold) return -1;
         game_tick(g_pid, t);
-        game_label(g_label, sources_count(), g_volume, player_lang());
+        game_label(g_label, sources_count(), g_room ? -1 : g_volume, player_lang());   /* a room's radio has the game's own volume key */
         wheel_icon_tick(g_pid, game_station(), g_pic_ver ? g_pic : NULL, g_pic_ver);
         g_game_paused = ((game_flags() >> 8) & 0xFF) != 0;   /* the game's own pause screen */
         int foot = 0, heard = game_heard(&foot);
@@ -1168,7 +1169,7 @@ static int poll_cmd(void) {
         g_pad_event = 0;
         if (ev == PAD_PAUSE) { g_paused = !g_paused; L("pad: %s", g_paused ? "pause" : "resume"); return C_NONE; }
         if (ev == PAD_NEXT) { L("pad: next"); return C_NEXT; }
-        if (ev == PAD_VOL_DOWN || ev == PAD_VOL_UP) {     /* in the wheel: the volume in the vehicle, five at a time */
+        if ((ev == PAD_VOL_DOWN || ev == PAD_VOL_UP) && !g_room) {     /* in the wheel: the volume in the vehicle, five at a time */
             int v = g_volume + (ev == PAD_VOL_UP ? 5 : -5);
             g_volume = v < 0 ? 0 : v > 100 ? 100 : v;
             put_gain();
