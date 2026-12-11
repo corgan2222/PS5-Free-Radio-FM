@@ -750,9 +750,38 @@ static int wr(uint64_t a, const void *i, size_t n) {
 }
 
 static int g_on_foot, g_heard = -1;     /* from the game, four times a second */
+static int g_room;                      /* on foot, and a radio that is not the car just left plays our station */
 static int g_pad_event;                 /* PAD_* waiting for poll_cmd */
 /* Silent while the player is on foot: the game keeps a parked car's radio audible, here it stops. */
-static void put_gain(void) { float g = g_on_foot ? 0.0f : (float)g_volume / 100.0f / 32768.0f; if (g_ring) wr(RI_STATE + 0x20, &g, 4); }
+static void put_gain(void) { float g = g_on_foot && !g_room ? 0.0f : (float)g_volume / 100.0f / 32768.0f; if (g_ring) wr(RI_STATE + 0x20, &g, 4); }
+
+/* A radio in a room is heard on foot, the radio of the car just left is not. The game lists both alike, so the
+   ones that are on when the player gets out (and for three seconds after) count as the car's. Once a second. */
+static void room_tick(double t, int got_out) {
+    enum { CAP = 16 };
+    static uint64_t car[CAP];
+    static int ncar;
+    static double next, out_at = -100;
+    if (got_out) { ncar = 0; out_at = t; next = 0; }
+    if (!g_on_foot) { if (g_room) { g_room = 0; } return; }
+    if (t < next) return;
+    next = t + 1.0;
+    uint64_t on[CAP];
+    int n = game_emitters(on, CAP), room = 0;
+    if (n < 0) return;                              /* unreadable just now: keep what was */
+    if (t - out_at < 3.0) { ncar = n; memcpy(car, on, sizeof(uint64_t) * (size_t)n); }
+    for (int i = 0; i < n; i++) {
+        int mine = 0;
+        for (int j = 0; j < ncar; j++) mine |= car[j] == on[i];
+        room |= !mine;
+    }
+    if (room != g_room) {
+        g_room = room;
+        L("game: %s (%d radios on our station, %d of them the car's)", room ? "a radio nearby plays our station" : "no radio nearby plays our station", n, ncar);
+        if (room && g_paused) { g_paused = 0; L("game: our station is on, the pause ends"); }
+        if (g_ring) put_gain();
+    }
+}
 static void put_label(void) { if (g_ring) wr(RI_TITLE, g_label, strlen(g_label) + 1); }
 
 /* The picture the wheel shows for our station: a track's cover, a station's own file <data>/icons/<name>.jpg or
@@ -818,7 +847,7 @@ static long ri_fill(void) {
     static double pad_at;
     if (t - pad_at > 0.05) {                      /* the pad in the radio wheel */
         pad_at = t;
-        int ev = pad_poll(g_pid, game_station(), g_heard == 1 || (g_direct && g_on_foot), (long long)(t * 1000.0));
+        int ev = pad_poll(g_pid, game_station(), g_heard == 1 || (g_direct && g_on_foot && !g_room), (long long)(t * 1000.0));
         if (ev != PAD_NONE) g_pad_event = ev;
     }
     if (t - tick_at > 0.25) {                     /* the hook and the station, once the game is ready */
@@ -849,8 +878,10 @@ static long ri_fill(void) {
             g_heard = heard; g_on_foot = foot;
             if (was_foot != foot && g_ring) put_gain();
             if (was_foot && !foot && g_direct) { g_direct = 0; L("direct: off, in a vehicle the radio plays"); }
+            room_tick(t, !was_foot && foot);
         }
-        if (g_note_pending && (g_heard == 1 || (g_direct && g_on_foot)) && !g_paused) send_note();
+        room_tick(t, 0);
+        if (g_note_pending && (g_heard == 1 || g_room || (g_direct && g_on_foot)) && !g_paused) send_note();
     }
     struct ri_st st;
     if (!rd(RI_STATE, &st, sizeof st) || st.ver != RI_MAGIC || !st.ring) { g_ring = 0; return -1; }
@@ -1021,7 +1052,7 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         m = snprintf(a, sizeof a, "%s %d/%d vol %d %s", g_paused ? "paused" : "playing", g_f[g_fcur].pos + 1, g_f[g_fcur].n, g_volume, g_title);
     else if (!strncmp(c, "time", 4))                /* seconds played, length, 1 while somebody hears it, offline, in the favourites */
         m = snprintf(a, sizeof a, "%d %d %d %d %d", g_seek_ms >= 0 ? (int)(g_seek_ms / 1000) : (int)(g_played / 48000), g_dur_s,
-                     !g_paused && (g_heard == 1 || (g_direct && g_on_foot && !g_game_paused)), g_offline, g_in_favs);
+                     !g_paused && (g_heard == 1 || g_room || (g_direct && g_on_foot && !g_game_paused)), g_offline, g_in_favs);
     else if (!strncmp(c, "favs ", 5)) {            /* "favs N": "<favourites> <the playing one or -1>", then 8 rows from N */
         int first = atoi(c + 5), g0 = g_nt ? cur_index() : -1;
         if (first < 0 || first > g_nfavlist) first = first < 0 ? 0 : g_nfavlist;
@@ -1169,7 +1200,7 @@ static int deliver(const int16_t *out, int k, int live) {
         int c = poll_cmd();
         if (c) return c;
         long q = ri_fill();                       /* also while paused: it reads the pad and the game's state */
-        if (g_direct && g_on_foot && !g_paused && !g_game_paused) {   /* on foot and asked for: straight to the PS5's audio output */
+        if (g_direct && g_on_foot && !g_room && !g_paused && !g_game_paused) {   /* on foot and asked for: straight to the PS5's audio output */
             int r = foot_audio_ready(g_pid);
             if (r < 0) { g_direct = 0; continue; }
             long oq = r ? foot_audio_fill() : -1;
@@ -1183,7 +1214,7 @@ static int deliver(const int16_t *out, int k, int live) {
             usleep(oq < 0 ? 20000 : 4000);
             continue;
         }
-        if (g_paused || (g_on_foot && !live && (g_foot_pause || g_direct))) q = RI_HIGH;   /* a track waits; a station's audio is dropped below */
+        if (g_paused || (g_on_foot && !g_room && !live && (g_foot_pause || g_direct))) q = RI_HIGH;   /* a track waits; a station's audio is dropped below */
         if (q >= 0 && q < RI_HIGH) { ri_write(out, (uint32_t)k); g_played += (uint64_t)k; return C_NONE; }
         if (live) {                               /* no ring, paused, or the station is not heard */
             if (full_since == 0) full_since = now_s();

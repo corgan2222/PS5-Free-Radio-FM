@@ -29,6 +29,11 @@
 #define O_COUNT 0x840               /* how many, 141 in 01.002.001 */
 #define O_WHEEL 0x964               /* how many of them are on the wheel, 22 */
 #define O_CHANGED 0x978             /* 1 = the list changed, build the wheel again */
+#define O_EMIT_N 0xFA8              /* the world's radios: a hash table, this many buckets (u32) ... */
+#define O_EMIT_TAB 0xFB0            /* ... at this address; a bucket is 16 state bytes (0x80 = free), then 16 {key, radio} */
+#define EMIT_BUCKET 0x110
+#define E_STATION 0x1C0             /* a radio's station */
+#define E_ON 0x3D7                  /* 1 = it is switched on */
 #define ST_ASSET 0x368
 #define HIDDEN_HASH 0xFD094486u
 #define ICON_DONOR 0x914C61B6u      /* a station that is not on the wheel; ours borrows its icon */
@@ -270,6 +275,27 @@ int game_heard(int *on_foot) {
     if (!rd(obj + 0xF98, &veh, 8) || !rd(obj + 0xF68, &cur, 8) || !rd(obj + 0x1008, &on, 1)) return -1;
     *on_foot = veh == 0;
     return veh && cur == g_station && on == 1;
+}
+
+int game_emitters(uint64_t *out, int cap) {
+    uint64_t obj = 0, tab = 0;
+    uint32_t n = 0;
+    int found = 0;
+    if (g_pid <= 0 || !g_station || !rd(BASE + RADIO_OBJ, &obj, 8) || !obj) return -1;
+    if (!rd(obj + O_EMIT_N, &n, 4) || !rd(obj + O_EMIT_TAB, &tab, 8) || !n || !tab || n > 4096) return -1;
+    for (uint32_t b = 0; b < n; b++) {
+        unsigned char bk[EMIT_BUCKET], e[E_ON + 1 - E_STATION];
+        if (!rd(tab + (uint64_t)b * EMIT_BUCKET, bk, sizeof bk)) return -1;
+        for (int s = 0; s < 16; s++) {
+            uint64_t radio = 0, station = 0;
+            if (bk[s] & 0x80) continue;
+            memcpy(&radio, bk + 0x18 + s * 16, 8);
+            if (!radio || !rd(radio + E_STATION, e, sizeof e)) continue;   /* one read: the station and, further on, "on" */
+            memcpy(&station, e, 8);
+            if (station == g_station && e[sizeof e - 1] && found < cap) out[found++] = radio;
+        }
+    }
+    return found;
 }
 
 void game_tick(pid_t pid, double now) {
