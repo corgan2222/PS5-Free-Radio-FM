@@ -272,27 +272,32 @@ int game_heard(int *on_foot) {
     return veh && cur == g_station && on == 1;
 }
 
-/* The radios standing near the player have slots in the radio object; a slot holds the station while its radio is
-   switched on and 0 otherwise. Seen on 2026-12-11 in 01.002.001 at +0x9B0 and +0x9E0: retuning a room's radio wrote
-   each station there, switching it off cleared the word. */
-int game_room(uint64_t *which) {
-    uint64_t obj = 0, w[(0xA40 - 0x980) / 8];
+/* What the game plays for the radios near the player, seen on 2026-12-11 in 01.002.001: the radio object lists the
+   stations in use from +0x980 as pairs {station, state << 32 | index}, and at +0xA20 and +0xA30 two pairs whose
+   first word is the sound a radio plays right now, 0 when free. A sound names its station somewhere in its first
+   bytes. Into `out` go the sounds that play our station, at most two; returns how many, -1 when unreadable. */
+int game_room(uint64_t out[2]) {
+    uint64_t obj = 0, w[(0xA40 - 0x980) / 8], snd[0x400 / 8];
+    int n = 0, listed = 0;
     if (g_pid <= 0 || !g_station || !rd(BASE + RADIO_OBJ, &obj, 8) || !obj || !rd(obj + 0x980, w, sizeof w)) return -1;
-    int slots = 0;
-    *which = 0;
-    for (unsigned i = 0; i < sizeof w / 8; i++) {
-        if (w[i] == g_station) slots |= 1 << i;
-        *which = *which * 1099511628211ULL + w[i];
+    for (int i = 0; i < 16; i += 2) listed |= w[i] == g_station;
+    for (int k = 0; listed && k < 2; k++) {
+        uint64_t p = w[(0xA20 - 0x980) / 8 + k * 2];
+        if (!p || !rd(p, snd, sizeof snd)) continue;
+        for (unsigned i = 0; i < sizeof snd / 8; i++)
+            if (snd[i] == g_station) {
+                static uint64_t said[2];
+                if (said[k] != p) { said[k] = p; L("game: sound %llx plays our station (word +%x)", (unsigned long long)p, i * 8); }
+                out[n++] = p;
+                break;
+            }
     }
-    static uint64_t said;                           /* diagnosis: the block, whenever it changes */
-    if (*which != said) {
-        char d[700];
-        int o = 0;
-        said = *which;
-        for (unsigned i = 0; i < sizeof w / 8 && o < (int)sizeof d - 24; i++) o += snprintf(d + o, sizeof d - (size_t)o, " %llx", (unsigned long long)w[i]);
-        L("game: radio slots from +980:%s", d);
+    if (listed && !n) {                             /* the station is in use, but no sound names it: say so once, and count it */
+        static int said;
+        if (!said) { said = 1; L("game: our station is in use, but no sound names it (%llx %llx)", (unsigned long long)w[20], (unsigned long long)w[22]); }
+        out[n++] = 1;
     }
-    return slots;
+    return n;
 }
 
 void game_tick(pid_t pid, double now) {

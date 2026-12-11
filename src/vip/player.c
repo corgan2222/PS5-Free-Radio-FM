@@ -756,21 +756,22 @@ static int g_pad_event;                 /* PAD_* waiting for poll_cmd */
 static void put_gain(void) { float g = g_on_foot && !g_room ? 0.0f : (float)g_volume / 100.0f / 32768.0f; if (g_ring) wr(RI_STATE + 0x20, &g, 4); }
 
 /* On foot our station is heard while the game plays it for a radio nearby. With "pause when getting out" the radio
-   of the car just left is the exception. The game's list does not say whose radio it is, so the car's is told by
-   the list's state when the player gets out (and for three seconds after): while that state stays, it is the
-   car's. Four times a second. */
+   of the car just left is the exception: the sounds that play our station when the player gets out (and for three
+   seconds after) are the car's, until they end. Four times a second. */
 static void room_tick(double t, int got_out) {
     static double out_at = -100;
-    static uint64_t car;                            /* the slots' state that means "the car's radio", 0 = none */
+    static uint64_t car[2];
     static int said = -1;
-    uint64_t which = 0;
+    uint64_t on[2] = { 0, 0 };
     if (got_out) out_at = t;
-    int on = g_on_foot ? game_room(&which) : 0;
-    if (on < 0) return;                             /* unreadable just now: keep what was */
-    if (on && t - out_at < 3.0) car = which;
-    if (!on || !g_foot_pause) car = 0;              /* "keep playing" when getting out: the car's radio goes on like a room's */
-    int room = on && which != car;
-    if (on != said) { said = on; L("game: radios nearby on our station: slots %x%s", on, on && !room ? ", the car's" : ""); }
+    int n = g_on_foot ? game_room(on) : 0, room = 0;
+    if (n < 0) return;                              /* unreadable just now: keep what was */
+    if (t - out_at < 3.0) { car[0] = on[0]; car[1] = on[1]; }
+    for (int j = 0; j < 2; j++)                     /* a car's sound that ended is forgotten */
+        if (car[j] && car[j] != on[0] && car[j] != on[1]) car[j] = 0;
+    if (!g_foot_pause) car[0] = car[1] = 0;         /* "keep playing": the car's radio goes on like a room's */
+    for (int i = 0; i < n; i++) room |= on[i] != car[0] && on[i] != car[1];
+    if (n != said) { said = n; L("game: %d radios nearby on our station%s", n, n && !room ? ", the car's" : ""); }
     if (room != g_room) {
         g_room = room;
         L("game: %s", room ? "a radio nearby plays our station" : "no radio nearby plays our station");
