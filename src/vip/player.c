@@ -84,7 +84,6 @@
 #include "wheel_icon.h"
 #include "notify.h"
 #include "foot_audio.h"
-#include <netdb.h>
 #include "picture.h"
 #include "music.h"
 #include "netfs.h"
@@ -1509,22 +1508,16 @@ static int dir_hold(void) {
 int sceKernelSendNotificationRequest(int device, void *req, size_t size, int blocking);
 static void ps5_notice(const char *head, const char *second);
 
-/* The internet, asked at the start and every minute while it is away: an address without a name first, then two of
-   the names the radio needs. A PS5 that reaches addresses but not names has a name service in the way. */
+/* The internet, asked at the start and every minute while it is away. The radio resolves public names itself over
+   this same address, so the PS5's own name service is not asked: a blocker there does not stop the music. */
 static void *net_watch(void *arg) {
     (void)arg;
     for (;;) {
         char b[256];
-        int off = http_get("https://1.1.1.1/cdn-cgi/trace", b, sizeof b) != 200, names = 0;
-        if (!off) {
-            struct addrinfo *a = NULL, *c = NULL;
-            names = getaddrinfo("soundcloud.com", "443", NULL, &a) || getaddrinfo("all.api.radio-browser.info", "443", NULL, &c);
-            if (a) freeaddrinfo(a);
-            if (c) freeaddrinfo(c);
-        }
-        if ((off || names) != g_offline) L("net: %s", off ? "no internet access" : names ? "addresses answer, names do not resolve" : "the internet answers");
-        g_offline = off || names;
-        sleep(g_offline ? 60 : 600);
+        int off = http_get("https://1.1.1.1/cdn-cgi/trace", b, sizeof b) != 200;
+        if (off != g_offline) L("net: %s", off ? "no internet access" : "the internet answers");
+        g_offline = off;
+        sleep(off ? 60 : 600);
     }
     return NULL;
 }
