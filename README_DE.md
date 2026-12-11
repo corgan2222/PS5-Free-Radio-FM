@@ -12,7 +12,7 @@ Eigene Musik im Radio von GTA VI auf einer PS5 mit Jailbreak.
 </p>
 
 
-Demo der Webseite: <https://corgan2222.github.io/ps5-GTA6-free-radio-FM/>. Sie läuft mit Beispieldaten, spielt nichts ab und steuert keine PS5.
+Demo der Webseite: <https://corgan2222.github.io/PS5-GTAVI-Free-Radio-FM/>. Sie läuft mit Beispieldaten, spielt nichts ab und steuert keine PS5.
 
 ## Was es ist
 
@@ -159,7 +159,7 @@ Beide Projekte teilen viele Ideen, und GTA6-FM kann einiges, was dieses Projekt 
 
 - Eine PS5 mit Jailbreak und einem ELF-Loader auf Port 9021. Getestet auf Firmware 12.20.
 - GTA VI, `PPSA38500`, Spielversion 01.002.001. Das Radio prüft beim Einrichten eine bekannte Stelle im Code des Spiels. Passt sie nicht, schreibt es nichts und meldet im Log `another game version or another mod, radio off`.
-- Für das Menü und die Karte „Läuft gerade“: [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) V0.10 oder neuer. ps5-mvfg stellt einen Speicherblock im Spiel bereit, in den das Radio eine Ebene zeichnet. ps5-mvfg hat eigene Voraussetzungen, etwa `Lossless.dll`; siehe dessen README.
+- Für das Menü und die Karte „Läuft gerade“: [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) V0.10 oder neuer. ps5-mvfg stellt einen Speicherblock im Spiel bereit, in den das Radio eine Ebene zeichnet. Jedes Release dieses Projekts enthält neben `gta6-free-radio-fm.elf` einen Build von ps5-mvfg V0.10: `ps5-mvfg-v0.10.elf`.Starte ihn vor GTA VI. ps5-mvfg hat eigene Voraussetzungen, etwa `Lossless.dll` für eine seiner Arten der Bilderzeugung; siehe dessen README.
 - Ohne ps5-mvfg funktionieren der Sender im Senderrad, die Tasten im Senderrad und die Webseite. Menü und Einblendung fehlen dann.
 
 Reihenfolge: Starte ps5-mvfg, dann GTA VI innerhalb von etwa zwei Minuten. Das Radio darf vor oder nach dem Spiel starten. Es wartet auf das Spiel und findet ein neu gestartetes Spiel selbst. Läuft ps5-mvfg, wartet das Radio höchstens fünf Minuten, bis ps5-mvfg sein Modul geladen hat; beide nutzen dieselbe freie Stelle im Code.
@@ -220,21 +220,27 @@ Fehlt das Internet, prüft das Radio jede Minute erneut, sonst alle zehn Minuten
 
 ## Installation
 
-Es gibt eine Datei für alle: `gta6-free-radio-fm.elf`. Sie enthält den Player, das Menü und die Webseite. Mehr musst du nicht auf die PS5 kopieren.
+Jedes Release enthält diese Dateien:
 
-Zwei weitere Dateien sind für die Entwicklung gedacht: `gta6-free-radio-fm-player.elf` und `gta6-free-radio-fm-menu.elf`. Sie enthalten dasselbe Radio als zwei getrennte Payloads. Für die normale Nutzung brauchst du sie nicht. Beide Ausgaben laufen nie gleichzeitig.
+| Datei | Wofür |
+|---|---|
+| `gta6-free-radio-fm.elf` | Das Radio: Player, Menü und Webseite in einer Datei |
+| `ps5-mvfg-v0.10.elf` | ps5-mvfg V0.10, für Menü und Einblendung; startet vor GTA VI |
+| `gta6-free-radio-fm-player.elf`, `gta6-free-radio-fm-menu.elf` | Dasselbe Radio als zwei getrennte Payloads, für die Entwicklung |
+| `SHA256SUMS.txt` | Die Prüfsummen aller Dateien |
 
+Für die normale Nutzung brauchst du `gta6-free-radio-fm.elf` und `ps5-mvfg-v0.10.elf`. Die Webseite ist eingebaut; mehr musst du nicht auf die PS5 kopieren. Die beiden Entwicklungs-Payloads und die eine Datei laufen nie gleichzeitig.
 
 ### Mit Payload Manager NG und einer Autoload-Gruppe
 
 [Payload Manager NG](https://github.com/corgan2222/ps5-payload-manager) läuft auf der PS5 auf Port 8084. Eine Autoload-Gruppe startet ps5-mvfg und das Radio zusammen.
 
 1. Öffne Payload Manager NG im Browser unter `http://<PS5-IP>:8084`.
-2. Installiere ps5-mvfg unter „Payload-Verwaltung“ (englisch „Get Payloads“) aus der Kategorie GTA VI.
-3. Lade `gta6-free-radio-fm.elf` hoch: in „Payload-Verwaltung“ mit „Payload hochladen“ (englisch „Upload ELF Payload“). Wähle die Datei auf deinem Rechner oder Handy.
+2. Lade `ps5-mvfg-v0.10.elf` hoch: in „Payload-Verwaltung“ (englisch „Get Payloads“) mit „Payload hochladen“ (englisch „Upload ELF Payload“). Wähle die Datei auf deinem Rechner oder Handy.
+3. Lade genauso `gta6-free-radio-fm.elf` hoch.
 4. Öffne den Tab „Autoload“ und dort „Gruppen“.
 5. Gib einen Namen ein, etwa „GTA VI Radio“, und klicke „Gruppe anlegen“.
-6. Füge mit „Payload hinzufügen …“ zuerst ps5-mvfg hinzu, dann `gta6-free-radio-fm.elf`.
+6. Füge mit „Payload hinzufügen …“ zuerst `ps5-mvfg-v0.10.elf` hinzu, dann `gta6-free-radio-fm.elf`.
 7. Schalte „Beim Start laden“ ein, wenn die Gruppe bei jedem Start von Payload Manager NG laufen soll. Sonst startest du sie mit „Jetzt laden“.
 8. Starte GTA VI innerhalb von etwa zwei Minuten nach ps5-mvfg.
 
@@ -242,24 +248,24 @@ Zwei weitere Dateien sind für die Entwicklung gedacht: `gta6-free-radio-fm-play
 
 Der ursprüngliche [PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-manager) kennt eine Autoload-Liste, aber keine Gruppen.
 
-1. Lege `gta6-free-radio-fm.elf` auf ein USB-Laufwerk.
-2. Importiere die Datei im Payload Manager vom USB-Laufwerk auf die PS5 („Import Payloads“).
-3. Öffne den Tab „Autoload“. Trage zuerst ps5-mvfg ein, dann `gta6-free-radio-fm.elf`.
+1. Lege `ps5-mvfg-v0.10.elf` und `gta6-free-radio-fm.elf` auf ein USB-Laufwerk.
+2. Importiere beide Dateien im Payload Manager vom USB-Laufwerk auf die PS5 („Import Payloads“).
+3. Öffne den Tab „Autoload“. Trage zuerst `ps5-mvfg-v0.10.elf` ein, dann `gta6-free-radio-fm.elf`.
 4. Braucht ps5-mvfg Zeit zum Starten, setze mit „Add Delay“ eine Pause zwischen beide Einträge.
 5. Starte den Payload Manager neu oder die PS5. Die Liste läuft bei jedem Start des Payload Managers.
 6. Starte GTA VI innerhalb von etwa zwei Minuten nach ps5-mvfg.
 
 ### Von Hand
 
-1. Starte ps5-mvfg.
-2. Sende `gta6-free-radio-fm.elf` an den ELF-Loader auf Port 9021, zum Beispiel mit `nc`:
+1. Sende `ps5-mvfg-v0.10.elf` an den ELF-Loader auf Port 9021, dann `gta6-free-radio-fm.elf`, zum Beispiel mit `nc`:
 
    ```sh
+   nc -q 0 192.168.1.50 9021 < ps5-mvfg-v0.10.elf
    nc -q 0 192.168.1.50 9021 < gta6-free-radio-fm.elf
    ```
 
    Ersetze `192.168.1.50` durch die IP-Adresse deiner PS5. Manche Ausgaben von `nc` kennen `-N` statt `-q 0`. Ein anderes Werkzeug zum Senden von Payloads geht genauso.
-3. Starte GTA VI innerhalb von etwa zwei Minuten nach ps5-mvfg.
+2. Starte GTA VI innerhalb von etwa zwei Minuten nach ps5-mvfg.
 
 ### Erster Start
 
@@ -543,7 +549,11 @@ Die Logs liest du am einfachsten auf der Webseite im Abschnitt „Protokolle“.
 
 ## Selbst bauen
 
-Du brauchst das [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) mit libcurl und mbedTLS in seinem Ordner `target/lib`. Am einfachsten ist ein Docker-Image mit diesem SDK. `PS5_PAYLOAD_SDK` zeigt auf den Ordner des SDK. Wie die Release-Dateien gebaut werden, steht in `.github/workflows/release.yml`.
+Du brauchst das [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) mit libcurl und mbedTLS in seinem Ordner `target/lib`. Am einfachsten ist ein Docker-Image mit diesem SDK. `PS5_PAYLOAD_SDK` zeigt auf den Ordner des SDK. Wie die Release-Dateien gebaut werden, steht in `.github/workflows/release.yml`, der Ablauf eines Releases in `docs/RELEASE.md`.
+
+```sh
+git clone https://github.com/corgan2222/PS5-GTAVI-Free-Radio-FM.git
+```
 
 | Befehl | Was er tut | Braucht |
 |---|---|---|
@@ -565,7 +575,7 @@ Das Senderrad ist ein Bild des Spiels und lässt sich nicht nachbauen: `docs/img
 ## Mitwirkende und Dank
 
 - [mastersword64](https://github.com/mastersword64) für [GTA6-FM](https://github.com/mastersword64/GTA6-FM), den Ausgangspunkt dieser Codebasis.
-- [Swordpdf](https://github.com/Swordpdf) für [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) und den Speicherblock, den es mit dem Radio teilt.
+- [Swordpdf](https://github.com/Swordpdf) für [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) und den Speicherblock, den es mit dem Radio teilt. Jedes Release enthält einen Build von ps5-mvfg V0.10 aus dessen Repository.
 - John Törnblom für das [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk).
 - ZiZc3 für [VI-Patch](https://github.com/ZiZc3/VI-Patch). Dessen Radio-Arbeit hat den Weg zum Sender im Senderrad gezeigt.
 - [radio-browser.info](https://www.radio-browser.info/) für das freie Senderverzeichnis.
