@@ -18,6 +18,8 @@ Einfache Einrichtung ohne Textfiles mit eigener Konfigurations Webseite und Inga
   <a href="https://github.com/corgan2222/ps5-payload-manager">Payload Manager NG</a>
 </p>
 
+English: [README.md](README.md)
+
 <p align="center">
   <img src="docs/img/menu-strip.png" width="100%" alt="Vier Ansichten des Menüs im Spiel: SoundCloud, Sender, Musik nach Album, Einstellungen">
 </p>
