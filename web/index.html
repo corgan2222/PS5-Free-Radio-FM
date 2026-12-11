@@ -153,6 +153,7 @@
   @media (max-width: 520px) { .kgroup { grid-template-columns: 1fr; } }
   .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
   .tabs button { flex: 1; font-size: 17px; padding: 11px 16px; }
+  @media (max-width: 520px) { .tabs { gap: 6px; } .tabs button { flex: 1 1 auto; min-width: 0; padding: 10px 4px; font-size: 14px; } }   /* four tabs fit a phone */
   .tabs button[aria-selected=true] { background: var(--pink); border-color: var(--pink); color: var(--night); }
   [hidden] { display: none !important; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
@@ -4284,19 +4285,34 @@ function applyLang() {
 var state = { now: "", paused: false, vol: 35, folder: -1, pos: -1, elapsed: 0, dur: 0, foot: "pause", notify: true, fvol: 40, stations: [], profiles: [], tracks: 0 };
 var tracks = [], dates = [], scparts = [], tracksFor = -1;   /* scparts: per track [artist, title, source] */
 var demo = false;
+/* The preview (demo) without a PS5: real stations, the tracks of a public SoundCloud playlist and free albums, each
+   with its picture from the folder demo/ beside the page (only the copy on a static host has it). */
+var SAMPLE_PL = "https://soundcloud.com/jedentageinset/sets/fusion-festival-2026";
+/* The station directory: name, country, kbit/s, genre, address, picture. The first twelve are in the list. */
+var SAMPLE_FOUND = [
+  ["Bassdrive", "US", 128, "drum and bass", "http://bassdrive.radioca.st:8702/", "st-bassdrive"],
+  ["Radio Paradise Main Mix (EU) 320k AAC", "US", 320, "eclectic", "http://stream-uk1.radioparadise.com/aac-320", "st-radio-paradise-main-mix"],
+  ["SomaFM Groove Salad (128k MP3)", "US", 128, "ambient", "https://ice4.somafm.com/groovesalad-128-mp3", "st-somafm-groove-salad"],
+  ["SomaFM DEF CON Radio (128k AAC)", "US", 128, "ambient", "https://ice5.somafm.com/defcon-128-aac", "st-somafm-def-con-radio"],
+  ["FluxFM", "DE", 320, "alternative", "http://streams.fluxfm.de/live/mp3-320/audio/", "st-fluxfm"],
+  ["NTS Radio 1", "GB", 128, "community radio", "http://stream-relay-geo.ntslive.net/stream", "st-nts-radio-1"],
+  ["ByteFM (192k)", "DE", 192, "indie", "https://bytefm.cast.addradio.de/bytefm/main/high/stream", "st-bytefm"],
+  ["Radio Swiss Jazz", "CH", 96, "jazz", "http://stream.srg-ssr.ch/m/rsj/aacp_32", "st-radio-swiss-jazz"],
+  ["80s80s Radio", "DE", 192, "80s", "http://regiocast.streamabc.net/regc-80s80smweb2517500-mp3-192-1672667", "st-80s80s-radio"],
+  ["FLUX FM ChillHop – Chill Beats and LoFi HipHop", "DE", 320, "chillout", "http://streams.fluxfm.de/Chillhop/mp3-320", "st-flux-fm-chillhop-chill-b"],
+  ["BBC Radio 1Xtra (128k)", "GB", 128, "hip hop", "http://as-hls-ww-live.akamaized.net/pool_92079267/live/ww/bbc_1xtra/bbc_1xtra.isml/bbc_1xtra-audio%3d128000.norewind.m3u8", "st-bbc-radio-1xtra"],
+  ["WWSU", "US", 128, "college", "https://server.wwsu1069.org/stream/", "st-wwsu"],
+  ["Ibiza Global Radio", "ES", 128, "dance", "http://ibizaglobalradio.streaming-pro.com:8024/listen.pls", "st-ibiza-global-radio"],
+  ["Radio FG 98.2", "FR", 128, "house", "http://radiofg.impek.com/fg", "st-radio-fg-98-2"],
+  ["UK Bass Radio", "GB", 128, "breakbeat hardcore", "https://www.ukbassradio.com/stream", "st-uk-bass-radio"]];
+function samplePic(f) { return "demo/" + f + ".jpg"; }
 var SAMPLE = {
   version: "",
-  now: "Neon Ferry - Pier 9", paused: false, vol: 35, audible: true, tracks: 600, folder: 0, pos: 2, elapsed: 95, dur: 262,
-  shuffle: true, fvol: 40, foot: "pause", notify: true, music: 5, mtracks: 14, mlocal: [3, 2],
-  stations: [
-    { name: "Harbour FM", genre: "Info", url: "https://stream.example.org/harbour/128.mp3" },
-    { name: "Neon Drive Radio", genre: "Synth", url: "https://radio.example.net/neon.mp3" },
-    { name: "Deep Tunnel DnB", genre: "DnB", url: "http://dnb.example.com:8000/stream" },
-    { name: "Coffeehouse Jazz", genre: "Jazz", url: "https://jazz.example.org/live.mp3" }
-  ],
-  profiles: ["https://soundcloud.com/example", "https://soundcloud.com/example/sets/harbour-sessions"],
-  sources: [{ url: "https://soundcloud.com/example", name: "Late Night Archive", n: 4, why: "" },
-    { url: "https://soundcloud.com/example/sets/harbour-sessions", name: "Harbour Sessions", n: 3, why: "" }]
+  now: "Hidden Empire @ Sonnendeck - Fusion Festival 2026", paused: false, vol: 35, audible: true, tracks: 14, folder: 0, pos: 4,
+  elapsed: 2730, dur: 7260, shuffle: true, fvol: 40, foot: "pause", notify: true, music: 13, mtracks: 19, mlocal: [3, 3],
+  stations: SAMPLE_FOUND.slice(0, 12).map(function (s) { return { name: s[0], genre: s[3], url: s[4], icon: samplePic(s[5]) }; }),
+  profiles: [SAMPLE_PL],
+  sources: [{ url: SAMPLE_PL, name: "Fusion Festival 2026", n: 14, why: "" }]
 };
 function $(id) { return document.getElementById(id); }
 function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -4317,67 +4333,79 @@ function clock(s) {
   var h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60;
   return (h ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (x < 10 ? "0" : "") + x;
 }
-var SAMPLE_TRACKS = ["Low Tide Club - Harbour Lights (Live Set)", "Mira Sol - Night Bus", "Neon Ferry - Afterglow Mix #12",
-  "Kettle & Kite - Paper Planes", "The Quiet Hours - Fog Machine", "Demo Artist - First Light", "Saltwater Static - Late Train Home"];
-/* artist, title, source: as /api/scparts sends them; two sources, a profile and a playlist (SAMPLE.sources) */
-var SAMPLE_SCPARTS = [["Low Tide Club", "Harbour Lights (Live Set)", "Harbour Sessions"], ["Mira Sol", "Night Bus", "Late Night Archive"],
-  ["Neon Ferry", "Afterglow Mix #12", "Late Night Archive"], ["Kettle & Kite", "Paper Planes", "Harbour Sessions"],
-  ["The Quiet Hours", "Fog Machine", "Late Night Archive"], ["Demo Artist", "First Light", "Late Night Archive"],
-  ["Saltwater Static", "Late Train Home", "Harbour Sessions"]];
-/* name, folder, artist, album, genre, source, playlist: as /api/music sends them */
-var SAMPLE_MUSIC = [
-  ["Mira Sol - Glass Garden", "Glass Garden", "Mira Sol", "Glass Garden", "Electronic", "PS5", "Sunday Morning"],
-  ["Mira Sol - Paper Moon", "Glass Garden", "Mira Sol", "Glass Garden", "Electronic", "PS5", ""],
-  ["Mira Sol - Slow Rivers", "Glass Garden", "Mira Sol", "Glass Garden", "Electronic", "PS5", "Sunday Morning"],
-  ["Neon Ferry - Afterglow", "Harbour", "Neon Ferry", "Harbour", "House", "Net", "Workout"],
-  ["Neon Ferry - Night Shift", "Harbour", "Neon Ferry", "Harbour", "House", "Net", "Workout"],
-  ["Neon Ferry - Pier 9", "Harbour", "Neon Ferry", "Harbour", "House", "Net", ""],
-  ["Neon Ferry - Tidal", "Early Works", "Neon Ferry", "Early Works", "House", "Web", ""],
-  ["The Quiet Hours - Blue Lantern", "Jazz", "The Quiet Hours", "Lanterns", "Jazz", "DLNA", "Sunday Morning"],
-  ["The Quiet Hours - Second Cup", "Jazz", "The Quiet Hours", "Lanterns", "Jazz", "DLNA", ""],
-  ["Kettle & Kite - Paper Planes", "Folk", "Kettle & Kite", "Paper Planes", "Folk", "Jellyfin", ""],
-  ["Low Tide Club - Harbour Lights", "Mixes", "Low Tide Club", "", "Techno", "Jellyfin", "Workout"],
-  ["Saltwater Static - Late Train Home", "Workout", "Saltwater Static", "", "Techno", "M3U", "Workout"],
-  ["Track 01", "USB", "", "", "", "USB", ""],
-  ["Track 02", "USB", "", "", "", "USB", ""]];
+/* The SoundCloud list: name as the sync stores it, artist, title, picture; all from one playlist (SAMPLE.sources) */
+var SAMPLE_SC = [
+  ["Horst Haller @ Fusion 2026 _ Der Floor ist Lava auf der Extravaganza", "Horst Haller", "Fusion 2026 | Der Floor ist Lava auf der Extravaganza"],
+  ["Avocado - Dave Dinger & Avocado @ Fusion Festival 2026 _ Extravaganza", "Dave Dinger & Avocado", "Fusion Festival 2026 / Extravaganza"],
+  ["Rad.Lez - __ Rad.Lez @ Fusion Festival 2026 __ Luftschloss", "Rad.Lez", "Fusion Festival 2026 // Luftschloss"],
+  ["Township Rebellion b2b Fab Massimo - Fusion Festival, Turmbühne 2026", "Township Rebellion b2b Fab Massimo", "Fusion Festival, Turmbühne 2026"],
+  ["Hidden Empire @ Sonnendeck - Fusion Festival 2026", "Hidden Empire @ Sonnendeck", "Fusion Festival 2026"],
+  ["Fabian Krooss I Fusion Festival 2026 _ Sunset @ FKK", "Fabian Krooss", "Fusion Festival 2026 | Sunset @ FKK"],
+  ["MIDAS 104 Live @ FUSION 2026  __ TANZWÜSTE __ JUNE 27", "MIDAS 104 Live", "FUSION 2026 // TANZWÜSTE // JUNE 27"],
+  ["Toni Haupt I Fusion Festival 2026 I Sonnendeck", "Toni Haupt", "Fusion Festival 2026 I Sonnendeck"],
+  ["Mila Stern - Fusion 2026 - ФУЗИОН - Tanzwüste", "Mila Stern", "Fusion 2026 - ФУЗИОН - Tanzwüste"],
+  ["LYDIA EISENBLÄTTER [OAM] - Lydia Eisenblätter live at Fusion 2026 Oaky Doaky Stage", "LYDIA EISENBLÄTTER [OAM]", "Lydia Eisenblätter live at Fusion 2026 Oaky Doaky Stage"],
+  ["Oliver Koletzki - OliverKoletzki @ Fusion Festival 2026, Sonnendeck", "Oliver Koletzki", "Fusion Festival 2026, Sonnendeck"],
+  ["NUAH @ Tanzwüste - Fusion Festival 2026", "NUAH @ Tanzwüste", "Fusion Festival 2026"],
+  ["MARIA Die RUHE (LiVE Set & LiVE Vocals ) - Opening TANZWÜSTE @ FUSION Festival 2026", "MARIA Die RUHE", "Opening TANZWÜSTE @ FUSION Festival 2026"],
+  ["madmotormiquel fusion festival 2026 - oaky d'oaky", "madmotormiquel", "Fusion Festival 2026 - oaky d'oaky"]];
+var SAMPLE_TRACKS = SAMPLE_SC.map(function (s) { return s[0]; });
+/* artist, title, source, picture: as /api/scparts sends them, and the picture */
+var SAMPLE_SCPARTS = SAMPLE_SC.map(function (s, i) { return [s[1], s[2], "Fusion Festival 2026", samplePic("sc-" + (i < 10 ? "0" : "") + i)]; });
+/* name, folder, artist, album, genre, source, playlist: as /api/music sends them, and the picture. Each kind of source
+   has an album; the playlist Late Night Mix takes titles from several of them and one only it names (M3U). */
+var SAMPLE_MUSIC = [];
+[["Kimiko Ishizaka", "The Open Goldberg Variations", "Goldberg Variations", "Classical", "PS5", "al-goldberg", ["Aria", "Variatio 1 a 1 Clav.", "Variatio 2 a 1 Clav."], [0]],
+  ["pornophonique", "8-bit lagerfeuer", "8-bit lagerfeuer", "Chiptune", "USB", "al-8bit", ["sad robot", "space invaders", "game over"], []],
+  ["ProleteR", "Curses From Past Times", "Curses From Past Times", "Hip Hop", "Net", "al-proleter", ["April Showers", "Downtown Irony", "Soul Key"], [0]],
+  ["Tryad", "Public Domain", "Public Domain", "Electronic", "Web", "al-tryad", ["The Final Rewind", "I See", "Star Guide"], []],
+  ["", "Free 20s Jazz Collection", "20s Jazz", "Jazz", "DLNA", "al-jazz20s", ["Bennie Moten - Kater St. Rag", "Bucktown 5 - Hot Mittens", "Eubie Blake - Charleston Rag"], [2]],
+  ["Kevin MacLeod", "Jazz Sampler", "Jazz Sampler", "Jazz", "Jellyfin", "jf-08", ["Night on the Docks - Sax"], [0]],
+  ["Kevin MacLeod", "Jazz Sampler", "Jazz Sampler", "Jazz", "Jellyfin", "jf-02", ["As I Figure"], []],
+  ["Nine Inch Nails", "The Slip", "The Slip", "Industrial", "Jellyfin", "jf-14", ["Discipline"], []],
+  ["Nine Inch Nails", "The Slip", "Late Night Mix", "Industrial", "M3U", "jf-11", ["999,999"], [0]]].forEach(function (a) {
+  a[6].forEach(function (title, k) {
+    var artist = a[0] || title.split(" - ")[0];
+    SAMPLE_MUSIC.push([a[0] ? a[0] + " - " + title : title, a[2], artist, a[1], a[3], a[4], a[7].indexOf(k) >= 0 ? "Late Night Mix" : "", samplePic(a[5])]);
+  });
+});
 var SAMPLE_SOURCES = [
-  { kind: "smb", label: "Music/Albums on nas.example", user: "family" },
-  { kind: "web", label: "files.example/music", user: "" },
-  { kind: "dlna", label: "Living Room Server / Music / Albums", user: "" },
-  { kind: "jellyfin", label: "jellyfin.example:8096", user: "music" }];
-var SAMPLE_PROGRESS = { running: true, source: "Living Room Server / Music / Albums", done: 2, of: 4, files: 1234, errors: [] };
-/* The preview's answers to the network browsers, so that each can be tried without a PS5 (192.0.2.x: addresses
-   reserved for documentation). Every other request gets none. */
+  { kind: "smb", label: "music on 192.168.1.50", user: "family" },
+  { kind: "web", label: "192.168.1.60:8080/music", user: "" },
+  { kind: "dlna", label: "Living Room Server / Music", user: "" },
+  { kind: "jellyfin", label: "192.168.1.20:8096", user: "music" }];
+var SAMPLE_PROGRESS = { running: true, source: "192.168.1.20:8096", done: 3, of: 4, files: 16, errors: [] };
+/* The preview's answers to the network browsers, so that each can be tried without a PS5. Every other request gets
+   none. */
 var SAMPLE_API = {
-  "/api/net/hosts": [{ name: "NAS", ip: "192.0.2.20" }, { name: "MEDIA-PC", ip: "192.0.2.31" }, { name: "", ip: "192.0.2.47" }],
-  "/api/net/shares": ["Music", "Photos", "Public"],
-  "/api/net/dirs": { files: 3, dirs: ["Albums", "Live", "Mixes", "Singles"] },
-  "/api/net/dlna_find": [{ name: "Living Room Server", control: "http://192.0.2.20:8200/ctl/ContentDir" }],
+  "/api/net/hosts": [{ name: "NAS", ip: "192.168.1.50" }, { name: "MEDIA-PC", ip: "192.168.1.60" }],
+  "/api/net/shares": ["music", "photos", "public"],
+  "/api/net/dirs": { files: 0, dirs: ["8-bit lagerfeuer", "Curses From Past Times", "Goldberg Variations", "Public Domain"] },
+  "/api/net/dlna_find": [{ name: "Living Room Server", control: "http://192.168.1.50:8200/ctl/ContentDir" }],
   "/api/net/dlna_dirs": { files: 0, dirs: [{ title: "Albums", id: "1$7" }, { title: "Artists", id: "1$6" }, { title: "Playlists", id: "1$F" }] },
-  "/api/net/jf_find": [{ name: "Jellyfin", address: "http://192.0.2.20:8096" }],
+  "/api/net/jf_find": [{ name: "Jellyfin", address: "http://192.168.1.20:8096" }],
   "/api/net/jf_qc_start": { code: "482913", secret: "" },
   /* as /api/favs sends them: kind 0 SoundCloud, 1 station, 2 music; f and n the folder and entry */
-  "/api/favs": [{ kind: 0, name: "Mira Sol", sub: "Night Bus", src: "SoundCloud", f: 0, n: 1 },
-    { kind: 1, name: "Harbour FM", sub: "Info", src: "", f: 1, n: 0 },
-    { kind: 0, name: "Kettle & Kite", sub: "Paper Planes", src: "SoundCloud", f: 0, n: 3 },
-    { kind: 2, name: "Neon Ferry - Pier 9", sub: "Harbour", src: "Net", f: 5, n: 5 }]
+  "/api/favs": [{ kind: 0, name: "Hidden Empire @ Sonnendeck", sub: "Fusion Festival 2026", src: "SoundCloud", f: 0, n: 4 },
+    { kind: 1, name: "SomaFM Groove Salad (128k MP3)", sub: "ambient", src: "", f: 3, n: 0 },
+    { kind: 2, name: "ProleteR - April Showers", sub: "Curses From Past Times", src: "Net", f: 13, n: 6 },
+    { kind: 0, name: "Mila Stern", sub: "Fusion 2026 - ФУЗИОН - Tanzwüste", src: "SoundCloud", f: 0, n: 8 },
+    { kind: 2, name: "Nine Inch Nails - Discipline", sub: "The Slip", src: "Jellyfin", f: 13, n: 17 }]
 };
-/* The station directory in the preview: name, country, kbit/s, genre (the genre picked, if any) */
-var SAMPLE_FOUND = [["Riverside Radio", "GB", 128, "pop"], ["Night Bus FM", "DE", 192, "electronic"], ["Static Lounge", "NL", 128, "chillout"],
-  ["Rooftop Radio", "US", 256, "rock"], ["Late Shift FM", "FR", 128, "house"], ["Signal Hill", "CA", 96, "news"]];
-/* The preview's logs: two short made-up ones */
+/* The preview's logs: two short ones */
 var SAMPLE_LOGS = {
-  "player.log": "1796950861 Free Radio FM player 0.66\n1796950861 favorites: 4\n1796950862 list: 6 folders, 25 entries (7 SoundCloud tracks, 14 music files)\n" +
-    "1796950863 web: page on port 9180\n1796950864 open https://***@files.example/music/Neon Ferry - Pier 9.mp3\n1796950866 playing Neon Ferry - Pier 9 (44100 Hz, 2 ch, 262 s)\n",
-  "player_2026.12.10_21_14_03.log": "1796857200 Free Radio FM player 0.66\n1796857201 open https://stream.example.org/harbour/128.mp3\n" +
+  "player.log": "1796950861 Free Radio FM player 0.80\n1796950861 favorites: 5\n1796950862 list: 14 folders, 33 entries (14 SoundCloud tracks, 19 music files)\n" +
+    "1796950863 web: page on port 9180\n1796950864 open https://api-v2.soundcloud.com/***\n" +
+    "1796950866 playing Hidden Empire @ Sonnendeck - Fusion Festival 2026 (44100 Hz, 2 ch, 7260 s)\n",
+  "player_2026.12.10_21_14_03.log": "1796857200 Free Radio FM player 0.80\n1796857201 open http://radiofg.impek.com/fg\n" +
     "1796857209 cannot open: the station does not answer\n1796857243 stopped\n"
 };
-SAMPLE_API["/api/logs"] = [{ name: "player.log", size: 412, time: 1796950866 }, { name: "player_2026.12.10_21_14_03.log", size: 203, time: 1796857243 }];
+SAMPLE_API["/api/logs"] = [{ name: "player.log", size: 431, time: 1796950866 }, { name: "player_2026.12.10_21_14_03.log", size: 193, time: 1796857243 }];
 function load() {
   return api("/api/state").then(function (s) { if (s) state = s; }).catch(function () {
     if (demo) return;
     demo = true; state = JSON.parse(JSON.stringify(SAMPLE)); tracks = SAMPLE_TRACKS; scparts = SAMPLE_SCPARTS; $("demo").hidden = false;
-    music = SAMPLE_MUSIC; state.folder = state.music; state.pos = 5; state.now = SAMPLE_MUSIC[5][0]; drawMusic();
+    music = SAMPLE_MUSIC; drawMusic();
     drawSources(SAMPLE_SOURCES); showProgress(SAMPLE_PROGRESS);
   }).then(function () {
     if (demo || tracksFor === state.tracks) return;          /* the list again only when its length changed */
@@ -4398,6 +4426,12 @@ function load() {
     if (favsFor === sig) return;
     return api("/api/favs").then(function (f) { if (f) { favs = f; favsFor = sig; drawFavs(); } }).catch(function () {});
   }).then(render);
+}
+/* A picture's address on the PS5 (/cover?n=, /cover?m=, /icon?n=), in the preview the sample's own picture. */
+function picAddr(a) {
+  if (!demo) return a;
+  var m = /^\/(cover|icon)\?([nm])=(\d+)$/.exec(a) || [], i = +m[3];
+  return (m[1] === "icon" ? (state.stations[i] || {}).icon : m[2] === "n" ? (scparts[i] || [])[3] : (music[i] || [])[7]) || "";
 }
 /* The four tabs of the library card. */
 var shownTab = null, music = [], musicFor = -1;
@@ -4437,10 +4471,8 @@ function drawFavs() {
   favs.forEach(function (x, i) {
     var li = el("li"); li.tabIndex = 0; li.setAttribute("role", "button"); li.dataset.i = i;
     var box = el("div", "artbox"), img = el("img", "art"); img.alt = ""; img.loading = "lazy";
-    if (!demo) {
-      img.src = x.kind === 1 ? "/icon?n=" + (x.f - 1) : x.kind === 2 ? "/cover?m=" + x.n : "/cover?n=" + x.n;
-      img.onerror = function () { img.removeAttribute("src"); };
-    }
+    var a = picAddr(x.kind === 1 ? "/icon?n=" + (x.f - 1) : x.kind === 2 ? "/cover?m=" + x.n : "/cover?n=" + x.n);
+    if (a) { img.src = a; img.onerror = function () { img.removeAttribute("src"); }; }
     box.appendChild(img);
     var nm = el("div", "name"); nm.appendChild(el("b", null, x.name)); nm.appendChild(el("small", "num", [x.sub, x.src].filter(Boolean).join(" · ")));
     var bars = el("span", "bars"); bars.setAttribute("aria-hidden", "true"); bars.appendChild(el("i")); bars.appendChild(el("i")); bars.appendChild(el("i"));
@@ -4490,7 +4522,8 @@ function musicGroups(kind) {                                  /* in no playlist:
 function listRow(cover, title, second) {
   var li = el("li"); li.tabIndex = 0; li.setAttribute("role", "button");
   var box = el("div", "artbox"), img = el("img", "art"); img.alt = ""; img.loading = "lazy";
-  if (!demo) { img.src = cover; img.onerror = function () { img.removeAttribute("src"); }; }
+  cover = picAddr(cover);
+  if (cover) { img.src = cover; img.onerror = function () { img.removeAttribute("src"); }; }
   box.appendChild(img);
   var nm = el("div", "name"); nm.appendChild(el("b", null, title)); nm.appendChild(el("small", "num", second));
   var bars = el("span", "bars"); bars.setAttribute("aria-hidden", "true"); bars.appendChild(el("i")); bars.appendChild(el("i")); bars.appendChild(el("i"));
@@ -4647,7 +4680,8 @@ function render() {
   $("nowsub").textContent = state.offline ? t("No internet access. If nanoDNS runs on your PS5, check its settings.") :
     (state.paused ? t("Paused") : heard ? t("Playing") : t("Waiting: get in, or open the menu on foot")) +
     (st ? " · " + st.name + " · " + t("live") : state.folder === 0 ? " · SoundCloud" : mus ? " · " + t("Music") : "");
-  var cover = $("cover"), want = demo || state.pos < 0 ? "" : state.folder === 0 ? "/cover?n=" + state.pos : mus ? "/cover?m=" + state.pos : "";
+  var cover = $("cover"), want = state.pos < 0 ? "" : state.folder === 0 ? "/cover?n=" + state.pos : mus ? "/cover?m=" + state.pos : "";
+  if (want) want = picAddr(want);
   if (cover.getAttribute("src") !== want && !(want === "" && !cover.hasAttribute("src"))) {
     if (want) { cover.onerror = function () { cover.removeAttribute("src"); }; cover.src = want; } else cover.removeAttribute("src");
   }
@@ -4770,9 +4804,9 @@ GENRES.forEach(function (g, i) {
 var find = { q: "", tag: "", country: "", offset: 0 };
 function findStations(i) {
   i = i || 0;
-  if (demo) return Promise.resolve(find.offset ? [] : SAMPLE_FOUND.map(function (s, k) {
-    return { name: s[0], countrycode: s[1], bitrate: s[2], tags: find.tag || s[3], url: "https://radio.example.com/" + k + ".mp3" };
-  }));
+  if (demo) return Promise.resolve(find.offset ? [] : SAMPLE_FOUND.filter(function (s) {
+    return (!find.q || s[0].toLowerCase().indexOf(find.q.toLowerCase()) >= 0) && (!find.tag || s[3] === find.tag) && (!find.country || s[1] === find.country);
+  }).map(function (s) { return { name: s[0], countrycode: s[1], bitrate: s[2], tags: s[3], url: s[4], favicon: samplePic(s[5]) }; }));
   var url = DIRECTORY[i] + "/json/stations/search?limit=20&offset=" + find.offset + "&hidebroken=true&codec=MP3&order=clickcount&reverse=true" +
     (find.q ? "&name=" + encodeURIComponent(find.q) : "") + (find.tag ? "&tag=" + encodeURIComponent(find.tag) : "") +
     (find.country ? "&countrycode=" + find.country : "");
@@ -4789,7 +4823,7 @@ function foundRow(st) {
   if (!name) return null;
   var genre = clean((st.tags || "").split(",")[0] || "").slice(0, 20);
   var li = el("li"), box = el("div", "artbox"), img = el("img", "art"); img.alt = ""; img.loading = "lazy";
-  var fav = /^https?:\/\//i.test(st.favicon || "");
+  var fav = /^https?:\/\//i.test(st.favicon || "") || demo && !!st.favicon;   /* the preview's logos lie beside the page */
   img.onerror = function () { img.onerror = null; fav = false; img.src = makeIcon(name, genre); };   /* no usable logo: a made one */
   img.src = fav ? st.favicon : makeIcon(name, genre);
   box.appendChild(img);
