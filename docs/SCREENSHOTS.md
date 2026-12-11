@@ -40,3 +40,11 @@ albums, each with its own picture from `web/demo/`. The network addresses are ma
 | [now-playing-small.png](img/now-playing-small.png) | The small now-playing card |
 | [now-playing-station.png](img/now-playing-station.png) | The now-playing card for a station, with its logo |
 | `wheel.png` | The station in the game's radio wheel: a photo, not made by the script |
+
+## Smaller files
+
+The tool writes the PNGs as the browser and the preview give them. Before a commit, shrink them:
+
+```sh
+docker run --rm -v "$PWD/docs/img:/img" alpine sh -c 'apk add -q --no-cache pngquant oxipng; cd /img; for f in *.png; do pngquant --quality=70-92 --speed 1 --strip --skip-if-larger --ext .png --force "$f"; done; oxipng -q -o 4 --strip safe *.png'
+```
