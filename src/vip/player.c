@@ -755,27 +755,24 @@ static int g_pad_event;                 /* PAD_* waiting for poll_cmd */
 /* Silent while the player is on foot: the game keeps a parked car's radio audible, here it stops. */
 static void put_gain(void) { float g = g_on_foot && !g_room ? 0.0f : (float)g_volume / 100.0f / 32768.0f; if (g_ring) wr(RI_STATE + 0x20, &g, 4); }
 
-/* On foot our station is heard while the game plays it for a radio nearby. With "pause when getting out" the radio
-   of the car just left is the exception: a sound on our station that appears when the player gets out (and for
-   three seconds after) is the car's, until it ends. A room's radio that played before the drive keeps its sound
-   and stays a room's. Four times a second, in the vehicle too. */
+/* On foot our station is heard while the game plays it for a radio nearby. With "keep playing" that is all. With
+   "pause when getting out" the music waits until a radio starts our station while the player is on foot: switching
+   a room's radio on, or walking up to one. What already played when the player got out (the car's radio, for a
+   few seconds more) does not start it. It ends when no radio plays our station any more, or in a vehicle. The
+   game's sounds cannot be told apart by their addresses (it uses them again), so only their number counts.
+   Four times a second, in the vehicle too. */
 static void room_tick(double t, int got_out) {
     static double out_at = -100;
-    static uint64_t car[2], known[2];               /* known: the sounds on our station at the last look */
-    static int said = -1;
+    static int was = -1, started;
     uint64_t on[2] = { 0, 0 };
     if (got_out) out_at = t;
-    int n = game_room(on), room = 0;
+    int n = game_room(on);
     if (n < 0) return;                              /* unreadable just now: keep what was */
-    for (int j = 0; j < 2; j++)                     /* a car's sound that ended is forgotten */
-        if (car[j] && car[j] != on[0] && car[j] != on[1]) car[j] = 0;
-    if (g_on_foot && t - out_at < 3.0)
-        for (int i = 0; i < n; i++)
-            if (on[i] != known[0] && on[i] != known[1] && on[i] != car[0] && on[i] != car[1]) car[car[0] ? 1 : 0] = on[i];
-    if (!g_foot_pause) car[0] = car[1] = 0;         /* "keep playing": the car's radio goes on like a room's */
-    known[0] = on[0]; known[1] = on[1];
-    for (int i = 0; g_on_foot && i < n; i++) room |= on[i] != car[0] && on[i] != car[1];
-    if (n != said) { said = n; L("game: %d radios nearby on our station%s", n, n && g_on_foot && !room ? ", the car's" : ""); }
+    if (!g_on_foot || !n) started = 0;
+    else if (n > was && t - out_at >= 3.0) started = 1;
+    int room = g_on_foot && n && (started || !g_foot_pause);
+    if (n != was) L("game: %d radios nearby on our station", n);
+    was = n;
     if (room != g_room) {
         g_room = room;
         L("game: %s", room ? "a radio nearby plays our station" : "no radio nearby plays our station");
