@@ -61,7 +61,7 @@ Die Musik kommt von SoundCloud, aus dem Internetradio, als MP3 von der PS5 oder 
 </tr>
 <tr>
 <td width="50%" valign="top"><b>Webseite</b>
-<ul><li>Läuft auf der PS5 unter <code>http://&lt;PS5-IP&gt;:9180</code></li><li>Jetzt läuft, SoundCloud, Internetradio, Musik, Favoriten und Protokolle</li><li>20 Sprachen, auch auf dem Telefon</li></ul>
+<ul><li>Läuft auf der PS5 unter <code>http://&lt;PS5-IP&gt;:9180</code></li><li>Jetzt läuft, SoundCloud, Internetradio, Musik, Favoriten und Protokolle</li><li>Ein eigenes Bild für jeden Sender, Titel, jedes Album oder jeden Ordner</li><li>20 Sprachen, auch auf dem Telefon</li></ul>
 <a href="docs/HANDBUCH_DE.md#webseite">Mehr im Handbuch</a></td>
 <td width="50%" valign="top"><img src="docs/img/web-top.png" width="100%" alt="Die Webseite: Kopf und Jetzt läuft"></td>
 </tr>

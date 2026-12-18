@@ -61,7 +61,7 @@ The music comes from SoundCloud, internet radio, MP3 files on the PS5 or a USB d
 </tr>
 <tr>
 <td width="50%" valign="top"><b>Web page</b>
-<ul><li>Runs on the PS5 at <code>http://&lt;PS5-IP&gt;:9180</code></li><li>On air, SoundCloud, Internet radio, Music, Favorites and Logs</li><li>20 languages, on a phone too</li></ul>
+<ul><li>Runs on the PS5 at <code>http://&lt;PS5-IP&gt;:9180</code></li><li>On air, SoundCloud, Internet radio, Music, Favorites and Logs</li><li>Your own picture for any station, title, album or folder</li><li>20 languages, on a phone too</li></ul>
 <a href="docs/MANUAL.md#web-page">More in the manual</a></td>
 <td width="50%" valign="top"><img src="docs/img/web-top.png" width="100%" alt="The web page: header and On air"></td>
 </tr>

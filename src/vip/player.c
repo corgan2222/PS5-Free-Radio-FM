@@ -794,8 +794,10 @@ static void file_name(char *out, size_t cap, const char *name) {
     for (char *s = out; *s; s++)
         if (*s == '/' || *s == '\\' || *s == ':' || *s == '*' || *s == '?' || *s == '"' || *s == '<' || *s == '>' || *s == '|') *s = '_';
 }
+static char g_pic_entry[256];                       /* whose picture g_pic is: "pic" from the web page loads it again */
 static void set_pic(const char *entry) {
     char path[400], name[256];
+    if (entry != g_pic_entry) snprintf(g_pic_entry, sizeof g_pic_entry, "%s", entry);
     file_name(name, sizeof name, entry);
     snprintf(path, sizeof path, g_fcur == g_music ? DATA "/mcovers/%s.jpg" : !is_live(g_fcur) ? DATA "/covers/%s.jpg" : DATA "/icons/%s.jpg", name);
     int ok = pic_load(path, g_pic);
@@ -1008,6 +1010,7 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     if (!strncmp(c, "pause", 5)) { g_paused = 1; L("ctl: pause"); return C_NONE; }
     if (!strncmp(c, "resume", 6)) { g_paused = 0; L("ctl: resume"); return C_NONE; }
     if (!strncmp(c, "rescan", 6)) return C_RELOAD;
+    if (!strcmp(c, "pic")) { if (g_pic_entry[0]) set_pic(g_pic_entry); return C_NONE; }   /* the web page stored a picture */
     if (!strncmp(c, "foot ", 5)) { g_foot_pause = !strncmp(c + 5, "pause", 5); opts_save(); L("ctl: %s", c); return C_NONE; }
     if (!strncmp(c, "notify ", 7)) { g_notify = !strncmp(c + 7, "on", 2); opts_save(); L("ctl: %s", c); return C_NONE; }
     if (!strncmp(c, "shuffle ", 8)) { g_shuffle = !strncmp(c + 8, "on", 2); opts_save(); L("ctl: %s", c); return C_NONE; }
@@ -1411,36 +1414,39 @@ static int play(const char *entry, int live) {
     return cmd;                                   /* C_NONE: it ended by itself */
 }
 
-/* For the web page: a station's picture from an address into <data>/icons/<name>.png or .jpg (what the menu and the
-   wheel show for it). Only PNG and JPEG, at most 600 KB. Returns 0 when it is stored. */
-static int fetch_icon(const char *station, const char *url) {
+/* For the web page: a picture from an address into <data>/icons/<name> (a station's, music 0) or <data>/mcovers/<name>
+   (a music entry's, music 1), what the menu and the wheel show for it. Only PNG and JPEG, at most 600 KB; pic_store
+   makes a large one smaller and removes the file of the other ending. Returns 0 when it is stored. */
+static int fetch_pic(int music, const char *entry, const char *url) {
     enum { ICON_MAX = 600 * 1024 };
     size_t len = 0;
     void *keep = NULL;
-    char path[400], name[160], *buf;
-    if (!station[0] || strlen(station) > 120 || station[0] == '.') return -1;
-    file_name(name, sizeof name, station);
+    char base[400], name[160], *buf;
+    if (!entry[0] || strlen(entry) > 120 || entry[0] == '.') return -1;
+    file_name(name, sizeof name, entry);
     if (strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) return -1;
     if (!(buf = malloc(ICON_MAX))) return -1;       /* one per call: the web thread and the directory call this */
     long st = http_fetch(&keep, url, buf, ICON_MAX, &len);
     http_keep_close(&keep);
     const unsigned char *b = (const unsigned char *)buf;
     int png = len > 8 && !memcmp(b, "\x89PNG", 4), jpg = len > 3 && b[0] == 0xFF && b[1] == 0xD8, rc = -1;
-    FILE *f = NULL;
-    if (st != 200 || (!png && !jpg)) L("icon for %s: not stored (status %ld, %zu bytes, %s)", name, st, len, png || jpg ? "ok" : "neither PNG nor JPEG");
+    if (st != 200 || (!png && !jpg)) L("picture for %s: not stored (status %ld, %zu bytes, %s)", name, st, len, png || jpg ? "ok" : "neither PNG nor JPEG");
     else {
-        snprintf(path, sizeof path, DATA "/icons/%s.%s", name, png ? "png" : "jpg");
-        if ((f = fopen(path, "wb"))) {
-            size_t w = fwrite(buf, 1, len, f);
-            fclose(f);
+        snprintf(base, sizeof base, DATA "/%s/%s", music ? "mcovers" : "icons", name);
+        if (pic_store(base, b, len)) {
+            char path[420];
+            snprintf(path, sizeof path, "%s.jpg", base);
+            chmod(path, 0644);                      /* the system UI reads it for its messages; one of the two is there */
+            snprintf(path, sizeof path, "%s.png", base);
             chmod(path, 0644);
-            L("icon for %s: %zu bytes stored", name, w);
-            rc = w == len ? 0 : -1;
-        }
+            L("picture for %s: %zu bytes stored", name, len);
+            rc = 0;
+        } else L("picture for %s: not stored (not readable or too large)", name);
     }
     free(buf);
     return rc;
 }
+static int fetch_icon(const char *station, const char *url) { return fetch_pic(0, station, url); }
 
 /* For the web page: does this address play? Opens it beside what is playing and closes it again. */
 static int check_station(const char *url, char *why, size_t cap) {
@@ -1626,7 +1632,7 @@ int main(void) {
     }
     { pthread_t t; if (!pthread_create(&t, NULL, sync_thread, NULL)) pthread_detach(t); }
     web_check_station = check_station;
-    web_fetch_icon = fetch_icon;
+    web_fetch_icon = fetch_pic;
     web_net = net_op;
     web_log = L;
     if (web_start(DATA, 9180)) L("web: could not start"); else L("web: page on port 9180");

@@ -143,6 +143,7 @@ The web page runs on the PS5 at `http://<PS5-IP>:9180` and is built into the pay
 - Internet radio: your stations, stations from the directory, a preview in the browser with ▶ and your own addresses. The PS5 checks a new station before it is saved.
 - Music: your music in all views, the sources and "Add a source" for network share, web folder, Jellyfin and DLNA.
 - Favorites: a tab of its own and a star on every row.
+- Own pictures: the pencil over a station's picture or a music title's picture opens a window for a picture of your own. Choose or drop a file, or give an address. The page cuts any picture square to 256 × 256 pixels. A music title's picture can go to its whole album or folder. "Use the initials" gives a station its drawn picture back, "Use its own picture" gives a title the picture of its file or server back the next time its source is read.
 - Logs: read, download and copy the logs.
 - Controls on the PS5: an overview of the buttons.
 
@@ -326,6 +327,7 @@ L1 + R1 + touchpad opens the menu of ps5-mvfg, not the radio's.
 | Radio volume, Volume on foot | The two volumes |
 | When you get out | "Pause the set" or "Keep it running"; the same setting as "Pause" and "Keep playing" in the menu |
 | Star on a row | Favorite on or off |
+| Pencil over a picture | A picture of your own for the station, the title, its album or its folder |
 | "Sync now" | Read the SoundCloud sources again; this takes a minute or two |
 | "Look for new files" | Read the music sources again |
 | ▶ in the directory | Listen to the station in the browser, not on the PS5 |
@@ -349,7 +351,7 @@ Everything is under `/data/gta6-free-radio-fm/`.
 | `music.list` | The music library as the web page reads it |
 | `network.txt` | Your network sources with user and password, or the Jellyfin token |
 | `network.list`, `mcovers/`, `tags.cache` | The result of the last read of the network sources: addresses, pictures, tags |
-| `icons/` | The pictures of your stations |
+| `icons/` | The pictures of your stations; your own pictures of music titles are in `mcovers/` |
 | `dircache/` | Answers and logos of the station directory, `preload.time` for the daily preload |
 | `player.log`, `menu.log` | The logs of the current start |
 | `logs/` | The logs of the last ten starts, for player and menu |
@@ -492,8 +494,8 @@ The web page has no sign-in. Anyone in the same network who reaches port 9180 ca
 - read everything the page shows: what plays, the stations, the SoundCloud sources, the music library, the sources without their passwords and the logs,
 - replace stations and SoundCloud sources,
 - add and remove network sources and have them read again,
-- save pictures for stations,
-- make the PS5 fetch addresses, including addresses in the home network: a new station is tried, a station picture fetched, a web folder read, a share, a Jellyfin or DLNA server asked,
+- save pictures for stations and music titles,
+- make the PS5 fetch addresses, including addresses in the home network: a new station is tried, a picture fetched, a web folder read, a share, a Jellyfin or DLNA server asked,
 - control playback: play, pause, skip, volume, settings.
 
 SMB users and passwords and the Jellyfin token are stored in plain text on the PS5: in `network.txt`, and the token also in the stream addresses in `network.list`. Anything with file access to the PS5 can read them, such as an FTP payload. For the same reason, someone with file access can put their own `web/index.html` there.
