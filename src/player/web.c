@@ -32,6 +32,9 @@
 //                         JPEG in base64 (at most 48 KB): the own picture of each; nothing after the newline removes
 //                         it (a music entry gets its own back with the next read). The player then shows it at once.
 //   POST /api/picurl      the same with an address instead of the picture: the PS5 fetches it; 422 when it could not
+//   GET  /api/gtaradio?u=list | logo/<file>  the playlist of gtaradio.net or one of its station logos, fetched by the
+//                         PS5 (the site sends no CORS header, so the page cannot read either itself); only these two
+//                         addresses, 400 for anything else, 502 when the fetch fails
 //   POST /api/soundcloud  body = soundcloud.txt, one profile address per line
 //   POST /api/sync        lists the SoundCloud profiles again (in the background)
 //   POST /api/cmd         body = one control command (next, prev, pause, resume, vol N, cat N, goto F N [K name],
@@ -71,6 +74,15 @@ static char g_dir[128];
 int (*web_check_station)(const char *url, char *why, size_t cap);
 int (*web_fetch_icon)(int music, const char *name, const char *url);
 int (*web_net)(const char *op, char *body, char *out, size_t cap);
+long (*web_http)(const char *url, char *out, size_t cap, size_t *len);
+#define GTA_MAX (600 * 1024)           /* a logo of gtaradio.net or its playlist */
+
+/* A logo's file name as gtaradio.net names them: letters, digits, '.', '_', '-', a picture ending, no "..". */
+int web_gta_file_ok(const char *f) {
+    size_t n = strlen(f);
+    if (!n || n > 100 || strstr(f, "..") || strspn(f, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != n) return 0;
+    return (n > 5 && !strcmp(f + n - 5, ".webp")) || (n > 4 && (!strcmp(f + n - 4, ".png") || !strcmp(f + n - 4, ".jpg")));
+}
 pthread_mutex_t web_stations_mx = PTHREAD_MUTEX_INITIALIZER;
 void (*web_log)(const char *fmt, ...);
 
@@ -671,6 +683,16 @@ static void serve(int c) {
         snprintf(name, sizeof name, "%.*s", (int)strcspn(path + 14, "&"), path + 14);
         if (log_path(name, p, sizeof p)) send_log(c, p, name, strstr(path, "&download=1") != NULL);
         else reply(c, "404 Not Found", "text/plain", "no such log", 11);
+    } else if (!post && !strncmp(path, "/api/gtaradio?u=", 16)) {
+        const char *u = path + 16;
+        char url[200] = "";
+        size_t n = 0;
+        int list = !strcmp(u, "list");
+        if (list) snprintf(url, sizeof url, "https://gtaradio.net/streaming");
+        else if (!strncmp(u, "logo/", 5) && web_gta_file_ok(u + 5)) snprintf(url, sizeof url, "https://gtaradio.net/build/games/assets/%s", u + 5);
+        if (!url[0]) reply(c, "400 Bad Request", "text/plain", "not a gtaradio.net address", 26);
+        else if (!web_http || web_http(url, out, GTA_MAX, &n) != 200) reply(c, "502 Bad Gateway", "text/plain", "gtaradio.net did not answer", 27);
+        else reply(c, "200 OK", list ? "audio/x-mpegurl; charset=utf-8" : strstr(u, ".webp") ? "image/webp" : strstr(u, ".png") ? "image/png" : "image/jpeg", out, n);
     } else if (!post && !strcmp(path, "/api/favs")) {
         reply(c, "200 OK", "application/json", out, web_favs_json(out, sizeof out, ctl));
     } else if (!post && !strcmp(path, "/api/dates")) {

@@ -10,7 +10,7 @@ const fail = (m) => errors.push(m);
 
 /* Not translated: names, addresses, the controller's buttons, and the countries (the page names them through
    Intl.DisplayNames). */
-const KEEP = new Set(["Free Radio", "FM", "SoundCloud", "DLNA", "Jellyfin", "Quick Connect", "USB",
+const KEEP = new Set(["Free Radio", "FM", "radio-browser", "GTA Radio", "SoundCloud", "DLNA", "Jellyfin", "Quick Connect", "USB",
   "L1", "R1", "L2", "R2", "L3", "R3", "0:00", "https://soundcloud.com/your-name", "http://nas/music/",
   "/data/gta6-free-radio-fm/network.txt",
   "Germany", "Austria", "Switzerland", "United Kingdom", "United States", "Netherlands", "France", "Italy", "Spain"]);
@@ -40,9 +40,9 @@ for (const m of code.matchAll(/\bt\("((?:[^"\\]|\\.)*)"/g)) keys.add(JSON.parse(
 for (const k of Object.keys(EN_PLURAL)) if (!keys.has(k)) fail("EN_PLURAL has " + JSON.stringify(k) + ", the page does not use it");
 
 /* A sentence in the script outside t(): a literal of two or more words that starts with a capital letter. The sample
-   data of the preview and the names below are no texts of the page. */
+   data of the preview, the GTA station list and the names below are no texts of the page. */
 const CODE_KEEP = new Set(["Segoe UI", "Living Room Server / Music / Albums"]);
-const scan = code.replace(/var SAMPLE[\s\S]*?function load\(\)/, "").replace(/\/\*[\s\S]*?\*\//g, "");
+const scan = code.replace(/var SAMPLE[\s\S]*?function load\(\)/, "").replace(/var GTA_RADIO[\s\S]*?\n\];/, "").replace(/\/\*[\s\S]*?\*\//g, "");
 for (const m of scan.matchAll(/(\bt\(\s*)?"([A-Z][a-z']*(?: [^"\\]+)+)"/g)) {
   if (m[1] || CODE_KEEP.has(m[2])) continue;
   fail("English text in the script outside the table: " + JSON.stringify(m[2]));

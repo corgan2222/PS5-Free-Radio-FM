@@ -291,6 +291,7 @@ async function webShots(cdp, base) {
     await shot("web-favorites", "Favorites from every source: tracks, a station, music files", "#library");
     await js(`setTab("st")`);
     await shot("web-stations", "Internet radio: the stations in the list with their logos and genres", ["#library .tabs", "#stations"]);
+    await js(`$("rb-fold").open = true`);
     await click("#findstation button[type=submit]");
     await shot("web-station-search", "Internet radio: the station directory, most listened first, with logos and Add", ["#findstation", "#f-tags", "#found"]);
     await js(`setTab("mu")`); await pick("mv-album");

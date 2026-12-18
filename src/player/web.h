@@ -15,6 +15,10 @@ extern int (*web_fetch_icon)(int music, const char *name, const char *url);
 /* Set by the player: the network browser. One operation (hosts, shares, dirs, sources, add, del, scan) with its lines
    of input; writes JSON and returns its length, negative when the JSON is an error. */
 extern int (*web_net)(const char *op, char *body, char *out, size_t cap);
+/* Set by the player: fetches `url` into out (at most cap bytes), the length into *len. Returns the HTTP status. */
+extern long (*web_http)(const char *url, char *out, size_t cap, size_t *len);
+/* 1 for a file name a logo of gtaradio.net may have (letters, digits, '.', '_', '-', .webp, .png or .jpg, no ".."). */
+int web_gta_file_ok(const char *f);
 /* Held by everyone who writes <data>/stations.txt: the web page, the directory's add and the player's del. */
 extern pthread_mutex_t web_stations_mx;
 /* Set by the player: its log, for which page is served. */
