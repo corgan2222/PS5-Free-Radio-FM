@@ -28,6 +28,10 @@
 //                         station's picture; 422 when it could not
 //   POST /api/iconpng     body = station name, newline, a PNG in base64 (at most 48 KB): stored as that station's
 //                         picture (the page draws one where a station has none)
+//   POST /api/pic         body = "station <name>" or "music <N> <N> ..." (entries of /api/music), newline, a PNG or
+//                         JPEG in base64 (at most 48 KB): the own picture of each; nothing after the newline removes
+//                         it (a music entry gets its own back with the next read). The player then shows it at once.
+//   POST /api/picurl      the same with an address instead of the picture: the PS5 fetches it; 422 when it could not
 //   POST /api/soundcloud  body = soundcloud.txt, one profile address per line
 //   POST /api/sync        lists the SoundCloud profiles again (in the background)
 //   POST /api/cmd         body = one control command (next, prev, pause, resume, vol N, cat N, goto F N [K name],
@@ -63,7 +67,7 @@
 
 static char g_dir[128];
 int (*web_check_station)(const char *url, char *why, size_t cap);
-int (*web_fetch_icon)(const char *name, const char *url);
+int (*web_fetch_icon)(int music, const char *name, const char *url);
 int (*web_net)(const char *op, char *body, char *out, size_t cap);
 pthread_mutex_t web_stations_mx = PTHREAD_MUTEX_INITIALIZER;
 void (*web_log)(const char *fmt, ...);
@@ -448,6 +452,103 @@ static int unbase64(const char *in, unsigned char *out, size_t cap) {
     return (int)n;
 }
 
+/* A name as a file name: the signs a path cannot hold become _ (the player and the menu do the same). */
+static void safe_name(char *s) {
+    for (; *s; s++)
+        if (strchr("/\\:*?\"<>|", *s)) *s = '_';
+}
+
+/* ---------------- own pictures: <dir>/icons/<station>, <dir>/mcovers/<music entry> ---------------- */
+enum { PIC_MAX = 49152, PIC_KEEP = 320 * 1024, PIC_ENTRIES = 8192 };
+
+/* Stores a PNG or JPEG as <dir>/<sub>/<name>.png or .jpg and removes the file of the other ending: the player looks
+   for .jpg first, an older picture would hide the new one. len 0 removes both. Returns 0 when done, -1 for data that
+   is neither PNG nor JPEG, -2 when it could not be written. */
+static int pic_put(const char *sub, const char *name, const unsigned char *d, size_t len) {
+    char p[700], other[700], nm[256];
+    int png = len > 8 && !memcmp(d, "\x89PNG", 4), jpg = len > 3 && d[0] == 0xFF && d[1] == 0xD8;
+    if (len && !png && !jpg) return -1;
+    snprintf(nm, sizeof nm, "%s", name);
+    safe_name(nm);
+    snprintf(p, sizeof p, "%s/%s", g_dir, sub);
+    mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/%s/%s.%s", g_dir, sub, nm, png ? "png" : "jpg");
+    snprintf(other, sizeof other, "%s/%s/%s.%s", g_dir, sub, nm, png ? "jpg" : "png");
+    if (!len) { remove(p); remove(other); return 0; }
+    FILE *f = fopen(p, "wb");
+    int ok = f && fwrite(d, 1, len, f) == len;
+    if (f && fclose(f)) ok = 0;
+    if (!ok) return -2;
+    chmod(p, 0644);                                  /* the system UI reads it for its messages */
+    remove(other);
+    return 0;
+}
+
+/* The picture stored as <dir>/<sub>/<name>.jpg or .png into buf. Returns its length, 0 when there is none. */
+static size_t pic_get(const char *sub, const char *name, unsigned char *buf, size_t cap) {
+    char p[700], nm[256];
+    size_t len = 0;
+    snprintf(nm, sizeof nm, "%s", name);
+    safe_name(nm);
+    for (int e = 0; e < 2 && !len; e++) {
+        snprintf(p, sizeof p, "%s/%s/%s.%s", g_dir, sub, nm, e ? "png" : "jpg");
+        FILE *f = fopen(p, "rb");
+        if (f) { len = fread(buf, 1, cap, f); fclose(f); }
+    }
+    return len;
+}
+
+/* The entries a picture is for: "station <name>", or "music <N> <N> ..." (lines of music.list, the player's order).
+   Calls put once per entry, music.list read once. Returns the number of entries put refused, -1 when the line names
+   none. */
+static int pic_each(char *target, int (*put)(const char *sub, const char *name, void *arg), void *arg) {
+    if (!strncmp(target, "station ", 8)) {
+        const char *name = target + 8;
+        if (!name[0] || name[0] == '.' || strlen(name) > 120) return -1;
+        return put("icons", name, arg) != 0;
+    }
+    if (strncmp(target, "music ", 6)) return -1;
+    static unsigned char want[PIC_ENTRIES / 8];
+    int any = 0, bad = 0;
+    memset(want, 0, sizeof want);
+    for (char *s = target + 6, *end; *s; s = end) {
+        long n = strtol(s, &end, 10);
+        if (end == s) { if (*s != ' ') return -1; end = s + 1; continue; }
+        if (n < 0 || n >= PIC_ENTRIES) return -1;
+        want[n / 8] |= (unsigned char)(1u << (n % 8));
+        any = 1;
+    }
+    if (!any) return -1;
+    char p[256], line[1024];
+    snprintf(p, sizeof p, "%s/music.list", g_dir);
+    FILE *f = fopen(p, "r");
+    for (int i = 0; f && i < PIC_ENTRIES && fgets(line, sizeof line, f); i++) {
+        if (!(want[i / 8] & (1u << (i % 8)))) continue;
+        line[strcspn(line, "\t\r\n")] = 0;
+        if (line[0] && line[0] != '.') bad += put("mcovers", line, arg) != 0;
+    }
+    if (f) fclose(f);
+    return bad;
+}
+
+struct pic_job { const unsigned char *d; size_t len; int not_pic; const char *url; int fetched; };
+static int pic_job_put(const char *sub, const char *name, void *arg) {
+    struct pic_job *j = arg;
+    int rc = pic_put(sub, name, j->d, j->len);
+    if (rc == -1) j->not_pic = 1;
+    return rc;
+}
+/* An address: the player fetches it for the first entry, every further entry gets a copy of what it stored. */
+static int pic_job_fetch(const char *sub, const char *name, void *arg) {
+    static unsigned char keep[PIC_KEEP];
+    struct pic_job *j = arg;
+    if (j->fetched) return j->len ? pic_put(sub, name, keep, j->len) : -1;
+    j->fetched = 1;
+    if (!web_fetch_icon || web_fetch_icon(!strcmp(sub, "mcovers"), name, j->url)) return -1;
+    j->len = pic_get(sub, name, keep, sizeof keep);
+    return 0;
+}
+
 static int cmd_allowed(const char *c) {
     static const char *const ok[] = { "next", "prev", "pause", "resume", "vol ", "cat ", "goto ", "rescan", "foot ", "notify ", "fvol ",
                                       "shuffle ", "seek ", "fav ", NULL };
@@ -641,27 +742,34 @@ static void serve(int c) {
         char *url = strchr(body, '\n');
         if (url) { *url++ = 0; url[strcspn(url, "\r\n")] = 0; body[strcspn(body, "\r")] = 0; }
         if (!url || !web_fetch_icon) reply(c, "400 Bad Request", "text/plain", "name and address expected", 25);
-        else if (web_fetch_icon(body, url)) reply(c, "422 Unprocessable Content", "application/json", "{}", 2);
+        else if (web_fetch_icon(0, body, url)) reply(c, "422 Unprocessable Content", "application/json", "{}", 2);
         else reply(c, "200 OK", "application/json", "{}", 2);
     } else if (post && !strcmp(path, "/api/iconpng")) {
-        static unsigned char png[49152];
-        char *data = strchr(body, '\n'), p[700];
+        static unsigned char png[PIC_MAX];
+        char *data = strchr(body, '\n');
         int len = -1;
         if (data) { *data++ = 0; body[strcspn(body, "\r")] = 0; len = unbase64(data, png, sizeof png); }
         if (len < 8 || memcmp(png, "\x89PNG", 4) || !body[0] || body[0] == '.' || strlen(body) > 120) {
             reply(c, "400 Bad Request", "text/plain", "name and PNG expected", 21);
         } else {
-            for (char *s = body; *s; s++)                /* the name as a file name, as everywhere */
-                if (*s == '/' || *s == '\\' || *s == ':' || *s == '*' || *s == '?' || *s == '"' || *s == '<' || *s == '>' || *s == '|') *s = '_';
-            snprintf(p, sizeof p, "%s/icons", g_dir);
-            mkdir(p, 0755);
-            snprintf(p, sizeof p, "%s/icons/%s.png", g_dir, body);
-            FILE *f = fopen(p, "wb");
-            int ok = f && fwrite(png, 1, (size_t)len, f) == (size_t)len;
-            if (f) fclose(f);
-            chmod(p, 0644);                              /* the system UI reads it for its messages */
-            reply(c, ok ? "200 OK" : "500 Internal Server Error", "application/json", "{}", 2);
+            int rc = pic_put("icons", body, png, (size_t)len);
+            reply(c, rc ? "500 Internal Server Error" : "200 OK", "application/json", "{}", 2);
         }
+    } else if (post && (!strcmp(path, "/api/pic") || !strcmp(path, "/api/picurl"))) {
+        static unsigned char pic[PIC_MAX];
+        char *data = strchr(body, '\n');
+        int len = 0, bad = -1;
+        struct pic_job j = { pic, 0, 0, NULL, 0 };
+        if (data) {
+            *data++ = 0;
+            body[strcspn(body, "\r")] = 0;
+            data[strcspn(data, "\r\n")] = 0;
+            if (path[8]) { j.url = data; if (web_fetch_icon && (!strncmp(data, "http://", 7) || !strncmp(data, "https://", 8))) bad = pic_each(body, pic_job_fetch, &j); }
+            else if ((len = unbase64(data, pic, sizeof pic)) >= 0) { j.len = (size_t)len; bad = pic_each(body, pic_job_put, &j); }
+        }
+        if (bad < 0 || j.not_pic) reply(c, "400 Bad Request", "text/plain", "entries and a PNG, a JPEG or an address expected", 48);
+        else if (bad) reply(c, path[8] ? "422 Unprocessable Content" : "500 Internal Server Error", "application/json", "{}", 2);
+        else { ctl("pic", NULL, 0); reply(c, "200 OK", "application/json", "{}", 2); }
     } else if (post && !strcmp(path, "/api/soundcloud")) {
         int rc = save_lines("soundcloud.txt", body, keep_profile);
         reply(c, rc ? "500 Internal Server Error" : "200 OK", "application/json", "{}", 2);

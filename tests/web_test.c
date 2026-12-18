@@ -61,7 +61,28 @@ static int favs_stub(const char *cmd, char *reply, size_t cap) {
     return m;
 }
 static char g_icon[200];
-static int icon(const char *name, const char *url) { snprintf(g_icon, sizeof g_icon, "%s|%s", name, url); return strstr(url, "bad") ? -1 : 0; }
+static const char *g_dir;
+/* The player's fetch: remembers what it was asked; a music entry's picture it stores as a small JPEG, as pic_store would. */
+static int icon(int music, const char *name, const char *url) {
+    snprintf(g_icon, sizeof g_icon, "%d|%s|%s", music, name, url);
+    if (strstr(url, "bad")) return -1;
+    if (music) {
+        char p[512];
+        snprintf(p, sizeof p, "%s/mcovers/%s.jpg", g_dir, name);
+        FILE *f = fopen(p, "wb");
+        if (!f) return -1;
+        fputs("\xff\xd8URL", f);
+        fclose(f);
+    }
+    return 0;
+}
+/* The size of <dir>/<rel>, -1 when it is not there. */
+static long fsize(const char *rel) {
+    char p[512];
+    struct stat st;
+    snprintf(p, sizeof p, "%s/%s", g_dir, rel);
+    return stat(p, &st) ? -1 : (long)st.st_size;
+}
 static int g_checked;
 static int check(const char *url, char *why, size_t cap) {
     g_checked++;
@@ -116,6 +137,7 @@ int main(int argc, char **argv) {
     assert(argc == 2);
     signal(SIGPIPE, SIG_IGN);                      /* the server may close while a refused request is still being sent */
     const char *dir = argv[1];
+    g_dir = dir;
     int port = 19180 + (int)(getpid() % 500);
     char p[512], out[70000];
     snprintf(p, sizeof p, "%s/web", dir);
@@ -184,6 +206,10 @@ int main(int argc, char **argv) {
     assert(http(port, "GET", "/icon?n=0", "", out, sizeof out) == 200 && strstr(out, "image/png") && strstr(out, "PNG\r\n\x1a\nxx"));
     assert(http(port, "POST", "/api/iconpng", "DLF\naGVsbG8gd29ybGQ=", out, sizeof out) == 400);   /* not a PNG */
     assert(http(port, "POST", "/api/iconpng", "only a name", out, sizeof out) == 400);
+    /* a PNG for a station that had a JPEG: the JPEG goes, or the player would keep finding it first */
+    assert(http(port, "POST", "/api/iconpng", "Plain\niVBORw0KGgp4eA==", out, sizeof out) == 200);
+    assert(fsize("icons/Plain.jpg") == -1 && fsize("icons/Plain.png") == 10);
+    assert(http(port, "GET", "/icon?n=1", "", out, sizeof out) == 200 && strstr(out, "image/png"));
     assert(http(port, "GET", "/api/state", "", out, sizeof out) == 200);
     assert(strstr(out, "{\"version\":\"0."));
     assert(strstr(out, "\"now\":\"He said \\\"hi\\\" \\\\ there\""));           /* quotes and backslash escaped */
@@ -223,7 +249,7 @@ int main(int argc, char **argv) {
     assert(http(port, "POST", "/api/icon", "DLF\nhttps://example.org/i.png\n", out, sizeof out) == 400);   /* no fetch set */
     web_fetch_icon = icon;
     assert(http(port, "POST", "/api/icon", "DLF\r\nhttps://example.org/i.png\r\n", out, sizeof out) == 200);
-    assert(!strcmp(g_icon, "DLF|https://example.org/i.png"));
+    assert(!strcmp(g_icon, "0|DLF|https://example.org/i.png"));
     assert(http(port, "POST", "/api/icon", "DLF\nhttps://example.org/bad.png", out, sizeof out) == 422);
     assert(http(port, "POST", "/api/icon", "only a name", out, sizeof out) == 400);
     web_fetch_icon = NULL;
@@ -244,6 +270,35 @@ int main(int argc, char **argv) {
     fclose(f);
     assert(http(port, "GET", "/api/music", "", out, sizeof out) == 200);
     assert(strstr(out, "[[\"One\",\"Rock\",\"Band\",\"First \\\"LP\\\"\",\"Rock\",\"\",\"\"],[\"Old\",\"Folder\",\"\",\"\",\"\",\"\",\"\"]]"));   /* a line without the source column: "" */
+
+    /* own pictures: one picture for several music entries, the other ending removed, the player told; empty removes */
+    g_last_cmd[0] = 0;
+    assert(http(port, "POST", "/api/pic", "music 0\niVBORw0KGgp4eA==", out, sizeof out) == 200);
+    assert(fsize("mcovers/One.png") == 10);
+    assert(http(port, "POST", "/api/pic", "music 0 1\n/9j/4Hh4", out, sizeof out) == 200);
+    assert(fsize("mcovers/One.png") == -1 && fsize("mcovers/One.jpg") == 6 && fsize("mcovers/Old.jpg") == 6);
+    assert(http(port, "GET", "/cover?m=1", "", out, sizeof out) == 200 && strstr(out, "image/jpeg"));
+    usleep(100000);
+    assert(!strcmp(g_last_cmd, "pic"));
+    assert(http(port, "POST", "/api/pic", "music 1\n", out, sizeof out) == 200);
+    assert(fsize("mcovers/Old.jpg") == -1 && fsize("mcovers/One.jpg") == 6);
+    assert(http(port, "GET", "/cover?m=1", "", out, sizeof out) == 404);
+    assert(http(port, "POST", "/api/pic", "station New\n/9j/4Hh4", out, sizeof out) == 200 && fsize("icons/New.jpg") == 6);
+    assert(http(port, "POST", "/api/pic", "music 0\naGVsbG8gd29ybGQ=", out, sizeof out) == 400);   /* not a picture */
+    assert(http(port, "POST", "/api/pic", "music x\n/9j/4Hh4", out, sizeof out) == 400);
+    assert(http(port, "POST", "/api/pic", "music 99999\n/9j/4Hh4", out, sizeof out) == 400);
+    assert(http(port, "POST", "/api/pic", "radio 0\n/9j/4Hh4", out, sizeof out) == 400);
+    assert(http(port, "POST", "/api/pic", "station ..\n/9j/4Hh4", out, sizeof out) == 400);
+    assert(http(port, "POST", "/api/pic", "music 0", out, sizeof out) == 400);                  /* no picture line */
+    /* from an address: the player fetches it once, the other entries get a copy */
+    assert(http(port, "POST", "/api/picurl", "music 0 1\nhttps://example.org/a.jpg", out, sizeof out) == 400);   /* no fetch set */
+    web_fetch_icon = icon;
+    assert(http(port, "POST", "/api/picurl", "music 0 1\nhttps://example.org/a.jpg", out, sizeof out) == 200);
+    assert(!strcmp(g_icon, "1|One|https://example.org/a.jpg") && fsize("mcovers/Old.jpg") == 5);
+    assert(http(port, "POST", "/api/picurl", "station New\nhttps://example.org/s.png", out, sizeof out) == 200 && !strcmp(g_icon, "0|New|https://example.org/s.png"));
+    assert(http(port, "POST", "/api/picurl", "music 0\nhttps://example.org/bad.jpg", out, sizeof out) == 422);
+    assert(http(port, "POST", "/api/picurl", "music 0\nftp://example.org/a.jpg", out, sizeof out) == 400);
+    web_fetch_icon = NULL;
     /* the SoundCloud tracks' artist, title and source */
     snprintf(p, sizeof p, "%s/soundcloud.parts", dir);
     f = fopen(p, "w");

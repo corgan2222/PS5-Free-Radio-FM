@@ -143,6 +143,7 @@ Die Webseite läuft auf der PS5 unter `http://<PS5-IP>:9180` und ist in den Payl
 - Internetradio: deine Sender, Sender aus dem Verzeichnis, eine Probe im Browser mit ▶ und eigene Adressen. Ein neuer Sender wird auf der PS5 geprüft, bevor er gespeichert wird.
 - Musik: deine Musik in allen Ansichten, die Quellen und „Quelle hinzufügen“ für Netzwerkfreigabe, Webordner, Jellyfin und DLNA.
 - Favoriten: ein eigener Tab und ein Stern an jeder Zeile.
+- Eigene Bilder: Der Stift über dem Bild eines Senders oder eines Musiktitels öffnet ein Fenster für ein eigenes Bild. Wähle eine Datei, zieh sie hinein oder gib eine Adresse an. Die Seite schneidet jedes Bild quadratisch auf 256 × 256 Pixel zu. Das Bild eines Musiktitels kann für sein ganzes Album oder seinen Ordner gelten. „Initialen nehmen“ gibt einem Sender sein gezeichnetes Bild zurück, „Sein eigenes Bild nehmen“ gibt einem Titel das Bild seiner Datei oder seines Servers zurück, sobald seine Quelle das nächste Mal gelesen wird.
 - Protokolle: die Logs lesen, herunterladen und kopieren.
 - Steuerung auf der PS5: die Tasten im Überblick.
 
@@ -326,6 +327,7 @@ L1 + R1 + Touchpad öffnet das Menü von ps5-mvfg, nicht das des Radios.
 | Radio-Lautstärke, Lautstärke zu Fuß | Die beiden Lautstärken |
 | Beim Aussteigen | „Pausieren“ oder „Weiterlaufen lassen“; dieselbe Einstellung wie „Pause“ und „Weiterspielen“ im Menü |
 | Stern an einer Zeile | Favorit an oder aus |
+| Stift über einem Bild | Ein eigenes Bild für den Sender, den Titel, sein Album oder seinen Ordner |
 | „Jetzt abgleichen“ | SoundCloud-Quellen neu lesen; das dauert ein, zwei Minuten |
 | „Nach neuen Dateien suchen“ | Die Musikquellen neu lesen |
 | ▶ im Verzeichnis | Den Sender im Browser anhören, nicht auf der PS5 |
@@ -349,7 +351,7 @@ Alles liegt unter `/data/gta6-free-radio-fm/`.
 | `music.list` | Die Musikbibliothek, so wie die Webseite sie liest |
 | `network.txt` | Deine Netzwerkquellen mit Benutzer und Passwort, oder das Jellyfin-Token |
 | `network.list`, `mcovers/`, `tags.cache` | Das Ergebnis des letzten Lesens der Netzwerkquellen: Adressen, Bilder, Tags |
-| `icons/` | Die Bilder deiner Sender |
+| `icons/` | Die Bilder deiner Sender; eigene Bilder von Musiktiteln liegen in `mcovers/` |
 | `dircache/` | Antworten und Logos des Senderverzeichnisses, `preload.time` für das tägliche Vorladen |
 | `player.log`, `menu.log` | Die Logs des laufenden Starts |
 | `logs/` | Die Logs der letzten zehn Starts, je Player und Menü |
@@ -492,8 +494,8 @@ Die Webseite hat keine Anmeldung. Wer im selben Netzwerk Port 9180 erreicht, kan
 - alles lesen, was die Seite zeigt: was läuft, die Sender, die SoundCloud-Quellen, die Musikbibliothek, die Quellen ohne ihre Passwörter und die Logs,
 - Sender und SoundCloud-Quellen ersetzen,
 - Netzwerkquellen hinzufügen, entfernen und neu lesen lassen,
-- Bilder für Sender speichern,
-- die PS5 Adressen abrufen lassen, auch Adressen im Heimnetz: Ein neuer Sender wird ausprobiert, ein Senderbild geholt, ein Webordner gelesen, eine Freigabe, ein Jellyfin- oder DLNA-Server gefragt,
+- Bilder für Sender und Musiktitel speichern,
+- die PS5 Adressen abrufen lassen, auch Adressen im Heimnetz: Ein neuer Sender wird ausprobiert, ein Bild geholt, ein Webordner gelesen, eine Freigabe, ein Jellyfin- oder DLNA-Server gefragt,
 - die Wiedergabe steuern: abspielen, pausieren, wechseln, Lautstärke, Einstellungen.
 
 SMB-Benutzer und -Passwörter und das Jellyfin-Token liegen im Klartext auf der PS5: in `network.txt`, das Token auch in den Stream-Adressen in `network.list`. Alles mit Dateizugriff auf die PS5 kann sie lesen, etwa ein FTP-Payload. Aus demselben Grund kann jemand mit Dateizugriff eine eigene `web/index.html` ablegen.

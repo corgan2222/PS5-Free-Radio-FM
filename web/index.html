@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="darkreader-lock">
-<meta name="free-radio-version" content="0.83">   <!-- the radio's version (src/player/radio_version.h); the player serves a copy of this page on the PS5 only when it is at least as new as its built-in one -->
+<meta name="free-radio-version" content="0.84">   <!-- the radio's version (src/player/radio_version.h); the player serves a copy of this page on the PS5 only when it is at least as new as its built-in one -->
 <title>Free Radio FM</title>
 <style>
   :root {
@@ -121,6 +121,31 @@
   .art:not([src]) { display: none; }
   .no { position: absolute; right: 2px; bottom: 2px; font-size: 10px; line-height: 1.4; font-weight: 700; padding: 0 4px; border-radius: 6px; background: rgba(20, 10, 38, .82); color: var(--ink); }
   li.on .no { background: var(--sun); color: var(--night); }
+  /* the pencil over a picture: under the pointer or the focus, always on a screen without a pointer */
+  .pen { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; border-radius: inherit; background: rgba(20, 10, 38, .62);
+    color: var(--ink); font-size: 20px; opacity: 0; cursor: pointer; }
+  li:hover .pen, .cover:hover .pen, .pen:focus-visible { opacity: 1; }
+  .pen:hover:not(:disabled) { box-shadow: none; }
+  @media (hover: none) { .pen { opacity: 1; inset: auto 2px 2px auto; width: 22px; height: 22px; font-size: 12px; border-radius: 6px; } }
+  dialog.pic { width: min(460px, 94vw); color: var(--ink); background: #1d0f33; border: 1px solid rgba(255, 255, 255, .3); border-radius: 16px; padding: 18px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, .5); }
+  dialog.pic::backdrop { background: rgba(10, 4, 20, .65); }
+  dialog.pic h3 { margin: 0 0 12px; font-size: 18px; overflow-wrap: anywhere; }
+  .pd-prev { display: flex; gap: 22px; align-items: center; margin: 4px 0 14px; }
+  .pd-prev figure { margin: 0; text-align: center; font-size: 12px; color: var(--dim); }
+  .artbox.pd-big { width: 128px; height: 128px; border-radius: 14px; margin-bottom: 6px; }
+  .pd-wheel { width: 128px; height: 128px; border-radius: 50%; display: grid; place-items: end center; padding-bottom: 8px; margin-bottom: 6px;
+    background: radial-gradient(circle at 50% 22%, #3a2d4a 0 16%, transparent 17%), radial-gradient(circle at 20% 50%, #3a2d4a 0 16%, transparent 17%),
+    radial-gradient(circle at 80% 50%, #3a2d4a 0 16%, transparent 17%), radial-gradient(circle, #2b1e3c 0 54%, #120a1c 55% 100%); }
+  .pd-me { width: 50px; height: 50px; border-radius: 50%; overflow: hidden; outline: 3px solid var(--sun); background: var(--deep); }
+  .pd-drop { border: 2px dashed rgba(255, 255, 255, .35); border-radius: 12px; padding: 12px; text-align: center; color: var(--dim); font-size: 14px; }
+  .pd-drop.over { border-color: var(--sun); color: var(--ink); }
+  .pd-drop button { margin-top: 8px; }
+  .pd-or { text-align: center; color: var(--dim); font-size: 13px; margin: 8px 0; }
+  dialog.pic input[type=url] { width: 100%; }
+  dialog.pic .seg { display: flex; flex-direction: column; margin-bottom: 12px; border-radius: 14px; }
+  dialog.pic .seg label { overflow-wrap: anywhere; }
+  .pd-btns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; margin-top: 14px; }
   .num { font-size: 12px; color: var(--dim); }
   li.on .num { color: var(--sun); }
   .bars { display: none; gap: 3px; align-items: flex-end; height: 22px; flex: none; }
@@ -230,7 +255,7 @@
     <h2>On air</h2>
     <div class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
     <div class="now">
-      <div class="cover" aria-hidden="true">FM<img id="cover" alt=""></div>
+      <div class="cover"><span aria-hidden="true">FM</span><img id="cover" alt=""><button type="button" class="pen" id="coverpen" aria-label="Change picture" hidden>✎</button></div>
       <div class="nowtext">
         <div class="title" id="now">…</div>
         <div class="sub" id="nowsub"></div>
@@ -477,6 +502,21 @@ var EN_PLURAL = {
 };
 var I18N = {
 "de": {
+  "Change picture": "Bild ändern",
+  "In the radio wheel": "Im Senderrad",
+  "Choose a picture…": "Bild wählen…",
+  "Drop a picture here": "Bild hierher ziehen",
+  "or from an address": "oder von einer Adresse",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "Jedes Bild in jeder Größe: Die Seite schneidet es quadratisch zu und macht es 256 × 256 Pixel groß, bevor es an deine PS5 geht.",
+  "Save": "Speichern",
+  "Picture for {name}": "Bild für {name}",
+  "Use its own picture": "Sein eigenes Bild nehmen",
+  "Use the initials": "Initialen nehmen",
+  "This title": "Dieser Titel",
+  "Album: {name}": "Album: {name}",
+  "Folder: {name}": "Ordner: {name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "Dieses Bild lässt sich nicht lesen. Versuch es mit JPEG oder PNG.",
+  "Your PS5 could not fetch a picture from this address.": "Deine PS5 konnte von dieser Adresse kein Bild holen.",
   "Show your SoundCloud tracks by": "SoundCloud-Titel anzeigen nach",
   "Profile": "Profil",
   "Playlist": "Playlist",
@@ -675,6 +715,21 @@ var I18N = {
   "{n} playlists": { "one": "{n} Playlist", "other": "{n} Playlists" }
 },
 "es": {
+  "Change picture": "Cambiar imagen",
+  "In the radio wheel": "En la rueda de radio",
+  "Choose a picture…": "Elegir una imagen…",
+  "Drop a picture here": "Suelta una imagen aquí",
+  "or from an address": "o desde una dirección",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "Cualquier imagen de cualquier tamaño: la página la recorta cuadrada y la deja en 256 × 256 píxeles antes de enviarla a tu PS5.",
+  "Save": "Guardar",
+  "Picture for {name}": "Imagen de {name}",
+  "Use its own picture": "Usar su propia imagen",
+  "Use the initials": "Usar las iniciales",
+  "This title": "Este título",
+  "Album: {name}": "Álbum: {name}",
+  "Folder: {name}": "Carpeta: {name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "No se puede leer esta imagen. Prueba con JPEG o PNG.",
+  "Your PS5 could not fetch a picture from this address.": "Tu PS5 no pudo obtener una imagen de esta dirección.",
   "Show your SoundCloud tracks by": "Mostrar tus pistas de SoundCloud por",
   "Profile": "Perfil",
   "Playlist": "Lista de reproducción",
@@ -873,6 +928,21 @@ var I18N = {
   "{n} playlists": { "one": "{n} lista de reproducción", "many": "{n} listas de reproducción", "other": "{n} listas de reproducción" }
 },
 "fr": {
+  "Change picture": "Changer l'image",
+  "In the radio wheel": "Dans la roue radio",
+  "Choose a picture…": "Choisir une image…",
+  "Drop a picture here": "Déposez une image ici",
+  "or from an address": "ou depuis une adresse",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "N'importe quelle image, de n'importe quelle taille : la page la recadre en carré et la met à 256 × 256 pixels avant de l'envoyer à votre PS5.",
+  "Save": "Enregistrer",
+  "Picture for {name}": "Image de {name}",
+  "Use its own picture": "Utiliser sa propre image",
+  "Use the initials": "Utiliser les initiales",
+  "This title": "Ce titre",
+  "Album: {name}": "Album : {name}",
+  "Folder: {name}": "Dossier : {name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "Impossible de lire cette image. Essayez un JPEG ou un PNG.",
+  "Your PS5 could not fetch a picture from this address.": "Votre PS5 n'a pas pu récupérer d'image à cette adresse.",
   "Show your SoundCloud tracks by": "Afficher vos titres SoundCloud par",
   "Profile": "Profil",
   "Playlist": "Playlist",
@@ -1071,6 +1141,21 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlist", "many": "{n} playlists", "other": "{n} playlists" }
 },
 "it": {
+  "Change picture": "Cambia immagine",
+  "In the radio wheel": "Nella ruota radio",
+  "Choose a picture…": "Scegli un'immagine…",
+  "Drop a picture here": "Trascina qui un'immagine",
+  "or from an address": "o da un indirizzo",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "Qualsiasi immagine di qualsiasi dimensione: la pagina la ritaglia quadrata e la porta a 256 × 256 pixel prima di inviarla alla tua PS5.",
+  "Save": "Salva",
+  "Picture for {name}": "Immagine per {name}",
+  "Use its own picture": "Usa la sua immagine",
+  "Use the initials": "Usa le iniziali",
+  "This title": "Questo titolo",
+  "Album: {name}": "Album: {name}",
+  "Folder: {name}": "Cartella: {name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "Impossibile leggere questa immagine. Prova un JPEG o un PNG.",
+  "Your PS5 could not fetch a picture from this address.": "La tua PS5 non è riuscita a prendere un'immagine da questo indirizzo.",
   "Show your SoundCloud tracks by": "Mostra i tuoi brani SoundCloud per",
   "Profile": "Profilo",
   "Playlist": "Playlist",
@@ -1269,6 +1354,21 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlist", "many": "{n} playlist", "other": "{n} playlist" }
 },
 "pt": {
+  "Change picture": "Mudar imagem",
+  "In the radio wheel": "Na roda de rádio",
+  "Choose a picture…": "Escolher uma imagem…",
+  "Drop a picture here": "Solte uma imagem aqui",
+  "or from an address": "ou de um endereço",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "Qualquer imagem de qualquer tamanho: a página corta-a em quadrado e deixa-a com 256 × 256 pixels antes de a enviar para a tua PS5.",
+  "Save": "Guardar",
+  "Picture for {name}": "Imagem de {name}",
+  "Use its own picture": "Usar a imagem própria",
+  "Use the initials": "Usar as iniciais",
+  "This title": "Este título",
+  "Album: {name}": "Álbum: {name}",
+  "Folder: {name}": "Pasta: {name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "Não foi possível ler esta imagem. Experimenta um JPEG ou PNG.",
+  "Your PS5 could not fetch a picture from this address.": "A tua PS5 não conseguiu obter uma imagem deste endereço.",
   "Show your SoundCloud tracks by": "Mostrar as suas faixas do SoundCloud por",
   "Profile": "Perfil",
   "Playlist": "Lista de reprodução",
@@ -1467,6 +1567,21 @@ var I18N = {
   "{n} playlists": { "one": "{n} lista de reprodução", "many": "{n} listas de reprodução", "other": "{n} listas de reprodução" }
 },
 "nl": {
+  "Change picture": "Afbeelding wijzigen",
+  "In the radio wheel": "In het radiowiel",
+  "Choose a picture…": "Kies een afbeelding…",
+  "Drop a picture here": "Sleep hier een afbeelding heen",
+  "or from an address": "of van een adres",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "Elke afbeelding van elk formaat: de pagina snijdt haar vierkant bij en maakt haar 256 × 256 pixels voordat ze naar je PS5 gaat.",
+  "Save": "Opslaan",
+  "Picture for {name}": "Afbeelding voor {name}",
+  "Use its own picture": "Eigen afbeelding gebruiken",
+  "Use the initials": "Initialen gebruiken",
+  "This title": "Deze titel",
+  "Album: {name}": "Album: {name}",
+  "Folder: {name}": "Map: {name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "Deze afbeelding is niet te lezen. Probeer een JPEG of PNG.",
+  "Your PS5 could not fetch a picture from this address.": "Je PS5 kon geen afbeelding van dit adres ophalen.",
   "Show your SoundCloud tracks by": "Toon je SoundCloud-tracks per",
   "Profile": "Profiel",
   "Playlist": "Playlist",
@@ -1665,6 +1780,21 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlist", "other": "{n} playlists" }
 },
 "pl": {
+  "Change picture": "Zmień obraz",
+  "In the radio wheel": "W kole radia",
+  "Choose a picture…": "Wybierz obraz…",
+  "Drop a picture here": "Upuść obraz tutaj",
+  "or from an address": "lub z adresu",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "Dowolny obraz w dowolnym rozmiarze: strona przycina go do kwadratu i zmniejsza do 256 × 256 pikseli, zanim trafi do twojej PS5.",
+  "Save": "Zapisz",
+  "Picture for {name}": "Obraz dla {name}",
+  "Use its own picture": "Użyj własnego obrazu",
+  "Use the initials": "Użyj inicjałów",
+  "This title": "Ten utwór",
+  "Album: {name}": "Album: {name}",
+  "Folder: {name}": "Folder: {name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "Nie można odczytać tego obrazu. Spróbuj JPEG lub PNG.",
+  "Your PS5 could not fetch a picture from this address.": "Twoja PS5 nie mogła pobrać obrazu z tego adresu.",
   "Show your SoundCloud tracks by": "Pokaż utwory z SoundCloud według",
   "Profile": "Profil",
   "Playlist": "Playlista",
@@ -1863,6 +1993,21 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlista", "few": "{n} playlisty", "many": "{n} playlist", "other": "{n} playlist" }
 },
 "ro": {
+  "Change picture": "Schimbă imaginea",
+  "In the radio wheel": "În roata radio",
+  "Choose a picture…": "Alege o imagine…",
+  "Drop a picture here": "Trage o imagine aici",
+  "or from an address": "sau de la o adresă",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "Orice imagine, de orice mărime: pagina o taie pătrat și o face de 256 × 256 pixeli înainte să ajungă la PS5-ul tău.",
+  "Save": "Salvează",
+  "Picture for {name}": "Imagine pentru {name}",
+  "Use its own picture": "Folosește imaginea proprie",
+  "Use the initials": "Folosește inițialele",
+  "This title": "Acest titlu",
+  "Album: {name}": "Album: {name}",
+  "Folder: {name}": "Dosar: {name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "Imaginea nu poate fi citită. Încearcă un JPEG sau PNG.",
+  "Your PS5 could not fetch a picture from this address.": "PS5-ul tău nu a putut lua o imagine de la această adresă.",
   "Show your SoundCloud tracks by": "Afișează piesele SoundCloud după",
   "Profile": "Profil",
   "Playlist": "Playlist",
@@ -2061,6 +2206,21 @@ var I18N = {
   "{n} playlists": { "one": "{n} playlist", "few": "{n} playlisturi", "other": "{n} de playlisturi" }
 },
 "hu": {
+  "Change picture": "Kép módosítása",
+  "In the radio wheel": "A rádiókeréken",
+  "Choose a picture…": "Kép kiválasztása…",
+  "Drop a picture here": "Húzz ide egy képet",
+  "or from an address": "vagy egy címről",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "Bármilyen kép, bármilyen méretben: az oldal négyzetesre vágja és 256 × 256 pixelesre alakítja, mielőtt a PS5-ödre kerül.",
+  "Save": "Mentés",
+  "Picture for {name}": "Kép ehhez: {name}",
+  "Use its own picture": "Saját kép használata",
+  "Use the initials": "Monogram használata",
+  "This title": "Ez a szám",
+  "Album: {name}": "Album: {name}",
+  "Folder: {name}": "Mappa: {name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "Ez a kép nem olvasható. Próbálj JPEG vagy PNG fájlt.",
+  "Your PS5 could not fetch a picture from this address.": "A PS5-öd nem tudott képet letölteni erről a címről.",
   "Show your SoundCloud tracks by": "SoundCloud-számok csoportosítása",
   "Profile": "Profil",
   "Playlist": "Lejátszási lista",
@@ -2259,6 +2419,21 @@ var I18N = {
   "{n} playlists": { "one": "{n} lejátszási lista", "other": "{n} lejátszási lista" }
 },
 "ru": {
+  "Change picture": "Сменить картинку",
+  "In the radio wheel": "В колесе радио",
+  "Choose a picture…": "Выбрать картинку…",
+  "Drop a picture here": "Перетащите картинку сюда",
+  "or from an address": "или по адресу",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "Любая картинка любого размера: страница обрезает её до квадрата и делает 256 × 256 пикселей, прежде чем отправить на вашу PS5.",
+  "Save": "Сохранить",
+  "Picture for {name}": "Картинка для {name}",
+  "Use its own picture": "Взять собственную картинку",
+  "Use the initials": "Взять инициалы",
+  "This title": "Этот трек",
+  "Album: {name}": "Альбом: {name}",
+  "Folder: {name}": "Папка: {name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "Эту картинку не удаётся прочитать. Попробуйте JPEG или PNG.",
+  "Your PS5 could not fetch a picture from this address.": "Ваша PS5 не смогла загрузить картинку по этому адресу.",
   "Show your SoundCloud tracks by": "Группировка треков SoundCloud",
   "Profile": "Профиль",
   "Playlist": "Плейлист",
@@ -2457,6 +2632,21 @@ var I18N = {
   "{n} playlists": { "one": "{n} плейлист", "few": "{n} плейлиста", "many": "{n} плейлистов", "other": "{n} плейлиста" }
 },
 "uk": {
+  "Change picture": "Змінити зображення",
+  "In the radio wheel": "У колесі радіо",
+  "Choose a picture…": "Вибрати зображення…",
+  "Drop a picture here": "Перетягніть зображення сюди",
+  "or from an address": "або за адресою",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "Будь-яке зображення будь-якого розміру: сторінка обрізає його до квадрата і робить 256 × 256 пікселів, перш ніж надіслати на вашу PS5.",
+  "Save": "Зберегти",
+  "Picture for {name}": "Зображення для {name}",
+  "Use its own picture": "Взяти власне зображення",
+  "Use the initials": "Взяти ініціали",
+  "This title": "Цей трек",
+  "Album: {name}": "Альбом: {name}",
+  "Folder: {name}": "Тека: {name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "Це зображення не вдається прочитати. Спробуйте JPEG або PNG.",
+  "Your PS5 could not fetch a picture from this address.": "Ваша PS5 не змогла завантажити зображення за цією адресою.",
   "Show your SoundCloud tracks by": "Групування треків SoundCloud",
   "Profile": "Профіль",
   "Playlist": "Плейлист",
@@ -2655,6 +2845,21 @@ var I18N = {
   "{n} playlists": { "one": "{n} плейлист", "few": "{n} плейлисти", "many": "{n} плейлистів", "other": "{n} плейлиста" }
 },
 "tr": {
+  "Change picture": "Resmi değiştir",
+  "In the radio wheel": "Radyo çarkında",
+  "Choose a picture…": "Bir resim seç…",
+  "Drop a picture here": "Resmi buraya bırak",
+  "or from an address": "veya bir adresten",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "Her boyutta her resim: sayfa onu kare keser ve PS5'ine gitmeden önce 256 × 256 piksel yapar.",
+  "Save": "Kaydet",
+  "Picture for {name}": "{name} için resim",
+  "Use its own picture": "Kendi resmini kullan",
+  "Use the initials": "Baş harfleri kullan",
+  "This title": "Bu parça",
+  "Album: {name}": "Albüm: {name}",
+  "Folder: {name}": "Klasör: {name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "Bu resim okunamıyor. JPEG veya PNG dene.",
+  "Your PS5 could not fetch a picture from this address.": "PS5'in bu adresten resim alamadı.",
   "Show your SoundCloud tracks by": "SoundCloud parçalarını şuna göre göster",
   "Profile": "Profil",
   "Playlist": "Çalma listesi",
@@ -2853,6 +3058,21 @@ var I18N = {
   "{n} playlists": { "one": "{n} çalma listesi", "other": "{n} çalma listesi" }
 },
 "ja": {
+  "Change picture": "画像を変更",
+  "In the radio wheel": "ラジオホイールでの表示",
+  "Choose a picture…": "画像を選ぶ…",
+  "Drop a picture here": "ここに画像をドロップ",
+  "or from an address": "またはアドレスから",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "どんなサイズのどんな画像でも、ページが正方形に切り抜き、256 × 256 ピクセルにしてから PS5 に送ります。",
+  "Save": "保存",
+  "Picture for {name}": "{name} の画像",
+  "Use its own picture": "元の画像を使う",
+  "Use the initials": "イニシャルを使う",
+  "This title": "この曲",
+  "Album: {name}": "アルバム: {name}",
+  "Folder: {name}": "フォルダー: {name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "この画像は読み込めません。JPEG か PNG を試してください。",
+  "Your PS5 could not fetch a picture from this address.": "PS5 がこのアドレスから画像を取得できませんでした。",
   "Show your SoundCloud tracks by": "SoundCloudのトラックの表示方法",
   "Profile": "プロフィール",
   "Playlist": "プレイリスト",
@@ -3051,6 +3271,21 @@ var I18N = {
   "{n} playlists": { "other": "{n}個のプレイリスト" }
 },
 "ko": {
+  "Change picture": "사진 바꾸기",
+  "In the radio wheel": "라디오 휠에서",
+  "Choose a picture…": "사진 선택…",
+  "Drop a picture here": "여기에 사진을 놓으세요",
+  "or from an address": "또는 주소에서",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "어떤 크기의 어떤 사진이든 페이지가 정사각형으로 자르고 256 × 256 픽셀로 만든 뒤 PS5로 보냅니다.",
+  "Save": "저장",
+  "Picture for {name}": "{name}의 사진",
+  "Use its own picture": "원래 사진 사용",
+  "Use the initials": "이니셜 사용",
+  "This title": "이 곡",
+  "Album: {name}": "앨범: {name}",
+  "Folder: {name}": "폴더: {name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "이 사진을 읽을 수 없습니다. JPEG 또는 PNG를 사용해 보세요.",
+  "Your PS5 could not fetch a picture from this address.": "PS5가 이 주소에서 사진을 가져오지 못했습니다.",
   "Show your SoundCloud tracks by": "SoundCloud 트랙 보기 기준",
   "Profile": "프로필",
   "Playlist": "재생목록",
@@ -3249,6 +3484,21 @@ var I18N = {
   "{n} playlists": { "other": "재생목록 {n}개" }
 },
 "zh-CN": {
+  "Change picture": "更换图片",
+  "In the radio wheel": "在电台轮盘中",
+  "Choose a picture…": "选择图片…",
+  "Drop a picture here": "把图片拖到这里",
+  "or from an address": "或来自网址",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "任意大小的任意图片：页面会把它裁成正方形并缩成 256 × 256 像素，然后再发送到你的 PS5。",
+  "Save": "保存",
+  "Picture for {name}": "{name} 的图片",
+  "Use its own picture": "使用它自己的图片",
+  "Use the initials": "使用首字母",
+  "This title": "这首曲目",
+  "Album: {name}": "专辑：{name}",
+  "Folder: {name}": "文件夹：{name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "无法读取这张图片。请试试 JPEG 或 PNG。",
+  "Your PS5 could not fetch a picture from this address.": "你的 PS5 无法从这个网址获取图片。",
   "Show your SoundCloud tracks by": "SoundCloud 曲目显示方式",
   "Profile": "个人资料",
   "Playlist": "播放列表",
@@ -3447,6 +3697,21 @@ var I18N = {
   "{n} playlists": { "other": "{n} 个播放列表" }
 },
 "zh-TW": {
+  "Change picture": "更換圖片",
+  "In the radio wheel": "在電台轉盤中",
+  "Choose a picture…": "選擇圖片…",
+  "Drop a picture here": "把圖片拖到這裡",
+  "or from an address": "或來自網址",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "任何大小的任何圖片：頁面會把它裁成正方形並縮成 256 × 256 像素，再傳送到你的 PS5。",
+  "Save": "儲存",
+  "Picture for {name}": "{name} 的圖片",
+  "Use its own picture": "使用它自己的圖片",
+  "Use the initials": "使用縮寫字母",
+  "This title": "這首曲目",
+  "Album: {name}": "專輯：{name}",
+  "Folder: {name}": "資料夾：{name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "無法讀取這張圖片。請試試 JPEG 或 PNG。",
+  "Your PS5 could not fetch a picture from this address.": "你的 PS5 無法從這個網址取得圖片。",
   "Show your SoundCloud tracks by": "SoundCloud 曲目顯示方式",
   "Profile": "個人檔案",
   "Playlist": "播放清單",
@@ -3645,6 +3910,21 @@ var I18N = {
   "{n} playlists": { "other": "{n} 個播放清單" }
 },
 "th": {
+  "Change picture": "เปลี่ยนรูป",
+  "In the radio wheel": "ในวงล้อวิทยุ",
+  "Choose a picture…": "เลือกรูป…",
+  "Drop a picture here": "วางรูปที่นี่",
+  "or from an address": "หรือจากที่อยู่",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "รูปใดก็ได้ ขนาดใดก็ได้: หน้าเว็บจะตัดเป็นสี่เหลี่ยมจัตุรัสและทำให้เป็น 256 × 256 พิกเซลก่อนส่งไปยัง PS5 ของคุณ",
+  "Save": "บันทึก",
+  "Picture for {name}": "รูปของ {name}",
+  "Use its own picture": "ใช้รูปของตัวเอง",
+  "Use the initials": "ใช้ตัวอักษรย่อ",
+  "This title": "เพลงนี้",
+  "Album: {name}": "อัลบั้ม: {name}",
+  "Folder: {name}": "โฟลเดอร์: {name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "อ่านรูปนี้ไม่ได้ ลองใช้ JPEG หรือ PNG",
+  "Your PS5 could not fetch a picture from this address.": "PS5 ของคุณดึงรูปจากที่อยู่นี้ไม่ได้",
   "Show your SoundCloud tracks by": "แสดงแทร็ก SoundCloud ตาม",
   "Profile": "โปรไฟล์",
   "Playlist": "เพลย์ลิสต์",
@@ -3843,6 +4123,21 @@ var I18N = {
   "{n} playlists": { "other": "{n} เพลย์ลิสต์" }
 },
 "ar": {
+  "Change picture": "تغيير الصورة",
+  "In the radio wheel": "في عجلة الراديو",
+  "Choose a picture…": "اختر صورة…",
+  "Drop a picture here": "أفلت صورة هنا",
+  "or from an address": "أو من عنوان",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "أي صورة بأي حجم: تقصّها الصفحة مربعة وتجعلها 256 × 256 بكسل قبل أن ترسلها إلى PS5 الخاص بك.",
+  "Save": "حفظ",
+  "Picture for {name}": "صورة {name}",
+  "Use its own picture": "استخدم صورته الأصلية",
+  "Use the initials": "استخدم الأحرف الأولى",
+  "This title": "هذا المقطع",
+  "Album: {name}": "الألبوم: {name}",
+  "Folder: {name}": "المجلد: {name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "تعذّرت قراءة هذه الصورة. جرّب JPEG أو PNG.",
+  "Your PS5 could not fetch a picture from this address.": "تعذّر على PS5 الخاص بك جلب صورة من هذا العنوان.",
   "Show your SoundCloud tracks by": "عرض مقاطع SoundCloud حسب",
   "Profile": "ملف شخصي",
   "Playlist": "قائمة تشغيل",
@@ -4041,6 +4336,21 @@ var I18N = {
   "{n} playlists": { "zero": "{n} قائمة تشغيل", "one": "{n} قائمة تشغيل", "two": "{n} قائمتا تشغيل", "few": "{n} قوائم تشغيل", "many": "{n} قائمة تشغيل", "other": "{n} قائمة تشغيل" }
 },
 "fa": {
+  "Change picture": "تغییر تصویر",
+  "In the radio wheel": "در چرخ رادیو",
+  "Choose a picture…": "انتخاب تصویر…",
+  "Drop a picture here": "تصویر را اینجا رها کنید",
+  "or from an address": "یا از یک نشانی",
+  "Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.": "هر تصویری با هر اندازه‌ای: صفحه آن را مربع می‌بُرد و پیش از فرستادن به PS5 شما ۲۵۶ × ۲۵۶ پیکسل می‌کند.",
+  "Save": "ذخیره",
+  "Picture for {name}": "تصویر {name}",
+  "Use its own picture": "استفاده از تصویر خودش",
+  "Use the initials": "استفاده از حروف اول",
+  "This title": "این قطعه",
+  "Album: {name}": "آلبوم: {name}",
+  "Folder: {name}": "پوشه: {name}",
+  "This picture cannot be read. Try a JPEG or PNG.": "این تصویر خوانده نمی‌شود. JPEG یا PNG را امتحان کنید.",
+  "Your PS5 could not fetch a picture from this address.": "PS5 شما نتوانست از این نشانی تصویری بگیرد.",
   "Show your SoundCloud tracks by": "نمایش ترک‌های SoundCloud بر اساس",
   "Profile": "نمایه",
   "Playlist": "فهرست پخش",
@@ -4428,8 +4738,9 @@ function load() {
   }).then(render);
 }
 /* A picture's address on the PS5 (/cover?n=, /cover?m=, /icon?n=), in the preview the sample's own picture. */
+var picVer = 0;                                               /* counts own pictures saved: a new address past the browser's cache */
 function picAddr(a) {
-  if (!demo) return a;
+  if (!demo) return picVer && /^\/(cover\?m|icon\?)/.test(a) ? a + "&v=" + picVer : a;
   var m = /^\/(cover|icon)\?([nm])=(\d+)$/.exec(a) || [], i = +m[3];
   return (m[1] === "icon" ? (state.stations[i] || {}).icon : m[2] === "n" ? (scparts[i] || [])[3] : (music[i] || [])[7]) || "";
 }
@@ -4556,6 +4867,7 @@ function drawMusic() {
       shown++;
       var li = listRow("/cover?m=" + i, m[0], [m[1], m[5]].filter(Boolean).join(" \u00b7 "));   /* second line: folder and source */
       li.dataset.i = i;
+      li.firstChild.appendChild(pen(function () { picDialog({ music: true, i: i }); }));
       li.appendChild(star(state.music, i, { kind: 2, name: m[0], sub: m[1], src: m[5] }));
       li.onclick = function () {
         state.folder = state.music; state.pos = i; markMusic();
@@ -4607,6 +4919,132 @@ function sendIcon(name, genre) {                              /* to the PS5, onc
   if (demo || iconSent[name]) return Promise.resolve();
   iconSent[name] = 1;
   return api("/api/iconpng", name + "\n" + makeIcon(name, genre).split(",")[1]).catch(function () {});
+}
+/* Your own picture for a station or music titles: a file the page cuts square to 256 x 256 as a JPEG, or an address the
+   PS5 fetches (/api/pic, /api/picurl). A music title's picture can go to its album or folder as well. */
+function pen(open) {                                          /* the pencil over a picture of a row */
+  var b = el("button", "pen", "✎"); b.type = "button"; b.setAttribute("aria-label", t("Change picture"));
+  b.onclick = function (ev) { ev.stopPropagation(); open(); };
+  b.onkeydown = function (ev) { ev.stopPropagation(); };
+  return b;
+}
+function squarePic(src) {                                     /* any picture the browser reads, as a JPEG data address */
+  return new Promise(function (ok, no) {
+    var im = new Image();
+    im.onload = function () {
+      var w = im.naturalWidth, h = im.naturalHeight, s = Math.min(w, h), c = document.createElement("canvas");
+      if (!s) { no(); return; }
+      c.width = c.height = 256;
+      var x = c.getContext("2d");
+      x.fillStyle = "#140a26"; x.fillRect(0, 0, 256, 256);     /* a transparent picture on the night of the page */
+      x.drawImage(im, (w - s) / 2, (h - s) / 2, s, s, 0, 0, 256, 256);
+      for (var q = 0.9; q > 0.3; q -= 0.1) { var d = c.toDataURL("image/jpeg", q); if (d.length < 60000) { ok(d); return; } }
+      no();
+    };
+    im.onerror = no;
+    im.src = src;
+  });
+}
+var pd = null;
+function picDialog(job) {
+  var m = job.music ? music[job.i] : null, s = job.music ? null : state.stations[job.i];
+  if (job.music ? !m : !s) return;
+  if (!pd) {
+    pd = { box: el("dialog", "pic") };
+    var d = pd.box, prev = el("div", "pd-prev"), f1 = el("figure"), f2 = el("figure"), ring = el("div", "pd-wheel");
+    pd.title = el("h3"); d.appendChild(pd.title);
+    var big = el("div", "artbox pd-big"), me = el("div", "pd-me");    /* .art without a picture is hidden: the box shows */
+    pd.big = el("img", "art"); pd.big.alt = ""; big.appendChild(pd.big); f1.appendChild(big); pd.cap = el("figcaption"); f1.appendChild(pd.cap);
+    pd.small = el("img", "art"); pd.small.alt = ""; me.appendChild(pd.small); ring.appendChild(me);
+    f2.appendChild(ring); f2.appendChild(el("figcaption", null, t("In the radio wheel")));
+    prev.appendChild(f1); prev.appendChild(f2);
+    pd.reach = el("div", "seg"); pd.reach.setAttribute("role", "radiogroup"); d.appendChild(pd.reach);
+    d.appendChild(prev);
+    var drop = el("div", "pd-drop"), file = el("input"), choose = el("button", "go", t("Choose a picture…"));
+    file.type = "file"; file.accept = "image/*"; file.hidden = true; choose.type = "button";
+    drop.appendChild(document.createTextNode(t("Drop a picture here"))); drop.appendChild(el("br")); drop.appendChild(choose); drop.appendChild(file);
+    choose.onclick = function () { file.click(); };
+    file.onchange = function () { if (file.files[0]) pdFile(file.files[0]); file.value = ""; };
+    drop.ondragover = function (ev) { ev.preventDefault(); drop.classList.add("over"); };
+    drop.ondragleave = function () { drop.classList.remove("over"); };
+    drop.ondrop = function (ev) { ev.preventDefault(); drop.classList.remove("over"); if (ev.dataTransfer.files[0]) pdFile(ev.dataTransfer.files[0]); };
+    d.appendChild(drop);
+    d.appendChild(el("div", "pd-or", t("or from an address")));
+    pd.url = el("input"); pd.url.type = "url"; pd.url.placeholder = "https://…"; d.appendChild(pd.url);
+    pd.url.oninput = function () {
+      var u = pd.url.value.trim();
+      pd.got = /^https?:\/\/\S+$/i.test(u) ? { url: u } : null;
+      if (pd.got) pdShow(u);
+      pd.save.disabled = !pd.got;
+    };
+    d.appendChild(el("p", "note", t("Any picture of any size: the page cuts it square and makes it 256 × 256 pixels before it goes to your PS5.")));
+    pd.msg = el("div", "msg"); d.appendChild(pd.msg);
+    var btns = el("div", "pd-btns"), right = el("span"), cancel = el("button", null, t("Cancel"));
+    pd.reset = el("button"); pd.save = el("button", "go", t("Save"));
+    [pd.reset, cancel, pd.save].forEach(function (b) { b.type = "button"; });
+    cancel.onclick = function () { d.close(); };
+    pd.save.onclick = function () { pdSend(pd.got); };
+    pd.reset.onclick = function () { pdSend({ reset: true }); };
+    right.appendChild(cancel); right.appendChild(document.createTextNode(" ")); right.appendChild(pd.save);
+    btns.appendChild(pd.reset); btns.appendChild(right); d.appendChild(btns);
+    document.body.appendChild(d);
+  }
+  pd.job = job; pd.got = null; pd.url.value = ""; pd.msg.textContent = ""; pd.save.disabled = true;
+  pd.title.textContent = t("Picture for {name}", { name: job.music ? m[0] : s.name });
+  pd.cap.textContent = job.music ? m[3] || m[1] || "" : s.genre || "";
+  pd.reset.textContent = job.music ? t("Use its own picture") : t("Use the initials");
+  pdShow(job.music ? picAddr("/cover?m=" + job.i) : demo ? s.icon : picAddr("/icon?n=" + job.i), job.music ? "" : makeIcon(s.name, s.genre));
+  pd.reach.textContent = "";
+  pd.reach.hidden = !job.music;
+  if (job.music) {                                            /* this title, its album or its folder: the page's own groups */
+    [["one", t("This title")], ["album", m[3] && t("Album: {name}", { name: m[3] })], ["folder", m[1] && t("Folder: {name}", { name: m[1] })]].forEach(function (r, k) {
+      if (!r[1]) return;
+      var id = "pd-r-" + r[0], inp = el("input"), lab = el("label", null, r[1]);
+      inp.type = "radio"; inp.name = "pdreach"; inp.id = id; inp.value = r[0]; inp.checked = !k; lab.htmlFor = id;
+      pd.reach.appendChild(inp); pd.reach.appendChild(lab);
+    });
+  }
+  pd.box.showModal();
+}
+function pdShow(src, made) {                                  /* made: what stands in when src cannot be shown */
+  [pd.big, pd.small].forEach(function (im) {
+    im.onerror = function () { im.onerror = null; if (made) im.src = made; else im.removeAttribute("src"); };
+    if (src || made) im.src = src || made; else im.removeAttribute("src");
+  });
+}
+function pdFile(f) {
+  var u = URL.createObjectURL(f);
+  squarePic(u).then(function (d) { pd.got = { data: d }; pd.url.value = ""; pdShow(d); pd.save.disabled = false; pd.msg.textContent = ""; })
+    .catch(function () { pd.msg.textContent = t("This picture cannot be read. Try a JPEG or PNG."); })
+    .then(function () { URL.revokeObjectURL(u); });
+}
+function pdSend(got) {
+  if (!got) return;
+  var job = pd.job, m = job.music ? music[job.i] : null, s = job.music ? null : state.stations[job.i], list = [job.i];
+  var r = job.music ? (pd.reach.querySelector("input:checked") || {}).value : "";
+  if (r === "album" || r === "folder") {
+    var col = MCOL[r], key = lower(m[col]);
+    list = music.map(function (x, k) { return lower(x[col] || "") === key ? k : -1; }).filter(function (k) { return k >= 0; });
+  }
+  var data = got.data ? got.data.split(",")[1] : got.reset && !job.music ? makeIcon(s.name, s.genre).split(",")[1] : "";
+  var targets = [];
+  if (!job.music) targets.push("station " + s.name);
+  else for (var k = 0; k < list.length; k += 400) targets.push("music " + list.slice(k, k + 400).join(" "));   /* the body stays under 64 KB */
+  pd.save.disabled = pd.reset.disabled = true;
+  targets.reduce(function (p, tg) {
+    return p.then(function () { return got.url ? api("/api/picurl", tg + "\n" + got.url) : api("/api/pic", tg + "\n" + data); });
+  }, Promise.resolve()).then(function () {
+    if (demo) {                                               /* the preview keeps the picture itself */
+      var pic = got.data || got.url || "";
+      if (!job.music) s.icon = pic; else if (pic) list.forEach(function (k) { music[k][7] = pic; });
+    }
+    picVer++;
+    $("stations").dataset.sig = "";
+    pd.box.close();
+    drawMusic(); drawFavs(); render();
+  }).catch(function () {
+    pd.msg.textContent = got.url ? t("Your PS5 could not fetch a picture from this address.") : t("That did not work");
+  }).then(function () { pd.save.disabled = !pd.got; pd.reset.disabled = false; });
 }
 /* SoundCloud: all tracks, or grouped by the profile or playlist the sync listed them for (/api/scparts, the player's
    groups of kind source). A track started inside a source keeps next, previous and shuffle in that source. */
@@ -4685,6 +5123,8 @@ function render() {
   if (cover.getAttribute("src") !== want && !(want === "" && !cover.hasAttribute("src"))) {
     if (want) { cover.onerror = function () { cover.removeAttribute("src"); }; cover.src = want; } else cover.removeAttribute("src");
   }
+  $("coverpen").hidden = !(st || mus && state.pos >= 0);       /* a station's or a music title's picture can be your own */
+  $("coverpen").onclick = function () { picDialog(st ? { music: false, i: state.folder - 1 } : { music: true, i: state.pos }); };
   $("prog").hidden = !(state.dur > 0);
   if (state.dur > 0) {
     var pct = Math.round(100 * Math.min(state.elapsed, state.dur) / state.dur);
@@ -4720,8 +5160,9 @@ function render() {
     img.onerror = function () {                               /* none on the PS5: make one, show it, and send it there */
       img.onerror = null; img.src = makeIcon(s.name, s.genre); sendIcon(s.name, s.genre);
     };
-    if (!demo) img.src = "/icon?n=" + i; else img.src = s.icon || makeIcon(s.name, s.genre);   /* without a PS5: from the directory */
+    if (!demo) img.src = picAddr("/icon?n=" + i); else img.src = s.icon || makeIcon(s.name, s.genre);   /* without a PS5: from the directory */
     box.appendChild(img); li.appendChild(box);
+    box.appendChild(pen(function () { picDialog({ music: false, i: i }); }));
     name.appendChild(el("b", null, s.name)); name.appendChild(el("small", null, "\u2068" + s.url + "\u2069"));   /* isolated: an address keeps its order in right-to-left text */
     li.appendChild(name);
     if (s.genre) { var chip = el("span", "genre", s.genre); chip.style.background = genreColor(s.genre); li.appendChild(chip); }
