@@ -5328,8 +5328,8 @@ function findStations(i) {
     throw e;
   });
 }
-function foundRow(st, box) {
-  box = box || "f-msg";
+function foundRow(st, msgId) {
+  msgId = msgId || "f-msg";
   var addr = st.url_resolved || st.url;
   if (!/^https?:\/\//i.test(addr || "")) return null;
   /* a name as stations.txt can hold it: no leading sign (a # would make the line a comment) */
@@ -5348,10 +5348,10 @@ function foundRow(st, box) {
   var have = state.stations.some(function (x) { return x.url === addr; });
   var add = el("button", "go", have ? t("Added") : t("Add")); add.setAttribute("aria-label", t("Add {name}", { name: name })); add.disabled = have;
   add.onclick = function () {
-    if (state.stations.length >= MAX_STATIONS) { $(box).textContent = t("Your list is full. Remove a station first."); return; }
+    if (state.stations.length >= MAX_STATIONS) { $(msgId).textContent = t("Your list is full. Remove a station first."); return; }
     add.disabled = true;
     state.stations.push({ name: name, genre: genre, url: addr, icon: fav ? st.favicon : "" });
-    saveStations(t("Added {name}", { name: name }), true, name, box);
+    saveStations(t("Added {name}", { name: name }), true, name, msgId);
     /* its logo, when the PS5 can fetch and use it (PNG or JPEG); else the made picture */
     (fav ? api("/api/icon", name + "\n" + st.favicon) : Promise.reject()).catch(function () { return sendIcon(name, genre); }).then(function () {
       $("stations").dataset.sig = ""; render();               /* the PS5 has a picture now: show it in the list */
