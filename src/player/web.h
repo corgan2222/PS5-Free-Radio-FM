@@ -21,6 +21,9 @@ extern pthread_mutex_t web_stations_mx;
 extern void (*web_log)(const char *fmt, ...);
 /* The page's version marker as a number (0.68 -> 68000), 0 without one. */
 long web_page_version(const char *html, size_t len);
+/* The PS5's own address as the server watches it (web.c: it opens its port again when it changes). Exposed for the
+   host check, which swaps it. */
+extern unsigned (*web_own_ip)(void);
 /* Exposed for the host check. */
 size_t web_json_str(char *out, size_t o, size_t cap, const char *s);
 int web_split_station(char *line, char **name, char **genre, char **url);

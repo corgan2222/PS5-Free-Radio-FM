@@ -41,6 +41,8 @@
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
+#include <ifaddrs.h>
+#include <poll.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -898,21 +900,58 @@ static void send_log(int c, const char *path, const char *name, int download) {
     fclose(f);
 }
 
-static void *web_thread(void *arg) {
-    int port = (int)(intptr_t)arg, on = 1;
-    int s = socket(AF_INET, SOCK_STREAM, 0);
+/* The PS5's own IPv4 address in network order, 0 while it has none (loopback and 0.0.0.0 do not count). */
+static unsigned own_ip(void) {
+    struct ifaddrs *all, *i;
+    unsigned ip = 0;
+    if (getifaddrs(&all)) return 0;
+    for (i = all; i && !ip; i = i->ifa_next)
+        if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET && strncmp(i->ifa_name, "lo", 2))
+            ip = ((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr;
+    freeifaddrs(all);
+    return ip;
+}
+unsigned (*web_own_ip)(void) = own_ip;
+
+static int web_listen(int port) {
+    int s = socket(AF_INET, SOCK_STREAM, 0), on = 1;
     struct sockaddr_in a;
     memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;
     a.sin_port = htons((uint16_t)port);
     a.sin_addr.s_addr = htonl(INADDR_ANY);
-    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
-    if (s < 0 || bind(s, (struct sockaddr *)&a, sizeof a) || listen(s, 4)) { if (s >= 0) close(s); return NULL; }
+    if (s >= 0) setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+    if (s < 0 || bind(s, (struct sockaddr *)&a, sizeof a) || listen(s, 4)) { if (s >= 0) close(s); return -1; }
+    return s;
+}
+
+/* When the PS5's network goes away or changes (a new DNS setting reconnects it, so does waking from rest mode), its
+   listening sockets stop taking connections without an error: the page was gone while the player played on. As the
+   Payload Manager does, the server looks at its own address every WEB_IP_SECONDS and opens its port again when the
+   address changed. */
+#ifndef WEB_IP_SECONDS
+#define WEB_IP_SECONDS 5
+#endif
+static void *web_thread(void *arg) {
+    int port = (int)(intptr_t)arg;
     for (;;) {
-        int c = accept(s, NULL, NULL);
-        if (c < 0) { usleep(100000); continue; }
-        serve(c);
-        close(c);
+        int s = web_listen(port);
+        if (s < 0) { sleep(1); continue; }
+        unsigned ip = web_own_ip();
+        for (;;) {
+            struct pollfd p = { s, POLLIN, 0 };
+            int r = poll(&p, 1, WEB_IP_SECONDS * 1000);
+            if (r > 0) {
+                int c = accept(s, NULL, NULL);
+                if (c >= 0) { serve(c); close(c); }
+                continue;
+            }
+            if (r < 0 && errno == EINTR) continue;
+            if (r < 0 || web_own_ip() != ip) break;
+        }
+        close(s);
+        if (web_log) web_log("web: the network changed: port %d opened again", port);
+        usleep(800000);
     }
     return NULL;
 }

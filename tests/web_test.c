@@ -6,6 +6,7 @@
 #include <netinet/in.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -62,6 +63,16 @@ static int favs_stub(const char *cmd, char *reply, size_t cap) {
 }
 static char g_icon[200];
 static const char *g_dir;
+/* The address the server sees as its own, and what it logs. */
+static volatile unsigned g_ip = 0x0a00002a;
+static unsigned fake_ip(void) { return g_ip; }
+static char g_logged[300];
+static void log_stub(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(g_logged, sizeof g_logged, fmt, ap);
+    va_end(ap);
+}
 /* The player's fetch: remembers what it was asked; a music entry's picture it stores as a small JPEG, as pic_store would. */
 static int icon(int music, const char *name, const char *url) {
     snprintf(g_icon, sizeof g_icon, "%d|%s|%s", music, name, url);
@@ -171,6 +182,8 @@ int main(int argc, char **argv) {
 
     pthread_t t;
     pthread_create(&t, NULL, fake_player, NULL);
+    web_own_ip = fake_ip;
+    web_log = log_stub;
     assert(web_start(dir, port) == 0);
 
     {   /* the page: built in; a file on the PS5 only when its version marker is at least the built-in one's */
@@ -451,6 +464,20 @@ int main(int argc, char **argv) {
         alarm(0);
         assert(time(NULL) - before <= 6);
         close(stalled);
+    }
+    {   /* the network changes (a new DNS setting reconnects it): the server opens its port again and still answers */
+        g_logged[0] = 0;
+        g_ip = 0x0a00002b;
+        for (int i = 0; i < 40 && !strstr(g_logged, "opened again"); i++) usleep(100000);
+        assert(strstr(g_logged, "web: the network changed: port"));
+        usleep(900000);                                /* the pause before it listens again */
+        assert(http(port, "GET", "/api/state", "", out, sizeof out) == 200);
+        g_logged[0] = 0;
+        g_ip = 0;                                      /* the network gone: once more */
+        for (int i = 0; i < 40 && !strstr(g_logged, "opened again"); i++) usleep(100000);
+        assert(strstr(g_logged, "opened again"));
+        usleep(900000);
+        assert(http(port, "GET", "/api/state", "", out, sizeof out) == 200);
     }
     puts("ok");
     return 0;
