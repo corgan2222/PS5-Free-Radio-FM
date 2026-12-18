@@ -33,6 +33,7 @@ Every source has a browser. No fiddling with text files. You do most of the setu
 | SoundCloud | Profiles and playlists. Every line in `soundcloud.txt` is a source of its own: a profile with its tracks, reposts and playlists, or a single playlist (`…/sets/…`) |
 | Internet radio | MP3 streams, also behind `.m3u` and `.pls` addresses; 15 stations at most |
 | Station directory | Stations from radio-browser.info, by 16 genres and by country |
+| GTA radio | The radio stations of the GTA games that gtaradio.net streams, on the web page one by one or a whole game at once |
 | Local files | MP3 files in `/data/gta6-free-radio-fm/music` and `/mnt/usb0..7/music` |
 | Network share | SMB shares, with user and password and a search for computers in the network |
 | Web folder | The MP3 files that a web server's folder page links to |
@@ -159,7 +160,7 @@ SoundCloud by source, with a playlist open:
   <img src="img/web-soundcloud.png" width="40%" alt="The web page: SoundCloud by source">
 </p>
 
-Internet radio: your stations and the station directory.
+Internet radio: your stations, then the station directory radio-browser and the GTA radio stations, each folded until you open it.
 
 <p align="center">
   <img src="img/web-stations.png" width="50%" alt="The web page: your own stations with logos and genres">

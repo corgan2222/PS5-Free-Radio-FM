@@ -195,6 +195,7 @@ Both projects share many ideas, and GTA6-FM can do several things this project c
 - John Törnblom for the [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk).
 - ZiZc3 for [VI-Patch](https://github.com/ZiZc3/VI-Patch). Its radio work showed the way to the station in the radio wheel.
 - [radio-browser.info](https://www.radio-browser.info/) for the free station directory.
+- [gtaradio.net](https://gtaradio.net/) for the streams of the GTA radio stations.
 - The authors of the libraries below.
 
 ## License

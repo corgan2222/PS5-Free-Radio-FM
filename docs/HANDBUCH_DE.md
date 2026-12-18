@@ -33,6 +33,7 @@ Jede Quelle hat dabei einen Browser. Kein fummeln mit Text Dateien. Den größte
 | SoundCloud | Profile und Playlists. Jede Zeile in `soundcloud.txt` ist eine eigene Quelle: ein Profil mit seinen Titeln, Reposts und Playlists, oder eine einzelne Playlist (`…/sets/…`) |
 | Internetradio | MP3-Streams, auch hinter `.m3u`- und `.pls`-Adressen; höchstens 15 Sender |
 | Senderverzeichnis | Sender aus radio-browser.info, nach 16 Genres und nach Land |
+| GTA-Radio | Die Radiosender der GTA-Spiele, die gtaradio.net streamt, auf der Webseite einzeln oder ein ganzes Spiel auf einmal |
 | Lokale Dateien | MP3-Dateien in `/data/gta6-free-radio-fm/music` und `/mnt/usb0..7/music` |
 | Netzwerkfreigabe | SMB-Freigaben, mit Benutzer und Passwort und einer Suche nach Computern im Netzwerk |
 | Webordner | Die MP3-Dateien, die die Ordnerseite eines Webservers verlinkt |
@@ -159,7 +160,7 @@ SoundCloud nach Quelle, eine Playlist geöffnet:
   <img src="img/web-soundcloud.png" width="40%" alt="Die Webseite: SoundCloud nach Quelle">
 </p>
 
-Internetradio: deine Sender und das Senderverzeichnis.
+Internetradio: deine Sender, darunter das Senderverzeichnis radio-browser und die GTA-Radiosender, jeweils eingeklappt, bis du sie öffnest.
 
 <p align="center">
   <img src="img/web-stations.png" width="50%" alt="Die Webseite: die eigenen Sender mit Logos und Genres">

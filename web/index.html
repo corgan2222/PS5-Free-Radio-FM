@@ -155,6 +155,9 @@
   /* the logs: a list, then the one shown in a box of its own */
   details.card > summary { cursor: pointer; }
   details.card > summary h2 { display: inline; margin: 0; }
+  details.fold { margin-top: 22px; }
+  details.fold > summary { cursor: pointer; }
+  details.fold > summary h2 { display: inline; margin: 0; }
   .logview { font: 12px/1.45 ui-monospace, Consolas, monospace; max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
     background: rgba(0, 0, 0, .35); border-radius: 10px; padding: 10px; margin: 10px 0 0; direction: ltr; }
   /* a row's favourite switch: an outlined star, filled in the menu's yellow when on */
@@ -411,7 +414,8 @@
     </div>
     <div id="c-stations" role="tabpanel" aria-labelledby="tab-st" hidden>
     <ul id="stations"></ul>
-    <h2 style="margin-top:22px">Browse stations</h2>
+    <details class="fold" id="rb-fold">
+    <summary><h2>radio-browser</h2></summary>
     <form class="add" id="findstation">
       <input type="text" id="f-q" placeholder="Name (empty: the most popular)" aria-label="Station name">
       <select id="f-country" aria-label="Country">
@@ -422,12 +426,23 @@
       <button type="submit">Show stations</button>
     </form>
     <div class="chips" id="f-tags" role="group" aria-label="Genre"></div>
-    <audio id="f-audio" controls hidden></audio>
     <ul id="found"></ul>
     <div class="row"><button id="f-more" hidden>More stations</button></div>
     <div class="msg" id="f-msg" role="status"></div>
     <p class="note">From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed.
-      ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:</p>
+      ▶ plays a station here in the browser, Add puts it on your PS5.</p>
+    </details>
+    <details class="fold" id="gta-fold">
+    <summary><h2>GTA Radio</h2></summary>
+    <div class="chips" id="g-games" role="group" aria-label="Game"></div>
+    <ul id="gta"></ul>
+    <div class="row"><button id="g-all" type="button">Add all</button></div>
+    <div class="msg" id="g-msg" role="status"></div>
+    <p class="note">The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts
+      it on your PS5. Your PS5 holds up to 15 stations.</p>
+    </details>
+    <audio id="f-audio" controls hidden></audio>
+    <p class="note">Or add an address yourself:</p>
     <form class="add" id="addstation">
       <input type="text" id="s-name" placeholder="Name" aria-label="Station name" required>
       <input type="text" id="s-genre" placeholder="Genre (optional)" aria-label="Genre">
@@ -602,7 +617,6 @@ var I18N = {
   "Cancel": "Abbrechen",
   "User and password are kept on your PS5, in": "Benutzer und Passwort liegen auf deiner PS5, in",
   ". For Jellyfin only a sign-in token is kept there, not your password.": ". Bei Jellyfin liegt dort nur ein Anmelde-Token, nicht dein Passwort.",
-  "Browse stations": "Sender finden",
   "Name (empty: the most popular)": "Name (leer: die beliebtesten)",
   "Station name": "Sendername",
   "Country": "Land",
@@ -610,7 +624,11 @@ var I18N = {
   "Show stations": "Sender anzeigen",
   "Genre": "Genre",
   "More stations": "Weitere Sender",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "Aus dem freien Community-Verzeichnis radio-browser.info, die meistgehörten zuerst. Nur MP3-Sender werden aufgeführt. ▶ spielt einen Sender hier im Browser ab, „Hinzufügen“ legt ihn auf deine PS5. Oder füge selbst eine Adresse hinzu:",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "Aus dem freien Community-Verzeichnis radio-browser.info, die meistgehörten zuerst. Nur MP3-Sender werden aufgeführt. ▶ spielt einen Sender hier im Browser ab, „Hinzufügen“ legt ihn auf deine PS5.",
+  "Or add an address yourself:": "Oder füge selbst eine Adresse hinzu:",
+  "Game": "Spiel",
+  "Add all": "Alle hinzufügen",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "Die Radiosender der GTA-Spiele, von gtaradio.net. ▶ spielt einen Sender hier im Browser ab, „Hinzufügen“ legt ihn auf deine PS5. Deine PS5 fasst bis zu 15 Sender.",
   "Name": "Name",
   "Genre (optional)": "Genre (optional)",
   "https://… stream address": "https://… Stream-Adresse",
@@ -815,7 +833,6 @@ var I18N = {
   "Cancel": "Cancelar",
   "User and password are kept on your PS5, in": "El usuario y la contraseña se guardan en tu PS5, en",
   ". For Jellyfin only a sign-in token is kept there, not your password.": ". Para Jellyfin solo se guarda allí un token de inicio de sesión, no tu contraseña.",
-  "Browse stations": "Explorar emisoras",
   "Name (empty: the most popular)": "Nombre (vacío: las más populares)",
   "Station name": "Nombre de la emisora",
   "Country": "País",
@@ -823,7 +840,11 @@ var I18N = {
   "Show stations": "Mostrar emisoras",
   "Genre": "Género",
   "More stations": "Más emisoras",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "Del directorio comunitario libre radio-browser.info, las más escuchadas primero. Solo aparecen emisoras MP3. ▶ reproduce una emisora aquí en el navegador; «Añadir» la guarda en tu PS5. O añade tú mismo una dirección:",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "Del directorio comunitario libre radio-browser.info, las más escuchadas primero. Solo aparecen emisoras MP3. ▶ reproduce una emisora aquí en el navegador; «Añadir» la guarda en tu PS5.",
+  "Or add an address yourself:": "O añade tú mismo una dirección:",
+  "Game": "Juego",
+  "Add all": "Añadir todas",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "Las emisoras de radio de los juegos GTA, de gtaradio.net. ▶ reproduce una emisora aquí en el navegador; «Añadir» la guarda en tu PS5. Tu PS5 admite hasta 15 emisoras.",
   "Name": "Nombre",
   "Genre (optional)": "Género (opcional)",
   "https://… stream address": "https://… dirección del stream",
@@ -1028,7 +1049,6 @@ var I18N = {
   "Cancel": "Annuler",
   "User and password are kept on your PS5, in": "L'utilisateur et le mot de passe sont conservés sur votre PS5, dans",
   ". For Jellyfin only a sign-in token is kept there, not your password.": ". Pour Jellyfin, seul un jeton de connexion y est conservé, pas votre mot de passe.",
-  "Browse stations": "Parcourir les stations",
   "Name (empty: the most popular)": "Nom (vide : les plus populaires)",
   "Station name": "Nom de la station",
   "Country": "Pays",
@@ -1036,7 +1056,11 @@ var I18N = {
   "Show stations": "Afficher les stations",
   "Genre": "Genre",
   "More stations": "Plus de stations",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "Issu de l'annuaire communautaire libre radio-browser.info, les plus écoutées en premier. Seules les stations MP3 sont listées. ▶ lit une station ici dans le navigateur, « Ajouter » l'enregistre sur votre PS5. Ou ajoutez vous-même une adresse :",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "Issu de l'annuaire communautaire libre radio-browser.info, les plus écoutées en premier. Seules les stations MP3 sont listées. ▶ lit une station ici dans le navigateur, « Ajouter » l'enregistre sur votre PS5.",
+  "Or add an address yourself:": "Ou ajoutez vous-même une adresse :",
+  "Game": "Jeu",
+  "Add all": "Tout ajouter",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "Les stations de radio des jeux GTA, depuis gtaradio.net. ▶ lit une station ici dans le navigateur, « Ajouter » l'enregistre sur votre PS5. Votre PS5 accepte jusqu'à 15 stations.",
   "Name": "Nom",
   "Genre (optional)": "Genre (facultatif)",
   "https://… stream address": "https://… adresse du flux",
@@ -1241,7 +1265,6 @@ var I18N = {
   "Cancel": "Annulla",
   "User and password are kept on your PS5, in": "Utente e password restano sulla tua PS5, in",
   ". For Jellyfin only a sign-in token is kept there, not your password.": ". Per Jellyfin lì viene salvato solo un token di accesso, non la tua password.",
-  "Browse stations": "Sfoglia le stazioni",
   "Name (empty: the most popular)": "Nome (vuoto: le più popolari)",
   "Station name": "Nome della stazione",
   "Country": "Paese",
@@ -1249,7 +1272,11 @@ var I18N = {
   "Show stations": "Mostra stazioni",
   "Genre": "Genere",
   "More stations": "Altre stazioni",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "Dalla directory libera della community radio-browser.info, le più ascoltate per prime. Sono elencate solo stazioni MP3. ▶ riproduce una stazione qui nel browser, «Aggiungi» la mette sulla tua PS5. Oppure aggiungi tu un indirizzo:",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "Dalla directory libera della community radio-browser.info, le più ascoltate per prime. Sono elencate solo stazioni MP3. ▶ riproduce una stazione qui nel browser, «Aggiungi» la mette sulla tua PS5.",
+  "Or add an address yourself:": "Oppure aggiungi tu un indirizzo:",
+  "Game": "Gioco",
+  "Add all": "Aggiungi tutte",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "Le stazioni radio dei giochi GTA, da gtaradio.net. ▶ riproduce una stazione qui nel browser, «Aggiungi» la mette sulla tua PS5. La tua PS5 contiene fino a 15 stazioni.",
   "Name": "Nome",
   "Genre (optional)": "Genere (facoltativo)",
   "https://… stream address": "https://… indirizzo dello stream",
@@ -1454,7 +1481,6 @@ var I18N = {
   "Cancel": "Cancelar",
   "User and password are kept on your PS5, in": "O utilizador e a palavra-passe são guardados na sua PS5, em",
   ". For Jellyfin only a sign-in token is kept there, not your password.": ". Para o Jellyfin, apenas é guardado aí um token de sessão, não a sua palavra-passe.",
-  "Browse stations": "Explorar estações",
   "Name (empty: the most popular)": "Nome (vazio: as mais populares)",
   "Station name": "Nome da estação",
   "Country": "País",
@@ -1462,7 +1488,11 @@ var I18N = {
   "Show stations": "Mostrar estações",
   "Genre": "Género",
   "More stations": "Mais estações",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "Do diretório comunitário livre radio-browser.info, as mais ouvidas primeiro. Só são listadas estações MP3. ▶ reproduz uma estação aqui no browser, «Adicionar» coloca-a na sua PS5. Ou adicione um endereço:",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "Do diretório comunitário livre radio-browser.info, as mais ouvidas primeiro. Só são listadas estações MP3. ▶ reproduz uma estação aqui no browser, «Adicionar» coloca-a na sua PS5.",
+  "Or add an address yourself:": "Ou adicione um endereço:",
+  "Game": "Jogo",
+  "Add all": "Adicionar todas",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "As estações de rádio dos jogos GTA, de gtaradio.net. ▶ reproduz uma estação aqui no browser, «Adicionar» coloca-a na sua PS5. A sua PS5 guarda até 15 estações.",
   "Name": "Nome",
   "Genre (optional)": "Género (opcional)",
   "https://… stream address": "https://… endereço do stream",
@@ -1667,7 +1697,6 @@ var I18N = {
   "Cancel": "Annuleren",
   "User and password are kept on your PS5, in": "Gebruiker en wachtwoord worden op je PS5 bewaard, in",
   ". For Jellyfin only a sign-in token is kept there, not your password.": ". Voor Jellyfin wordt daar alleen een inlogtoken bewaard, niet je wachtwoord.",
-  "Browse stations": "Zenders bekijken",
   "Name (empty: the most popular)": "Naam (leeg: de populairste)",
   "Station name": "Zendernaam",
   "Country": "Land",
@@ -1675,7 +1704,11 @@ var I18N = {
   "Show stations": "Zenders tonen",
   "Genre": "Genre",
   "More stations": "Meer zenders",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "Uit de gratis communitygids radio-browser.info, meest beluisterd eerst. Alleen MP3-zenders worden getoond. ▶ speelt een zender hier in de browser af, Toevoegen zet hem op je PS5. Of voeg zelf een adres toe:",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "Uit de gratis communitygids radio-browser.info, meest beluisterd eerst. Alleen MP3-zenders worden getoond. ▶ speelt een zender hier in de browser af, Toevoegen zet hem op je PS5.",
+  "Or add an address yourself:": "Of voeg zelf een adres toe:",
+  "Game": "Spel",
+  "Add all": "Alles toevoegen",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "De radiozenders van de GTA-games, van gtaradio.net. ▶ speelt een zender hier in de browser af, Toevoegen zet hem op je PS5. Je PS5 houdt tot 15 zenders.",
   "Name": "Naam",
   "Genre (optional)": "Genre (optioneel)",
   "https://… stream address": "https://… streamadres",
@@ -1880,7 +1913,6 @@ var I18N = {
   "Cancel": "Anuluj",
   "User and password are kept on your PS5, in": "Użytkownik i hasło są przechowywane na twoim PS5, w pliku",
   ". For Jellyfin only a sign-in token is kept there, not your password.": ". Dla Jellyfin przechowywany jest tam tylko token logowania, nie twoje hasło.",
-  "Browse stations": "Przeglądaj stacje",
   "Name (empty: the most popular)": "Nazwa (puste: najpopularniejsze)",
   "Station name": "Nazwa stacji",
   "Country": "Kraj",
@@ -1888,7 +1920,11 @@ var I18N = {
   "Show stations": "Pokaż stacje",
   "Genre": "Gatunek",
   "More stations": "Więcej stacji",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "Z darmowego katalogu społeczności radio-browser.info, najczęściej słuchane na początku. Wyświetlane są tylko stacje MP3. ▶ odtwarza stację tutaj w przeglądarce, Dodaj umieszcza ją na twoim PS5. Albo dodaj adres samodzielnie:",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "Z darmowego katalogu społeczności radio-browser.info, najczęściej słuchane na początku. Wyświetlane są tylko stacje MP3. ▶ odtwarza stację tutaj w przeglądarce, Dodaj umieszcza ją na twoim PS5.",
+  "Or add an address yourself:": "Albo dodaj adres samodzielnie:",
+  "Game": "Gra",
+  "Add all": "Dodaj wszystkie",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "Stacje radiowe z gier GTA, z gtaradio.net. ▶ odtwarza stację tutaj w przeglądarce, Dodaj umieszcza ją na twoim PS5. Twoje PS5 mieści do 15 stacji.",
   "Name": "Nazwa",
   "Genre (optional)": "Gatunek (opcjonalnie)",
   "https://… stream address": "https://… adres strumienia",
@@ -2093,7 +2129,6 @@ var I18N = {
   "Cancel": "Anulează",
   "User and password are kept on your PS5, in": "Utilizatorul și parola sunt păstrate pe PS5-ul tău, în",
   ". For Jellyfin only a sign-in token is kept there, not your password.": ". Pentru Jellyfin se păstrează acolo doar un token de conectare, nu parola ta.",
-  "Browse stations": "Răsfoiește posturi",
   "Name (empty: the most popular)": "Nume (gol: cele mai populare)",
   "Station name": "Numele postului",
   "Country": "Țară",
@@ -2101,7 +2136,11 @@ var I18N = {
   "Show stations": "Afișează posturile",
   "Genre": "Gen",
   "More stations": "Mai multe posturi",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "Din directorul gratuit al comunității radio-browser.info, cele mai ascultate primele. Sunt listate doar posturile MP3. ▶ redă un post aici în browser, Adaugă îl pune pe PS5-ul tău. Sau adaugă singur o adresă:",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "Din directorul gratuit al comunității radio-browser.info, cele mai ascultate primele. Sunt listate doar posturile MP3. ▶ redă un post aici în browser, Adaugă îl pune pe PS5-ul tău.",
+  "Or add an address yourself:": "Sau adaugă singur o adresă:",
+  "Game": "Joc",
+  "Add all": "Adaugă toate",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "Posturile de radio din jocurile GTA, de la gtaradio.net. ▶ redă un post aici în browser, Adaugă îl pune pe PS5-ul tău. PS5-ul tău ține până la 15 posturi.",
   "Name": "Nume",
   "Genre (optional)": "Gen (opțional)",
   "https://… stream address": "https://… adresa streamului",
@@ -2306,7 +2345,6 @@ var I18N = {
   "Cancel": "Mégse",
   "User and password are kept on your PS5, in": "A felhasználó és a jelszó a PS5-ödön van tárolva, itt:",
   ". For Jellyfin only a sign-in token is kept there, not your password.": ". A Jellyfinhez csak egy bejelentkezési token van ott, a jelszavad nem.",
-  "Browse stations": "Állomások böngészése",
   "Name (empty: the most popular)": "Név (üres: a legnépszerűbbek)",
   "Station name": "Állomás neve",
   "Country": "Ország",
@@ -2314,7 +2352,11 @@ var I18N = {
   "Show stations": "Állomások mutatása",
   "Genre": "Műfaj",
   "More stations": "További állomások",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "A radio-browser.info ingyenes közösségi katalógusából, a leghallgatottabbak elöl. Csak MP3-állomások szerepelnek. A ▶ itt a böngészőben játssza le az állomást, a Hozzáadás a PS5-ödre teszi. Vagy adj meg magad egy címet:",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "A radio-browser.info ingyenes közösségi katalógusából, a leghallgatottabbak elöl. Csak MP3-állomások szerepelnek. A ▶ itt a böngészőben játssza le az állomást, a Hozzáadás a PS5-ödre teszi.",
+  "Or add an address yourself:": "Vagy adj meg magad egy címet:",
+  "Game": "Játék",
+  "Add all": "Összes hozzáadása",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "A GTA-játékok rádióállomásai a gtaradio.net-ről. A ▶ itt a böngészőben játssza le az állomást, a Hozzáadás a PS5-ödre teszi. A PS5-öd legfeljebb 15 állomást tárol.",
   "Name": "Név",
   "Genre (optional)": "Műfaj (nem kötelező)",
   "https://… stream address": "https://… stream címe",
@@ -2519,7 +2561,6 @@ var I18N = {
   "Cancel": "Отмена",
   "User and password are kept on your PS5, in": "Имя пользователя и пароль хранятся на вашей PS5 в файле",
   ". For Jellyfin only a sign-in token is kept there, not your password.": ". Для Jellyfin там хранится только токен входа, а не ваш пароль.",
-  "Browse stations": "Каталог станций",
   "Name (empty: the most popular)": "Название (пусто — самые популярные)",
   "Station name": "Название станции",
   "Country": "Страна",
@@ -2527,7 +2568,11 @@ var I18N = {
   "Show stations": "Показать станции",
   "Genre": "Жанр",
   "More stations": "Ещё станции",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "Из открытого каталога сообщества radio-browser.info, сначала самые популярные. Показаны только MP3-станции. ▶ воспроизводит станцию здесь, в браузере, «Добавить» сохраняет её на вашу PS5. Или добавьте адрес сами:",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "Из открытого каталога сообщества radio-browser.info, сначала самые популярные. Показаны только MP3-станции. ▶ воспроизводит станцию здесь, в браузере, «Добавить» сохраняет её на вашу PS5.",
+  "Or add an address yourself:": "Или добавьте адрес сами:",
+  "Game": "Игра",
+  "Add all": "Добавить все",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "Радиостанции игр GTA с gtaradio.net. ▶ воспроизводит станцию здесь, в браузере, «Добавить» сохраняет её на вашу PS5. Ваша PS5 вмещает до 15 станций.",
   "Name": "Название",
   "Genre (optional)": "Жанр (необязательно)",
   "https://… stream address": "https://… адрес потока",
@@ -2732,7 +2777,6 @@ var I18N = {
   "Cancel": "Скасувати",
   "User and password are kept on your PS5, in": "Ім’я користувача та пароль зберігаються на вашій PS5 у файлі",
   ". For Jellyfin only a sign-in token is kept there, not your password.": ". Для Jellyfin там зберігається лише токен входу, а не ваш пароль.",
-  "Browse stations": "Каталог станцій",
   "Name (empty: the most popular)": "Назва (порожньо — найпопулярніші)",
   "Station name": "Назва станції",
   "Country": "Країна",
@@ -2740,7 +2784,11 @@ var I18N = {
   "Show stations": "Показати станції",
   "Genre": "Жанр",
   "More stations": "Більше станцій",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "З відкритого каталогу спільноти radio-browser.info, спершу найпопулярніші. Показано лише MP3-станції. ▶ відтворює станцію тут, у браузері, «Додати» зберігає її на вашу PS5. Або додайте адресу самостійно:",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "З відкритого каталогу спільноти radio-browser.info, спершу найпопулярніші. Показано лише MP3-станції. ▶ відтворює станцію тут, у браузері, «Додати» зберігає її на вашу PS5.",
+  "Or add an address yourself:": "Або додайте адресу самостійно:",
+  "Game": "Гра",
+  "Add all": "Додати всі",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "Радіостанції ігор GTA з gtaradio.net. ▶ відтворює станцію тут, у браузері, «Додати» зберігає її на вашу PS5. Ваша PS5 вміщує до 15 станцій.",
   "Name": "Назва",
   "Genre (optional)": "Жанр (необов’язково)",
   "https://… stream address": "https://… адреса потоку",
@@ -2945,7 +2993,6 @@ var I18N = {
   "Cancel": "İptal",
   "User and password are kept on your PS5, in": "Kullanıcı adı ve parola PS5'inde şurada saklanır:",
   ". For Jellyfin only a sign-in token is kept there, not your password.": ". Jellyfin için orada parolan değil, yalnızca bir oturum belirteci saklanır.",
-  "Browse stations": "İstasyonlara göz at",
   "Name (empty: the most popular)": "Ad (boş: en popülerler)",
   "Station name": "İstasyon adı",
   "Country": "Ülke",
@@ -2953,7 +3000,11 @@ var I18N = {
   "Show stations": "İstasyonları göster",
   "Genre": "Tür",
   "More stations": "Daha fazla istasyon",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "Ücretsiz topluluk dizini radio-browser.info'dan, en çok dinlenenler önce. Yalnızca MP3 istasyonları listelenir. ▶ bir istasyonu burada tarayıcıda çalar, Ekle onu PS5'ine ekler. Ya da kendin bir adres ekle:",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "Ücretsiz topluluk dizini radio-browser.info'dan, en çok dinlenenler önce. Yalnızca MP3 istasyonları listelenir. ▶ bir istasyonu burada tarayıcıda çalar, Ekle onu PS5'ine ekler.",
+  "Or add an address yourself:": "Ya da kendin bir adres ekle:",
+  "Game": "Oyun",
+  "Add all": "Tümünü ekle",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "GTA oyunlarının radyo istasyonları, gtaradio.net'ten. ▶ bir istasyonu burada tarayıcıda çalar, Ekle onu PS5'ine ekler. PS5'in en fazla 15 istasyon tutar.",
   "Name": "Ad",
   "Genre (optional)": "Tür (isteğe bağlı)",
   "https://… stream address": "https://… yayın adresi",
@@ -3158,7 +3209,6 @@ var I18N = {
   "Cancel": "キャンセル",
   "User and password are kept on your PS5, in": "ユーザー名とパスワードはPS5の",
   ". For Jellyfin only a sign-in token is kept there, not your password.": "に保存されます。Jellyfinの場合はパスワードではなく、サインイントークンのみが保存されます。",
-  "Browse stations": "局を探す",
   "Name (empty: the most popular)": "名前（空欄：人気順）",
   "Station name": "局名",
   "Country": "国",
@@ -3166,7 +3216,11 @@ var I18N = {
   "Show stations": "局を表示",
   "Genre": "ジャンル",
   "More stations": "さらに表示",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "無料のコミュニティディレクトリradio-browser.infoから、聴取数の多い順に表示しています。MP3の局のみ表示されます。▶でブラウザー上で再生、「追加」でPS5に追加します。アドレスを直接追加することもできます：",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "無料のコミュニティディレクトリradio-browser.infoから、聴取数の多い順に表示しています。MP3の局のみ表示されます。▶でブラウザー上で再生、「追加」でPS5に追加します。",
+  "Or add an address yourself:": "アドレスを直接追加することもできます：",
+  "Game": "ゲーム",
+  "Add all": "すべて追加",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "GTAシリーズのラジオ局（gtaradio.net提供）。▶でブラウザー上で再生、「追加」でPS5に追加します。PS5には最大15局まで登録できます。",
   "Name": "名前",
   "Genre (optional)": "ジャンル（任意）",
   "https://… stream address": "https://… ストリームのアドレス",
@@ -3371,7 +3425,6 @@ var I18N = {
   "Cancel": "취소",
   "User and password are kept on your PS5, in": "사용자 이름과 비밀번호는 PS5의",
   ". For Jellyfin only a sign-in token is kept there, not your password.": "에 저장됩니다. Jellyfin은 비밀번호 대신 로그인 토큰만 저장됩니다.",
-  "Browse stations": "방송국 찾아보기",
   "Name (empty: the most popular)": "이름 (비우면 인기순)",
   "Station name": "방송국 이름",
   "Country": "국가",
@@ -3379,7 +3432,11 @@ var I18N = {
   "Show stations": "방송국 보기",
   "Genre": "장르",
   "More stations": "방송국 더 보기",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "무료 커뮤니티 디렉터리 radio-browser.info에서 가져온 목록이며, 청취자가 많은 순서로 표시됩니다. MP3 방송국만 표시됩니다. ▶를 누르면 브라우저에서 재생되고, \"추가\"를 누르면 PS5에 추가됩니다. 주소를 직접 추가할 수도 있습니다:",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "무료 커뮤니티 디렉터리 radio-browser.info에서 가져온 목록이며, 청취자가 많은 순서로 표시됩니다. MP3 방송국만 표시됩니다. ▶를 누르면 브라우저에서 재생되고, \"추가\"를 누르면 PS5에 추가됩니다.",
+  "Or add an address yourself:": "주소를 직접 추가할 수도 있습니다:",
+  "Game": "게임",
+  "Add all": "모두 추가",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "GTA 게임의 라디오 방송국이며, gtaradio.net에서 가져옵니다. ▶를 누르면 브라우저에서 재생되고, \"추가\"를 누르면 PS5에 추가됩니다. PS5에는 최대 15개 방송국을 담을 수 있습니다.",
   "Name": "이름",
   "Genre (optional)": "장르 (선택)",
   "https://… stream address": "https://… 스트림 주소",
@@ -3584,7 +3641,6 @@ var I18N = {
   "Cancel": "取消",
   "User and password are kept on your PS5, in": "用户名和密码保存在你的 PS5 上的",
   ". For Jellyfin only a sign-in token is kept there, not your password.": "中。对于 Jellyfin，只保存登录令牌，不保存密码。",
-  "Browse stations": "浏览电台",
   "Name (empty: the most popular)": "名称（留空：最热门）",
   "Station name": "电台名称",
   "Country": "国家/地区",
@@ -3592,7 +3648,11 @@ var I18N = {
   "Show stations": "显示电台",
   "Genre": "流派",
   "More stations": "更多电台",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "来自免费社区目录 radio-browser.info，按收听人数排序。仅列出 MP3 电台。▶ 在浏览器中播放电台，“添加”将其加入你的 PS5。也可以自行添加地址：",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "来自免费社区目录 radio-browser.info，按收听人数排序。仅列出 MP3 电台。▶ 在浏览器中播放电台，“添加”将其加入你的 PS5。",
+  "Or add an address yourself:": "也可以自行添加地址：",
+  "Game": "游戏",
+  "Add all": "全部添加",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "GTA 系列游戏的电台，来自 gtaradio.net。▶ 在浏览器中播放电台，“添加”将其加入你的 PS5。你的 PS5 最多可保存 15 个电台。",
   "Name": "名称",
   "Genre (optional)": "流派（可选）",
   "https://… stream address": "https://… 流地址",
@@ -3797,7 +3857,6 @@ var I18N = {
   "Cancel": "取消",
   "User and password are kept on your PS5, in": "使用者名稱和密碼儲存在你的 PS5 上的",
   ". For Jellyfin only a sign-in token is kept there, not your password.": "中。Jellyfin 只會儲存登入權杖，不會儲存密碼。",
-  "Browse stations": "瀏覽電台",
   "Name (empty: the most popular)": "名稱（留空：最熱門）",
   "Station name": "電台名稱",
   "Country": "國家/地區",
@@ -3805,7 +3864,11 @@ var I18N = {
   "Show stations": "顯示電台",
   "Genre": "類型",
   "More stations": "更多電台",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "來自免費社群目錄 radio-browser.info，依收聽人數排序。僅列出 MP3 電台。▶ 在瀏覽器中播放電台，「新增」將其加入你的 PS5。也可以自行新增網址：",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "來自免費社群目錄 radio-browser.info，依收聽人數排序。僅列出 MP3 電台。▶ 在瀏覽器中播放電台，「新增」將其加入你的 PS5。",
+  "Or add an address yourself:": "也可以自行新增網址：",
+  "Game": "遊戲",
+  "Add all": "全部新增",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "GTA 系列遊戲的電台，來自 gtaradio.net。▶ 在瀏覽器中播放電台，「新增」將其加入你的 PS5。你的 PS5 最多可儲存 15 個電台。",
   "Name": "名稱",
   "Genre (optional)": "類型（選填）",
   "https://… stream address": "https://… 串流網址",
@@ -4010,7 +4073,6 @@ var I18N = {
   "Cancel": "ยกเลิก",
   "User and password are kept on your PS5, in": "ชื่อผู้ใช้และรหัสผ่านถูกเก็บไว้บน PS5 ของคุณ ในไฟล์",
   ". For Jellyfin only a sign-in token is kept there, not your password.": " สำหรับ Jellyfin จะเก็บไว้เฉพาะโทเค็นการลงชื่อเข้าใช้ ไม่ใช่รหัสผ่านของคุณ",
-  "Browse stations": "เรียกดูสถานี",
   "Name (empty: the most popular)": "ชื่อ (เว้นว่าง: ยอดนิยมที่สุด)",
   "Station name": "ชื่อสถานี",
   "Country": "ประเทศ",
@@ -4018,7 +4080,11 @@ var I18N = {
   "Show stations": "แสดงสถานี",
   "Genre": "แนวเพลง",
   "More stations": "สถานีเพิ่มเติม",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "จากไดเรกทอรีชุมชนฟรี radio-browser.info เรียงจากที่มีผู้ฟังมากที่สุด แสดงเฉพาะสถานี MP3 ▶ เล่นสถานีที่นี่ในเบราว์เซอร์ ส่วน “เพิ่ม” จะบันทึกสถานีลงใน PS5 ของคุณ หรือเพิ่มที่อยู่เอง:",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "จากไดเรกทอรีชุมชนฟรี radio-browser.info เรียงจากที่มีผู้ฟังมากที่สุด แสดงเฉพาะสถานี MP3 ▶ เล่นสถานีที่นี่ในเบราว์เซอร์ ส่วน “เพิ่ม” จะบันทึกสถานีลงใน PS5 ของคุณ",
+  "Or add an address yourself:": "หรือเพิ่มที่อยู่เอง:",
+  "Game": "เกม",
+  "Add all": "เพิ่มทั้งหมด",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "สถานีวิทยุจากเกม GTA จาก gtaradio.net ▶ เล่นสถานีที่นี่ในเบราว์เซอร์ ส่วน “เพิ่ม” จะบันทึกสถานีลงใน PS5 ของคุณ PS5 ของคุณเก็บได้สูงสุด 15 สถานี",
   "Name": "ชื่อ",
   "Genre (optional)": "แนวเพลง (ไม่บังคับ)",
   "https://… stream address": "https://… ที่อยู่สตรีม",
@@ -4223,7 +4289,6 @@ var I18N = {
   "Cancel": "إلغاء",
   "User and password are kept on your PS5, in": "يُحفظ اسم المستخدم وكلمة المرور على PS5 الخاص بك، في الملف",
   ". For Jellyfin only a sign-in token is kept there, not your password.": ". أما لـ Jellyfin فيُحفظ هناك رمز تسجيل الدخول فقط، وليس كلمة المرور.",
-  "Browse stations": "تصفح المحطات",
   "Name (empty: the most popular)": "الاسم (فارغ: الأكثر شعبية)",
   "Station name": "اسم المحطة",
   "Country": "البلد",
@@ -4231,7 +4296,11 @@ var I18N = {
   "Show stations": "عرض المحطات",
   "Genre": "النوع",
   "More stations": "المزيد من المحطات",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "من الدليل المجتمعي المجاني radio-browser.info، الأكثر استماعًا أولًا. تُعرض محطات MP3 فقط. ▶ يشغّل المحطة هنا في المتصفح، و«إضافة» يضعها على PS5 الخاص بك. أو أضف عنوانًا بنفسك:",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "من الدليل المجتمعي المجاني radio-browser.info، الأكثر استماعًا أولًا. تُعرض محطات MP3 فقط. ▶ يشغّل المحطة هنا في المتصفح، و«إضافة» يضعها على PS5 الخاص بك.",
+  "Or add an address yourself:": "أو أضف عنوانًا بنفسك:",
+  "Game": "اللعبة",
+  "Add all": "إضافة الكل",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "محطات الراديو في ألعاب GTA، من gtaradio.net. ▶ يشغّل المحطة هنا في المتصفح، و«إضافة» يضعها على PS5 الخاص بك. يتسع PS5 الخاص بك لما يصل إلى 15 محطة.",
   "Name": "الاسم",
   "Genre (optional)": "النوع (اختياري)",
   "https://… stream address": "https://… عنوان البث",
@@ -4436,7 +4505,6 @@ var I18N = {
   "Cancel": "لغو",
   "User and password are kept on your PS5, in": "نام کاربری و گذرواژه روی PS5 شما نگه داشته می‌شوند، در فایل",
   ". For Jellyfin only a sign-in token is kept there, not your password.": ". برای Jellyfin فقط یک توکن ورود آنجا نگه داشته می‌شود، نه گذرواژهٔ شما.",
-  "Browse stations": "مرور ایستگاه‌ها",
   "Name (empty: the most popular)": "نام (خالی: محبوب‌ترین‌ها)",
   "Station name": "نام ایستگاه",
   "Country": "کشور",
@@ -4444,7 +4512,11 @@ var I18N = {
   "Show stations": "نمایش ایستگاه‌ها",
   "Genre": "سبک",
   "More stations": "ایستگاه‌های بیشتر",
-  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5. Or add an address yourself:": "از فهرست رایگان و مردمی radio-browser.info، پرشنونده‌ترین‌ها اول. فقط ایستگاه‌های MP3 فهرست شده‌اند. ▶ ایستگاه را همین‌جا در مرورگر پخش می‌کند و «افزودن» آن را روی PS5 شما قرار می‌دهد. یا خودتان یک نشانی اضافه کنید:",
+  "From the free community directory radio-browser.info, most listened first. Only MP3 stations are listed. ▶ plays a station here in the browser, Add puts it on your PS5.": "از فهرست رایگان و مردمی radio-browser.info، پرشنونده‌ترین‌ها اول. فقط ایستگاه‌های MP3 فهرست شده‌اند. ▶ ایستگاه را همین‌جا در مرورگر پخش می‌کند و «افزودن» آن را روی PS5 شما قرار می‌دهد.",
+  "Or add an address yourself:": "یا خودتان یک نشانی اضافه کنید:",
+  "Game": "بازی",
+  "Add all": "افزودن همه",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "ایستگاه‌های رادیویی بازی‌های GTA، از gtaradio.net. ▶ ایستگاه را همین‌جا در مرورگر پخش می‌کند و «افزودن» آن را روی PS5 شما قرار می‌دهد. PS5 شما تا ۱۵ ایستگاه را نگه می‌دارد.",
   "Name": "نام",
   "Genre (optional)": "سبک (اختیاری)",
   "https://… stream address": "https://… نشانی جریان",
@@ -5203,9 +5275,9 @@ function sourceWhy(w) {
 function stationsText() {
   return state.stations.map(function (s) { return s.name + (s.genre ? "|" + s.genre : "") + "=" + s.url; }).join("\n") + "\n";
 }
-function saveStations(msg, checking, expect) {
+function saveStations(msg, checking, expect, box) {
   render();
-  var say = function (t) { $("s-msg").textContent = t; if (expect) $("f-msg").textContent = t; };
+  var say = function (t) { $("s-msg").textContent = t; if (expect) $(box || "f-msg").textContent = t; };
   if (checking) say(t("Checking the station on your PS5…"));
   api("/api/stations", stationsText()).then(function () {
     if (!expect) { say(msg); return; }
@@ -5256,7 +5328,8 @@ function findStations(i) {
     throw e;
   });
 }
-function foundRow(st) {
+function foundRow(st, box) {
+  box = box || "f-msg";
   var addr = st.url_resolved || st.url;
   if (!/^https?:\/\//i.test(addr || "")) return null;
   /* a name as stations.txt can hold it: no leading sign (a # would make the line a comment) */
@@ -5275,10 +5348,10 @@ function foundRow(st) {
   var have = state.stations.some(function (x) { return x.url === addr; });
   var add = el("button", "go", have ? t("Added") : t("Add")); add.setAttribute("aria-label", t("Add {name}", { name: name })); add.disabled = have;
   add.onclick = function () {
-    if (state.stations.length >= MAX_STATIONS) { $("f-msg").textContent = t("Your list is full. Remove a station first."); return; }
+    if (state.stations.length >= MAX_STATIONS) { $(box).textContent = t("Your list is full. Remove a station first."); return; }
     add.disabled = true;
     state.stations.push({ name: name, genre: genre, url: addr, icon: fav ? st.favicon : "" });
-    saveStations(t("Added {name}", { name: name }), true, name);
+    saveStations(t("Added {name}", { name: name }), true, name, box);
     /* its logo, when the PS5 can fetch and use it (PNG or JPEG); else the made picture */
     (fav ? api("/api/icon", name + "\n" + st.favicon) : Promise.reject()).catch(function () { return sendIcon(name, genre); }).then(function () {
       $("stations").dataset.sig = ""; render();               /* the PS5 has a picture now: show it in the list */
@@ -5315,6 +5388,152 @@ $("findstation").onsubmit = function (ev) {
   browse(false);
 };
 $("f-more").onclick = function () { browse(true); };
+/* The stations of the GTA games that gtaradio.net streams, as its playlist https://gtaradio.net/streaming lists them
+   (read 2026-12-18; the site sends no CORS header, so the page carries the list). A name two games share gets the
+   game's short name, as the PS5 keeps a station's picture by its name. */
+var GTA_RADIO = [
+  { game: "GTA V", short: "GTA V", list: [
+    ["Los Santos Rock Radio","5/los-santos-rock-radio","los-santos-rock-radio-BA-fajBQ.webp"],
+    ["Non-Stop-Pop FM","5/non-stop-pop-fm","non-stop-pop-fm-C4bDIbw4.webp"],
+    ["Radio Los Santos","5/radio-los-santos","radio-los-santos-M5FPv4AK.webp"],
+    ["Channel X","5/channel-x","channel-x-582nuG8h.webp"],
+    ["West Coast Talk Radio","5/west-coast-talk-radio","west-coast-talk-radio-CDMVlK10.webp"],
+    ["Rebel Radio","5/rebel-radio","rebel-radio-Dh-d1qRH.webp"],
+    ["Soulwax FM","5/soulwax-fm","soulwax-fm-DJ2FvVRb.webp"],
+    ["East Los FM","5/east-los-fm","east-los-fm-BNjB1tWa.webp"],
+    ["West Coast Classics","5/west-coast-classics","west-coast-classics-D-3Ft8a6.webp"],
+    ["Blaine County Radio","5/blaine-county-radio","blaine-county-radio-DIW-Y-lR.webp"],
+    ["The Blue Ark","5/the-blue-ark","the-blue-ark-D9FkLM59.webp"],
+    ["Worldwide FM","5/worldwide-fm","worldwide-fm-D0ZZwDul.webp"],
+    ["FlyLo FM","5/flylo-fm","flylo-fm-BVFN9DVS.webp"],
+    ["The Lowdown 91.1","5/the-lowdown-91-1","the-lowdown-91-1-UingAWYD.webp"],
+    ["Radio Mirror Park","5/radio-mirror-park","radio-mirror-park-BRlegGzJ.webp"],
+    ["Space 103.2","5/space-103-2","space-103-2-oqtT4VqV.webp"],
+    ["Vinewood Boulevard Radio","5/vinewood-boulevard-radio","vinewood-boulevard-radio-CC6vM6Wr.webp"],
+    ["The Lab","5/the-lab","the-lab-4s2MpVjf.webp"],
+    ["blonded Los Santos 97.8 FM","5/blonded-los-santos-97-8-fm","blonded-los-santos-97-8-fm-DxzDwHao.webp"],
+    ["Los Santos Underground Radio","5/los-santos-underground-radio","los-santos-underground-radio-BmzCIRg0.webp"],
+    ["iFruit Radio","5/ifruit-radio","ifruit-radio-D-hHp5TU.webp"],
+    ["Still Slipping Los Santos","5/still-slipping-los-santos","still-slipping-los-santos-CoEkwmZ2.webp"],
+    ["Kult FM","5/kult-fm","kult-fm-B8I0znv4.webp"],
+    ["Music Locker Radio","5/music-locker-radio","music-locker-radio-B_Wc9TCD.webp"],
+    ["Media Player","5/media-player","media-player-Dj-77saQ.webp"],
+    ["MOTOMAMI Los Santos","5/motomami-los-santos","motomami-los-santos-BkXWKJFm.webp"]] },
+  { game: "GTA IV", short: "GTA IV", list: [
+    ["International Funk 99","4/afro_beat","afro_beat-DG46T5pG.png"],
+    ["Tuff Gong Radio","4/babylon","babylon-DFPNbeje.png"],
+    ["The Vibe 98.8","4/the_vibe","the_vibe-8G0n8AgW.png"],
+    ["Liberty Rock Radio 97.8","4/liberty_rock","liberty_rock-_KkSFRMc.png"],
+    ["Jazz Nation Radio 108.5","4/jazz_nation","jazz_nation-xihCJ2LH.png"],
+    ["Massive B Soundsystem 96.9","4/bobby_konders","bobby_konders-BakHYsXc.png"],
+    ["Self Actualization FM","4/meditation","meditation-BFYAG2d3.png"],
+    ["K109 The Studio","4/k109_the_studio","k109_the_studio-jSHMlYLJ.png"],
+    ["Vice City FM","4/vcfm","vcfm-C2GwzKEn.png"],
+    ["We Know The Truth","4/wktt","wktt-DXPQ0n7t.png"],
+    ["Liberty City Hardcore","4/hardcore","hardcore-DX5ZNchq.png"],
+    ["The Journey","4/classical_ambient","classical_ambient-IIXQZhsa.png"],
+    ["Fusion FM","4/fusion_fm","fusion_fm-Be5GtpDw.png"],
+    ["The Beat 102.7","4/beat_95","beat_95-Vka9ahZu.png"],
+    ["Ram Jam FM","4/ramjamfm","ramjamfm-Bd4L2rme.png"],
+    ["Radio Broker","4/dance_rock","dance_rock-DWpXjK7P.png"],
+    ["Vladivostok FM","4/vladivostok","vladivostok-BkOA1X3o.png"],
+    ["Public Liberty Radio","4/plr","plr-chB_Uny6.png"],
+    ["San Juan Sounds","4/san_juan_sounds","san_juan_sounds-YeApARPs.png"],
+    ["Electro Choc","4/dance_mix","dance_mix-DSnkVSVs.png"],
+    ["The Classics 104.1","4/ny_classics","ny_classics-DOFK-p55.png"],
+    ["Integrity 2.0","4/lazlow","lazlow-CVZww43x.png"]] },
+  { game: "GTA Vice City Stories", short: "GTA VCS", list: [
+    ["Flash FM","vcs/flash","flash-ChIEOZRy.png"],
+    ["V-Rock","vcs/vrock","vrock-DjlnGF59.png"],
+    ["Paradise FM","vcs/paradise","paradise-CB782t23.png"],
+    ["VCPR","vcs/vcpr","vcpr-DI-HiNX7.png"],
+    ["VCFL","vcs/vcfl","vcfl-BJS2CyTH.png"],
+    ["Wave 103","vcs/wave","wave-Dctv9jc0.png"],
+    ["Fresh FM","vcs/fresh","fresh-C8xEBxwy.png"],
+    ["Espantoso","vcs/espant","espant-DH2E9OfT.png"],
+    ["Emotion 98.3","vcs/emotion","emotion-DqId-Fpx.png"]] },
+  { game: "GTA Liberty City Stories", short: "GTA LCS", list: [
+    ["Head Radio","lcs/head","head-DfVxRZG2.png"],
+    ["Double Cleff FM","lcs/double","double-DTLBMuGj.png"],
+    ["K-Jah","lcs/kjah","kjah-GZ5Hbv5K.png"],
+    ["Rise FM","lcs/rise","rise-CPLUW2nf.png"],
+    ["Lips 106","lcs/lips","lips-UIMefkJG.png"],
+    ["Radio Del Mundo","lcs/mundo","mundo-z-9oKCuf.png"],
+    ["MSX 98","lcs/msx","msx-BrPhXc6i.png"],
+    ["Flashback FM","lcs/flash","flash-CZS6Swi9.png"],
+    ["The Liberty Jam","lcs/lcj","lcj-zuDx421e.png"],
+    ["Liberty City Free Radio","lcs/lcfr","lcfr-CumtssgZ.png"]] },
+  { game: "GTA San Andreas", short: "GTA SA", list: [
+    ["Bounce FM","sa/bounce-fm","bounce-fm-DBnGFc0B.png"],
+    ["CSR 103.9","sa/csr","csr-D7l6mUnO.png"],
+    ["K-DST","sa/k-dst","k-dst-D1NsRPFj.png"],
+    ["K-JAH West","sa/k-jah","k-jah-BLUI6aOm.png"],
+    ["K-Rose","sa/k-rose","k-rose-C6gZyPSh.png"],
+    ["Master Sounds 98.3","sa/master-sounds","master-sounds-faMrZ24G.png"],
+    ["Playback FM","sa/playback-fm","playback-fm-D3Lfxn7K.png"],
+    ["Radio Los Santos","sa/radio-los-santos","radio-los-santos-BdirEyIL.png"],
+    ["Radio X","sa/radio-x","radio-x-Bd7TF4Yg.png"],
+    ["SF-UR","sa/sfur","sfur-5z0RBQd7.png"],
+    ["WCTR","sa/wctr","wctr-CZWFSeXo.png"]] },
+  { game: "GTA Vice City", short: "GTA VC", list: [
+    ["Emotion 98.3","vc/emotion","emotion-BE5c9YJO.png"],
+    ["Espantoso","vc/espant","espant-Dk-8jQFT.png"],
+    ["Fever 105","vc/fever","fever-CTpJJE9h.png"],
+    ["Flash FM","vc/flash","flash-Btsl3USC.png"],
+    ["K-Chat","vc/kchat","kchat-26UhpINr.png"],
+    ["VCPR","vc/vcpr","vcpr-D7RTqI-d.png"],
+    ["V-Rock","vc/vrock","vrock-BepX0fDA.png"],
+    ["Wave 103","vc/wave","wave-BaWz3UDq.png"],
+    ["Wildstyle","vc/wild","wild-wZ7uwnst.png"]] },
+  { game: "GTA III", short: "GTA III", list: [
+    ["Head Radio","3/head","head-DLkJeUpr.png"],
+    ["Double Clef FM","3/class","class-Bq33Q8IC.png"],
+    ["K-JAH","3/kjah","kjah-CiBgjhy8.png"],
+    ["Rise FM","3/rise","rise-C61VL68Y.png"],
+    ["Lips 106","3/lips","lips-xOsPU1rs.png"],
+    ["Game FM","3/game","game-CJfdD1TV.png"],
+    ["MSX FM","3/msx","msx-C_kGiEGC.png"],
+    ["Flashback 95.6","3/flash","flash-D7mHZWdV.png"],
+    ["Chatterbox FM","3/chat","chat-CIxkcrDy.png"]] }
+];
+var GTA_AUDIO = "https://audio.gtaradio.net/", GTA_LOGO = "https://gtaradio.net/build/games/assets/", gtaGame = 0;
+function gtaStations(g) {
+  var seen = {};
+  GTA_RADIO.forEach(function (x) { x.list.forEach(function (s) { seen[s[0].toLowerCase()] = (seen[s[0].toLowerCase()] || 0) + 1; }); });
+  return GTA_RADIO[g].list.map(function (s) {
+    return { name: seen[s[0].toLowerCase()] > 1 ? s[0] + " (" + GTA_RADIO[g].short + ")" : s[0], url: GTA_AUDIO + s[1],
+      tags: GTA_RADIO[g].short, bitrate: 192, favicon: GTA_LOGO + s[2] };
+  });
+}
+function drawGta() {
+  var ul = $("gta"); ul.textContent = "";
+  gtaStations(gtaGame).forEach(function (st) { var li = foundRow(st, "g-msg"); if (li) ul.appendChild(li); });
+  Array.prototype.forEach.call($("g-games").children, function (o, i) { o.classList.toggle("on", i === gtaGame); o.setAttribute("aria-pressed", i === gtaGame ? "true" : "false"); });
+}
+GTA_RADIO.forEach(function (x, i) {
+  var b = el("button", null, x.short); b.type = "button"; b.title = x.game; b.style.background = genreColor(x.short);
+  b.onclick = function () { gtaGame = i; $("g-msg").textContent = ""; drawGta(); };
+  $("g-games").appendChild(b);
+});
+$("gta-fold").ontoggle = function () { if ($("gta-fold").open && !$("gta").children.length) drawGta(); };
+$("g-all").onclick = function () {
+  var added = [];
+  gtaStations(gtaGame).forEach(function (st) {
+    if (state.stations.length >= MAX_STATIONS || state.stations.some(function (x) { return x.url === st.url; })) return;
+    state.stations.push({ name: st.name, genre: st.tags, url: st.url, icon: st.favicon });
+    added.push(st);
+  });
+  if (!added.length) { $("g-msg").textContent = state.stations.length >= MAX_STATIONS ? t("Your list is full. Remove a station first.") : t("Added"); return; }
+  var full = state.stations.length >= MAX_STATIONS && added.length < gtaStations(gtaGame).length;
+  saveStations(t("Added {name}", { name: added.map(function (s) { return s.name; }).join(", ") }) + (full ? " · " + t("Your list is full. Remove a station first.") : ""),
+    true, added[0].name, "g-msg");
+  /* the logos one after the other: the PS5 serves one request at a time; a WebP logo it cannot use gets the made picture */
+  added.reduce(function (p, st) {
+    return p.then(function () {
+      return (/\.(png|jpe?g)$/i.test(st.favicon) ? api("/api/icon", st.name + "\n" + st.favicon) : Promise.reject()).catch(function () { return sendIcon(st.name, st.tags); });
+    });
+  }, Promise.resolve()).then(function () { $("stations").dataset.sig = ""; render(); drawGta(); });
+};
 $("tab-fv").onclick = function () { setTab("fv"); };
 /* The logs, for a report of a problem: the PS5 masks addresses' passwords and tokens before it sends one. */
 var logShown = "";
