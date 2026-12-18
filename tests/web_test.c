@@ -88,6 +88,17 @@ static int icon(int music, const char *name, const char *url) {
     return 0;
 }
 /* The size of <dir>/<rel>, -1 when it is not there. */
+/* gtaradio.net as the player would fetch it: the playlist, one logo, anything else fails. */
+static char g_fetched[200];
+static long gta_http(const char *url, char *out, size_t cap, size_t *len) {
+    snprintf(g_fetched, sizeof g_fetched, "%s", url);
+    const char *body = !strcmp(url, "https://gtaradio.net/streaming") ? "#EXTM3U\n" :
+                       !strcmp(url, "https://gtaradio.net/build/games/assets/a-1.webp") ? "RIFFWEBP" : NULL;
+    if (!body) return 404;
+    *len = strlen(body) < cap ? strlen(body) : cap;
+    memcpy(out, body, *len);
+    return 200;
+}
 static long fsize(const char *rel) {
     char p[512];
     struct stat st;
@@ -312,6 +323,19 @@ int main(int argc, char **argv) {
     assert(http(port, "POST", "/api/picurl", "music 0\nhttps://example.org/bad.jpg", out, sizeof out) == 422);
     assert(http(port, "POST", "/api/picurl", "music 0\nftp://example.org/a.jpg", out, sizeof out) == 400);
     web_fetch_icon = NULL;
+    /* gtaradio.net through the PS5: only its playlist and its logos */
+    assert(http(port, "GET", "/api/gtaradio?u=list", "", out, sizeof out) == 502);                /* no fetch set */
+    web_http = gta_http;
+    assert(http(port, "GET", "/api/gtaradio?u=list", "", out, sizeof out) == 200 && strstr(out, "audio/x-mpegurl") && strstr(out, "\r\n\r\n#EXTM3U"));
+    assert(http(port, "GET", "/api/gtaradio?u=logo/a-1.webp", "", out, sizeof out) == 200 && strstr(out, "image/webp") && strstr(out, "RIFFWEBP"));
+    assert(http(port, "GET", "/api/gtaradio?u=logo/b-2.png", "", out, sizeof out) == 502 && !strcmp(g_fetched, "https://gtaradio.net/build/games/assets/b-2.png"));
+    g_fetched[0] = 0;
+    assert(http(port, "GET", "/api/gtaradio?u=logo/../x.png", "", out, sizeof out) == 400);
+    assert(http(port, "GET", "/api/gtaradio?u=logo/a%2fb.png", "", out, sizeof out) == 400);
+    assert(http(port, "GET", "/api/gtaradio?u=logo/a.exe", "", out, sizeof out) == 400);
+    assert(http(port, "GET", "/api/gtaradio?u=https://evil.example/x.png", "", out, sizeof out) == 400 && !g_fetched[0]);
+    assert(web_gta_file_ok("kjah-CiBgjhy8.png") && web_gta_file_ok("non-stop-pop-fm-C4bDIbw4.webp") && !web_gta_file_ok("") && !web_gta_file_ok("a.webp.sh"));
+    web_http = NULL;
     /* the SoundCloud tracks' artist, title and source */
     snprintf(p, sizeof p, "%s/soundcloud.parts", dir);
     f = fopen(p, "w");

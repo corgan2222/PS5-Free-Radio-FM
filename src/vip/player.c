@@ -1447,6 +1447,13 @@ static int fetch_pic(int music, const char *entry, const char *url) {
     return rc;
 }
 static int fetch_icon(const char *station, const char *url) { return fetch_pic(0, station, url); }
+/* For the web page: an address of gtaradio.net it cannot read itself (web.c, /api/gtaradio). */
+static long web_get(const char *url, char *out, size_t cap, size_t *len) {
+    void *keep = NULL;
+    long st = http_fetch(&keep, url, out, cap, len);
+    http_keep_close(&keep);
+    return st;
+}
 
 /* For the web page: does this address play? Opens it beside what is playing and closes it again. */
 static int check_station(const char *url, char *why, size_t cap) {
@@ -1633,6 +1640,7 @@ int main(void) {
     { pthread_t t; if (!pthread_create(&t, NULL, sync_thread, NULL)) pthread_detach(t); }
     web_check_station = check_station;
     web_fetch_icon = fetch_pic;
+    web_http = web_get;
     web_net = net_op;
     web_log = L;
     if (web_start(DATA, 9180)) L("web: could not start"); else L("web: page on port 9180");

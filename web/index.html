@@ -5353,7 +5353,7 @@ function foundRow(st, msgId) {
     state.stations.push({ name: name, genre: genre, url: addr, icon: fav ? st.favicon : "" });
     saveStations(t("Added {name}", { name: name }), true, name, msgId);
     /* its logo, when the PS5 can fetch and use it (PNG or JPEG); else the made picture */
-    (fav ? api("/api/icon", name + "\n" + st.favicon) : Promise.reject()).catch(function () { return sendIcon(name, genre); }).then(function () {
+    (st.pic ? st.pic(name) : fav ? api("/api/icon", name + "\n" + st.favicon) : Promise.reject()).catch(function () { return sendIcon(name, genre); }).then(function () {
       $("stations").dataset.sig = ""; render();               /* the PS5 has a picture now: show it in the list */
     });
   };
@@ -5388,9 +5388,10 @@ $("findstation").onsubmit = function (ev) {
   browse(false);
 };
 $("f-more").onclick = function () { browse(true); };
-/* The stations of the GTA games that gtaradio.net streams, as its playlist https://gtaradio.net/streaming lists them
-   (read 2026-12-18; the site sends no CORS header, so the page carries the list). A name two games share gets the
-   game's short name, as the PS5 keeps a station's picture by its name. */
+/* The stations of the GTA games that gtaradio.net streams, as its playlist https://gtaradio.net/streaming listed them
+   on 2026-12-18. The site sends no CORS header: the page asks the PS5 for the current list (/api/gtaradio) and keeps
+   this one when that fails. A name two games share gets the game's short name, as the PS5 keeps a station's picture
+   by its name. */
 var GTA_RADIO = [
   { game: "GTA V", short: "GTA V", list: [
     ["Los Santos Rock Radio","5/los-santos-rock-radio","los-santos-rock-radio-BA-fajBQ.webp"],
@@ -5496,13 +5497,44 @@ var GTA_RADIO = [
     ["Flashback 95.6","3/flash","flash-D7mHZWdV.png"],
     ["Chatterbox FM","3/chat","chat-CIxkcrDy.png"]] }
 ];
-var GTA_AUDIO = "https://audio.gtaradio.net/", GTA_LOGO = "https://gtaradio.net/build/games/assets/", gtaGame = 0;
+var GTA_AUDIO = "https://audio.gtaradio.net/", GTA_LOGO = "https://gtaradio.net/build/games/assets/", gtaGame = 0, gtaAsked = false;
+var GTA_SHORT = {};                                           /* "GTA Vice City" -> "GTA VC", as the list in the page has it */
+GTA_RADIO.forEach(function (x) { GTA_SHORT[x.game] = x.short; });
+function gtaParse(text) {                                     /* the playlist of gtaradio.net in the form of GTA_RADIO */
+  var groups = [], lines = text.split(/\r?\n/);
+  for (var i = 0; i + 1 < lines.length; i++) {
+    var m = /^#EXTINF:.*group-title="([^"]+)"(?:.* tvg-logo="([^"]*)")?[^,]*,(.+)$/.exec(lines[i]), url = lines[i + 1].trim();
+    if (!m || url.indexOf(GTA_AUDIO) !== 0) continue;
+    var logo = (m[2] || "").indexOf(GTA_LOGO) === 0 ? m[2].slice(GTA_LOGO.length) : "";
+    var g = groups.filter(function (x) { return x.game === m[1]; })[0];
+    if (!g) groups.push(g = { game: m[1], short: GTA_SHORT[m[1]] || m[1].slice(0, 20), list: [] });
+    g.list.push([m[3].trim(), url.slice(GTA_AUDIO.length), logo]);
+  }
+  return groups;
+}
 function gtaStations(g) {
   var seen = {};
   GTA_RADIO.forEach(function (x) { x.list.forEach(function (s) { seen[s[0].toLowerCase()] = (seen[s[0].toLowerCase()] || 0) + 1; }); });
   return GTA_RADIO[g].list.map(function (s) {
-    return { name: seen[s[0].toLowerCase()] > 1 ? s[0] + " (" + GTA_RADIO[g].short + ")" : s[0], url: GTA_AUDIO + s[1],
-      tags: GTA_RADIO[g].short, bitrate: 192, favicon: GTA_LOGO + s[2] };
+    var name = seen[s[0].toLowerCase()] > 1 ? s[0] + " (" + GTA_RADIO[g].short + ")" : s[0];
+    return { name: name, url: GTA_AUDIO + s[1], tags: GTA_RADIO[g].short, bitrate: 192, favicon: s[2] ? GTA_LOGO + s[2] : "",
+      pic: s[2] ? function (nm) { return gtaPic(nm, s[2]); } : null };
+  });
+}
+/* A logo through the PS5 (the browser may not read gtaradio.net's pictures itself), cut square as a JPEG here: the
+   browser reads WebP, the PS5 does not. */
+function gtaPic(name, file) {
+  if (demo) return Promise.reject();
+  return squarePic("api/gtaradio?u=logo/" + encodeURIComponent(file)).then(function (d) {
+    return api("/api/pic", "station " + name + "\n" + d.split(",")[1]);
+  });
+}
+function drawGames() {
+  var box = $("g-games"); box.textContent = "";
+  GTA_RADIO.forEach(function (x, i) {
+    var b = el("button", null, x.short); b.type = "button"; b.title = x.game; b.style.background = genreColor(x.short);
+    b.onclick = function () { gtaGame = i; $("g-msg").textContent = ""; drawGta(); };
+    box.appendChild(b);
   });
 }
 function drawGta() {
@@ -5510,12 +5542,21 @@ function drawGta() {
   gtaStations(gtaGame).forEach(function (st) { var li = foundRow(st, "g-msg"); if (li) ul.appendChild(li); });
   Array.prototype.forEach.call($("g-games").children, function (o, i) { o.classList.toggle("on", i === gtaGame); o.setAttribute("aria-pressed", i === gtaGame ? "true" : "false"); });
 }
-GTA_RADIO.forEach(function (x, i) {
-  var b = el("button", null, x.short); b.type = "button"; b.title = x.game; b.style.background = genreColor(x.short);
-  b.onclick = function () { gtaGame = i; $("g-msg").textContent = ""; drawGta(); };
-  $("g-games").appendChild(b);
-});
-$("gta-fold").ontoggle = function () { if ($("gta-fold").open && !$("gta").children.length) drawGta(); };
+drawGames();
+$("gta-fold").ontoggle = function () {
+  if (!$("gta-fold").open) return;
+  if (!$("gta").children.length) drawGta();
+  if (gtaAsked || demo) return;
+  gtaAsked = true;                                            /* the current list, when the PS5 reaches gtaradio.net */
+  fetch("api/gtaradio?u=list").then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); }).then(function (text) {
+    var groups = gtaParse(text);
+    if (!groups.length) return;
+    var game = GTA_RADIO[gtaGame].game;
+    GTA_RADIO = groups;
+    gtaGame = Math.max(0, groups.map(function (x) { return x.game; }).indexOf(game));
+    drawGames(); drawGta();
+  }).catch(function () {});
+};
 $("g-all").onclick = function () {
   var added = [];
   gtaStations(gtaGame).forEach(function (st) {
@@ -5527,10 +5568,10 @@ $("g-all").onclick = function () {
   var full = state.stations.length >= MAX_STATIONS && added.length < gtaStations(gtaGame).length;
   saveStations(t("Added {name}", { name: added.map(function (s) { return s.name; }).join(", ") }) + (full ? " · " + t("Your list is full. Remove a station first.") : ""),
     true, added[0].name, "g-msg");
-  /* the logos one after the other: the PS5 serves one request at a time; a WebP logo it cannot use gets the made picture */
+  /* the logos one after the other: the PS5 serves one request at a time; without a logo the made picture */
   added.reduce(function (p, st) {
     return p.then(function () {
-      return (/\.(png|jpe?g)$/i.test(st.favicon) ? api("/api/icon", st.name + "\n" + st.favicon) : Promise.reject()).catch(function () { return sendIcon(st.name, st.tags); });
+      return (st.pic ? st.pic(st.name) : Promise.reject()).catch(function () { return sendIcon(st.name, st.tags); });
     });
   }, Promise.resolve()).then(function () { $("stations").dataset.sig = ""; render(); drawGta(); });
 };
