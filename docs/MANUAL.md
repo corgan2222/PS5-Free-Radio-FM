@@ -31,7 +31,7 @@ Every source has a browser. No fiddling with text files. You do most of the setu
 | Source | What it plays |
 |---|---|
 | SoundCloud | Profiles and playlists. Every line in `soundcloud.txt` is a source of its own: a profile with its tracks, reposts and playlists, or a single playlist (`…/sets/…`) |
-| Internet radio | MP3 streams, also behind `.m3u` and `.pls` addresses; 15 stations at most |
+| Internet radio | MP3 streams, also behind `.m3u` and `.pls` addresses; 128 stations at most |
 | Station directory | Stations from radio-browser.info, by 16 genres and by country |
 | GTA radio | The radio stations of the GTA games that gtaradio.net streams, on the web page one by one or a whole game at once |
 | Local files | MP3 files in `/data/gta6-free-radio-fm/music` and `/mnt/usb0..7/music` |
@@ -528,7 +528,7 @@ The easiest way to read the logs is the "Logs" section on the web page. On the P
 | On foot you hear nothing | On foot the radio plays directly only once you open the menu or start something on the web page | Open the menu, or start a track on the page; check "Volume on foot" |
 | A SoundCloud source is incomplete; the page says "Limit reached, not all tracks listed" | More than 600 tracks in the source, or more than 2400 in total | Add fewer or smaller sources, such as single playlists |
 | "Favorites are full: remove one first" | 500 favorites | Remove a favorite |
-| "Your list is full: remove a station first" | 15 stations | Remove a station |
+| "Your list is full: remove a station first" | 128 stations | Remove a station |
 | SMB: access denied | User, password or share is wrong | Check on the web page; test the account from another computer first |
 
 ## Building
