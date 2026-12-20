@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="darkreader-lock">
-<meta name="free-radio-version" content="0.85">   <!-- the radio's version (src/player/radio_version.h); the player serves a copy of this page on the PS5 only when it is at least as new as its built-in one -->
+<meta name="free-radio-version" content="0.86">   <!-- the radio's version (src/player/radio_version.h); the player serves a copy of this page on the PS5 only when it is at least as new as its built-in one -->
 <title>Free Radio FM</title>
 <style>
   :root {
@@ -439,7 +439,7 @@
     <div class="row"><button id="g-all" type="button">Add all</button></div>
     <div class="msg" id="g-msg" role="status"></div>
     <p class="note">The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts
-      it on your PS5. Your PS5 holds up to 15 stations.</p>
+      it on your PS5. Your PS5 holds up to 128 stations.</p>
     </details>
     <audio id="f-audio" controls hidden></audio>
     <p class="note">Or add an address yourself:</p>
@@ -628,7 +628,7 @@ var I18N = {
   "Or add an address yourself:": "Oder füge selbst eine Adresse hinzu:",
   "Game": "Spiel",
   "Add all": "Alle hinzufügen",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "Die Radiosender der GTA-Spiele, von gtaradio.net. ▶ spielt einen Sender hier im Browser ab, „Hinzufügen“ legt ihn auf deine PS5. Deine PS5 fasst bis zu 15 Sender.",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "Die Radiosender der GTA-Spiele, von gtaradio.net. ▶ spielt einen Sender hier im Browser ab, „Hinzufügen“ legt ihn auf deine PS5. Deine PS5 fasst bis zu 128 Sender.",
   "Name": "Name",
   "Genre (optional)": "Genre (optional)",
   "https://… stream address": "https://… Stream-Adresse",
@@ -844,7 +844,7 @@ var I18N = {
   "Or add an address yourself:": "O añade tú mismo una dirección:",
   "Game": "Juego",
   "Add all": "Añadir todas",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "Las emisoras de radio de los juegos GTA, de gtaradio.net. ▶ reproduce una emisora aquí en el navegador; «Añadir» la guarda en tu PS5. Tu PS5 admite hasta 15 emisoras.",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "Las emisoras de radio de los juegos GTA, de gtaradio.net. ▶ reproduce una emisora aquí en el navegador; «Añadir» la guarda en tu PS5. Tu PS5 admite hasta 128 emisoras.",
   "Name": "Nombre",
   "Genre (optional)": "Género (opcional)",
   "https://… stream address": "https://… dirección del stream",
@@ -1060,7 +1060,7 @@ var I18N = {
   "Or add an address yourself:": "Ou ajoutez vous-même une adresse :",
   "Game": "Jeu",
   "Add all": "Tout ajouter",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "Les stations de radio des jeux GTA, depuis gtaradio.net. ▶ lit une station ici dans le navigateur, « Ajouter » l'enregistre sur votre PS5. Votre PS5 accepte jusqu'à 15 stations.",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "Les stations de radio des jeux GTA, depuis gtaradio.net. ▶ lit une station ici dans le navigateur, « Ajouter » l'enregistre sur votre PS5. Votre PS5 accepte jusqu'à 128 stations.",
   "Name": "Nom",
   "Genre (optional)": "Genre (facultatif)",
   "https://… stream address": "https://… adresse du flux",
@@ -1276,7 +1276,7 @@ var I18N = {
   "Or add an address yourself:": "Oppure aggiungi tu un indirizzo:",
   "Game": "Gioco",
   "Add all": "Aggiungi tutte",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "Le stazioni radio dei giochi GTA, da gtaradio.net. ▶ riproduce una stazione qui nel browser, «Aggiungi» la mette sulla tua PS5. La tua PS5 contiene fino a 15 stazioni.",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "Le stazioni radio dei giochi GTA, da gtaradio.net. ▶ riproduce una stazione qui nel browser, «Aggiungi» la mette sulla tua PS5. La tua PS5 contiene fino a 128 stazioni.",
   "Name": "Nome",
   "Genre (optional)": "Genere (facoltativo)",
   "https://… stream address": "https://… indirizzo dello stream",
@@ -1492,7 +1492,7 @@ var I18N = {
   "Or add an address yourself:": "Ou adicione um endereço:",
   "Game": "Jogo",
   "Add all": "Adicionar todas",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "As estações de rádio dos jogos GTA, de gtaradio.net. ▶ reproduz uma estação aqui no browser, «Adicionar» coloca-a na sua PS5. A sua PS5 guarda até 15 estações.",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "As estações de rádio dos jogos GTA, de gtaradio.net. ▶ reproduz uma estação aqui no browser, «Adicionar» coloca-a na sua PS5. A sua PS5 guarda até 128 estações.",
   "Name": "Nome",
   "Genre (optional)": "Género (opcional)",
   "https://… stream address": "https://… endereço do stream",
@@ -1708,7 +1708,7 @@ var I18N = {
   "Or add an address yourself:": "Of voeg zelf een adres toe:",
   "Game": "Spel",
   "Add all": "Alles toevoegen",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "De radiozenders van de GTA-games, van gtaradio.net. ▶ speelt een zender hier in de browser af, Toevoegen zet hem op je PS5. Je PS5 houdt tot 15 zenders.",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "De radiozenders van de GTA-games, van gtaradio.net. ▶ speelt een zender hier in de browser af, Toevoegen zet hem op je PS5. Je PS5 houdt tot 128 zenders.",
   "Name": "Naam",
   "Genre (optional)": "Genre (optioneel)",
   "https://… stream address": "https://… streamadres",
@@ -1924,7 +1924,7 @@ var I18N = {
   "Or add an address yourself:": "Albo dodaj adres samodzielnie:",
   "Game": "Gra",
   "Add all": "Dodaj wszystkie",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "Stacje radiowe z gier GTA, z gtaradio.net. ▶ odtwarza stację tutaj w przeglądarce, Dodaj umieszcza ją na twoim PS5. Twoje PS5 mieści do 15 stacji.",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "Stacje radiowe z gier GTA, z gtaradio.net. ▶ odtwarza stację tutaj w przeglądarce, Dodaj umieszcza ją na twoim PS5. Twoje PS5 mieści do 128 stacji.",
   "Name": "Nazwa",
   "Genre (optional)": "Gatunek (opcjonalnie)",
   "https://… stream address": "https://… adres strumienia",
@@ -2140,7 +2140,7 @@ var I18N = {
   "Or add an address yourself:": "Sau adaugă singur o adresă:",
   "Game": "Joc",
   "Add all": "Adaugă toate",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "Posturile de radio din jocurile GTA, de la gtaradio.net. ▶ redă un post aici în browser, Adaugă îl pune pe PS5-ul tău. PS5-ul tău ține până la 15 posturi.",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "Posturile de radio din jocurile GTA, de la gtaradio.net. ▶ redă un post aici în browser, Adaugă îl pune pe PS5-ul tău. PS5-ul tău ține până la 128 posturi.",
   "Name": "Nume",
   "Genre (optional)": "Gen (opțional)",
   "https://… stream address": "https://… adresa streamului",
@@ -2356,7 +2356,7 @@ var I18N = {
   "Or add an address yourself:": "Vagy adj meg magad egy címet:",
   "Game": "Játék",
   "Add all": "Összes hozzáadása",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "A GTA-játékok rádióállomásai a gtaradio.net-ről. A ▶ itt a böngészőben játssza le az állomást, a Hozzáadás a PS5-ödre teszi. A PS5-öd legfeljebb 15 állomást tárol.",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "A GTA-játékok rádióállomásai a gtaradio.net-ről. A ▶ itt a böngészőben játssza le az állomást, a Hozzáadás a PS5-ödre teszi. A PS5-öd legfeljebb 128 állomást tárol.",
   "Name": "Név",
   "Genre (optional)": "Műfaj (nem kötelező)",
   "https://… stream address": "https://… stream címe",
@@ -2572,7 +2572,7 @@ var I18N = {
   "Or add an address yourself:": "Или добавьте адрес сами:",
   "Game": "Игра",
   "Add all": "Добавить все",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "Радиостанции игр GTA с gtaradio.net. ▶ воспроизводит станцию здесь, в браузере, «Добавить» сохраняет её на вашу PS5. Ваша PS5 вмещает до 15 станций.",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "Радиостанции игр GTA с gtaradio.net. ▶ воспроизводит станцию здесь, в браузере, «Добавить» сохраняет её на вашу PS5. Ваша PS5 вмещает до 128 станций.",
   "Name": "Название",
   "Genre (optional)": "Жанр (необязательно)",
   "https://… stream address": "https://… адрес потока",
@@ -2788,7 +2788,7 @@ var I18N = {
   "Or add an address yourself:": "Або додайте адресу самостійно:",
   "Game": "Гра",
   "Add all": "Додати всі",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "Радіостанції ігор GTA з gtaradio.net. ▶ відтворює станцію тут, у браузері, «Додати» зберігає її на вашу PS5. Ваша PS5 вміщує до 15 станцій.",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "Радіостанції ігор GTA з gtaradio.net. ▶ відтворює станцію тут, у браузері, «Додати» зберігає її на вашу PS5. Ваша PS5 вміщує до 128 станцій.",
   "Name": "Назва",
   "Genre (optional)": "Жанр (необов’язково)",
   "https://… stream address": "https://… адреса потоку",
@@ -3004,7 +3004,7 @@ var I18N = {
   "Or add an address yourself:": "Ya da kendin bir adres ekle:",
   "Game": "Oyun",
   "Add all": "Tümünü ekle",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "GTA oyunlarının radyo istasyonları, gtaradio.net'ten. ▶ bir istasyonu burada tarayıcıda çalar, Ekle onu PS5'ine ekler. PS5'in en fazla 15 istasyon tutar.",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "GTA oyunlarının radyo istasyonları, gtaradio.net'ten. ▶ bir istasyonu burada tarayıcıda çalar, Ekle onu PS5'ine ekler. PS5'in en fazla 128 istasyon tutar.",
   "Name": "Ad",
   "Genre (optional)": "Tür (isteğe bağlı)",
   "https://… stream address": "https://… yayın adresi",
@@ -3220,7 +3220,7 @@ var I18N = {
   "Or add an address yourself:": "アドレスを直接追加することもできます：",
   "Game": "ゲーム",
   "Add all": "すべて追加",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "GTAシリーズのラジオ局（gtaradio.net提供）。▶でブラウザー上で再生、「追加」でPS5に追加します。PS5には最大15局まで登録できます。",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "GTAシリーズのラジオ局（gtaradio.net提供）。▶でブラウザー上で再生、「追加」でPS5に追加します。PS5には最大128局まで登録できます。",
   "Name": "名前",
   "Genre (optional)": "ジャンル（任意）",
   "https://… stream address": "https://… ストリームのアドレス",
@@ -3436,7 +3436,7 @@ var I18N = {
   "Or add an address yourself:": "주소를 직접 추가할 수도 있습니다:",
   "Game": "게임",
   "Add all": "모두 추가",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "GTA 게임의 라디오 방송국이며, gtaradio.net에서 가져옵니다. ▶를 누르면 브라우저에서 재생되고, \"추가\"를 누르면 PS5에 추가됩니다. PS5에는 최대 15개 방송국을 담을 수 있습니다.",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "GTA 게임의 라디오 방송국이며, gtaradio.net에서 가져옵니다. ▶를 누르면 브라우저에서 재생되고, \"추가\"를 누르면 PS5에 추가됩니다. PS5에는 최대 128개 방송국을 담을 수 있습니다.",
   "Name": "이름",
   "Genre (optional)": "장르 (선택)",
   "https://… stream address": "https://… 스트림 주소",
@@ -3652,7 +3652,7 @@ var I18N = {
   "Or add an address yourself:": "也可以自行添加地址：",
   "Game": "游戏",
   "Add all": "全部添加",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "GTA 系列游戏的电台，来自 gtaradio.net。▶ 在浏览器中播放电台，“添加”将其加入你的 PS5。你的 PS5 最多可保存 15 个电台。",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "GTA 系列游戏的电台，来自 gtaradio.net。▶ 在浏览器中播放电台，“添加”将其加入你的 PS5。你的 PS5 最多可保存 128 个电台。",
   "Name": "名称",
   "Genre (optional)": "流派（可选）",
   "https://… stream address": "https://… 流地址",
@@ -3868,7 +3868,7 @@ var I18N = {
   "Or add an address yourself:": "也可以自行新增網址：",
   "Game": "遊戲",
   "Add all": "全部新增",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "GTA 系列遊戲的電台，來自 gtaradio.net。▶ 在瀏覽器中播放電台，「新增」將其加入你的 PS5。你的 PS5 最多可儲存 15 個電台。",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "GTA 系列遊戲的電台，來自 gtaradio.net。▶ 在瀏覽器中播放電台，「新增」將其加入你的 PS5。你的 PS5 最多可儲存 128 個電台。",
   "Name": "名稱",
   "Genre (optional)": "類型（選填）",
   "https://… stream address": "https://… 串流網址",
@@ -4084,7 +4084,7 @@ var I18N = {
   "Or add an address yourself:": "หรือเพิ่มที่อยู่เอง:",
   "Game": "เกม",
   "Add all": "เพิ่มทั้งหมด",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "สถานีวิทยุจากเกม GTA จาก gtaradio.net ▶ เล่นสถานีที่นี่ในเบราว์เซอร์ ส่วน “เพิ่ม” จะบันทึกสถานีลงใน PS5 ของคุณ PS5 ของคุณเก็บได้สูงสุด 15 สถานี",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "สถานีวิทยุจากเกม GTA จาก gtaradio.net ▶ เล่นสถานีที่นี่ในเบราว์เซอร์ ส่วน “เพิ่ม” จะบันทึกสถานีลงใน PS5 ของคุณ PS5 ของคุณเก็บได้สูงสุด 128 สถานี",
   "Name": "ชื่อ",
   "Genre (optional)": "แนวเพลง (ไม่บังคับ)",
   "https://… stream address": "https://… ที่อยู่สตรีม",
@@ -4300,7 +4300,7 @@ var I18N = {
   "Or add an address yourself:": "أو أضف عنوانًا بنفسك:",
   "Game": "اللعبة",
   "Add all": "إضافة الكل",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "محطات الراديو في ألعاب GTA، من gtaradio.net. ▶ يشغّل المحطة هنا في المتصفح، و«إضافة» يضعها على PS5 الخاص بك. يتسع PS5 الخاص بك لما يصل إلى 15 محطة.",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "محطات الراديو في ألعاب GTA، من gtaradio.net. ▶ يشغّل المحطة هنا في المتصفح، و«إضافة» يضعها على PS5 الخاص بك. يتسع PS5 الخاص بك لما يصل إلى 128 محطة.",
   "Name": "الاسم",
   "Genre (optional)": "النوع (اختياري)",
   "https://… stream address": "https://… عنوان البث",
@@ -4516,7 +4516,7 @@ var I18N = {
   "Or add an address yourself:": "یا خودتان یک نشانی اضافه کنید:",
   "Game": "بازی",
   "Add all": "افزودن همه",
-  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 15 stations.": "ایستگاه‌های رادیویی بازی‌های GTA، از gtaradio.net. ▶ ایستگاه را همین‌جا در مرورگر پخش می‌کند و «افزودن» آن را روی PS5 شما قرار می‌دهد. PS5 شما تا ۱۵ ایستگاه را نگه می‌دارد.",
+  "The radio stations of the GTA games, from gtaradio.net. ▶ plays a station here in the browser, Add puts it on your PS5. Your PS5 holds up to 128 stations.": "ایستگاه‌های رادیویی بازی‌های GTA، از gtaradio.net. ▶ ایستگاه را همین‌جا در مرورگر پخش می‌کند و «افزودن» آن را روی PS5 شما قرار می‌دهد. PS5 شما تا ۱۲۸ ایستگاه را نگه می‌دارد.",
   "Name": "نام",
   "Genre (optional)": "سبک (اختیاری)",
   "https://… stream address": "https://… نشانی جریان",
@@ -4699,7 +4699,7 @@ var SAMPLE = {
 function $(id) { return document.getElementById(id); }
 function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
-var MAX_STATIONS = 15;                                       /* as many as the player has station folders */
+var MAX_STATIONS = 128;                                      /* as many as the player has station folders */
 function api(path, body) {
   /* the preview: the sample answers of SAMPLE_API, nothing for every other request */
   if (demo) return Promise.resolve(SAMPLE_API[path] ? JSON.parse(JSON.stringify(SAMPLE_API[path])) : null);

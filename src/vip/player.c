@@ -1153,8 +1153,10 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         }
     }
     else if (!strncmp(c, "cats", 4)) {
-        m = snprintf(a, sizeof a, "%d", g_fcur);
-        for (int k = 0; k < g_music && m < (int)sizeof a - 80; k++) {   /* a station's line: its name, 1 when a favourite */
+        /* "cats [N]": the folder that plays and how many there are, then their names from folder N on, as many as fit */
+        int from_k = atoi(c + 4);
+        m = snprintf(a, sizeof a, "%d %d", g_fcur, g_music);
+        for (int k = from_k > 0 ? from_k : 0; k < g_music && m < (int)sizeof a - 80; k++) {   /* a station's line: its name, 1 when a favourite */
             m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", g_f[k].name);
             if (k) m = fav_mark(a, m, sizeof a, g_f[k].first);
         }

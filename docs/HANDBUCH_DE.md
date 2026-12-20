@@ -31,7 +31,7 @@ Jede Quelle hat dabei einen Browser. Kein fummeln mit Text Dateien. Den größte
 | Quelle | Was sie spielt |
 |---|---|
 | SoundCloud | Profile und Playlists. Jede Zeile in `soundcloud.txt` ist eine eigene Quelle: ein Profil mit seinen Titeln, Reposts und Playlists, oder eine einzelne Playlist (`…/sets/…`) |
-| Internetradio | MP3-Streams, auch hinter `.m3u`- und `.pls`-Adressen; höchstens 15 Sender |
+| Internetradio | MP3-Streams, auch hinter `.m3u`- und `.pls`-Adressen; höchstens 128 Sender |
 | Senderverzeichnis | Sender aus radio-browser.info, nach 16 Genres und nach Land |
 | GTA-Radio | Die Radiosender der GTA-Spiele, die gtaradio.net streamt, auf der Webseite einzeln oder ein ganzes Spiel auf einmal |
 | Lokale Dateien | MP3-Dateien in `/data/gta6-free-radio-fm/music` und `/mnt/usb0..7/music` |
@@ -528,7 +528,7 @@ Die Logs liest du am einfachsten auf der Webseite im Abschnitt „Protokolle“.
 | Zu Fuß ist nichts zu hören | Zu Fuß spielt das Radio direkt erst, wenn du das Menü öffnest oder auf der Webseite etwas startest | Menü öffnen, oder auf der Seite einen Titel starten; Lautstärke zu Fuß prüfen |
 | Eine SoundCloud-Quelle ist unvollständig; die Seite sagt „Grenze erreicht, nicht alle Titel gelistet“ | Mehr als 600 Titel in der Quelle, oder mehr als 2400 insgesamt | Weniger oder kleinere Quellen eintragen, etwa einzelne Playlists |
 | „Favoriten sind voll. Entferne zuerst einen.“ | 500 Favoriten | Einen Favoriten entfernen |
-| „Deine Liste ist voll. Entferne zuerst einen Sender.“ | 15 Sender | Einen Sender entfernen |
+| „Deine Liste ist voll. Entferne zuerst einen Sender.“ | 128 Sender | Einen Sender entfernen |
 | SMB: Zugriff verweigert | Benutzer, Passwort oder Freigabe stimmen nicht | Auf der Webseite prüfen; das Konto erst von einem anderen Rechner testen |
 
 ## Selbst bauen

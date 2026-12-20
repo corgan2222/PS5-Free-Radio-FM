@@ -400,7 +400,7 @@ static void pic_draw(const pic *p, int x0, int y0, int size, int rad, rgb fallba
 // ---------------- what the menu shows ----------------
 typedef struct {
     char now[200]; int paused, audible, offline, vol, volfoot, elapsed, dur;   /* vol: the one that counts now; volfoot: it is the on-foot one */
-    char cats[16][48]; int ncat, cat, mus;   /* mus: the player's folder of MP3 files, -1 without one */
+    char cats[RADIO_MAX_STATIONS + 1][48]; int ncat, cat, mus;   /* mus: the player's folder of MP3 files, -1 without one */
     int onrow, tab;                                         /* the tab row has the keys; 0 = SoundCloud, 1 = stations */
     int opt, osel, o_vol, o_fvol, o_foot, o_notify, o_shuffle;   /* the settings panel is up; its row; the player's values */
     int web; char addr[64];                                 /* the address panel is up; the web page's address */
@@ -418,7 +418,7 @@ typedef struct {
     char pkey[ROWS][256];                                   /* Music: each row's picture (a group shows its first entry's) */
     int idx[ROWS];                                          /* Music in a group: each row's entry in the music folder */
     int fav[ROWS], kind[ROWS];                              /* each row is a favourite; in the favourites: 0 SoundCloud, 1 station, 2 music */
-    int catfav[16], infavs;                                 /* each folder is a favourite; the favourites play */
+    int catfav[RADIO_MAX_STATIONS + 1], infavs;             /* each folder is a favourite; the favourites play */
 } view;
 /* The tabs in their order on screen: the favourites, then SoundCloud, the stations, Browse and Music. g_v.tab numbers
    them 0 SoundCloud, 1 stations, 2 Browse, 3 Music, 4 the favourites. */
@@ -1115,7 +1115,54 @@ static int png_write(const char *path, int w, int h, int grey) {
     return ok;
 }
 
+/* The folders into the view, asked through `ask` (the player's "cats N"): "playing total", then from folder N on lines
+   "name" or, for a station, "name<TAB>1 when a favourite". A long list takes several answers; the view keeps its old
+   length until all of them are here. */
+static void cats_read(int (*ask)(const char *cmd, char *reply, size_t cap)) {
+    char r[4200], c[16];
+    for (int got = 0, total = 1; got < total;) {
+        int before = got;
+        snprintf(c, sizeof c, "cats %d", got);
+        if (ask(c, r, sizeof r) <= 0 || sscanf(r, "%d %d", &g_v.cat, &total) != 2) return;
+        if (total > RADIO_MAX_STATIONS + 1) total = RADIO_MAX_STATIONS + 1;
+        for (char *nl = strchr(r, '\n'); nl && got < total; got++) {
+            char *line = nl + 1;
+            nl = strchr(line, '\n');
+            int len = nl ? (int)(nl - line) : (int)strlen(line), name = (int)strcspn(line, "\t");
+            g_v.catfav[got] = name < len && line[name + 1] == '1';
+            snprintf(g_v.cats[got], 48, "%.*s", name < len ? name : len, line);
+            utf8_cut(g_v.cats[got]);
+        }
+        if (got == before) return;
+        if (got >= total) g_v.ncat = total;
+    }
+}
+
 #ifdef HOST
+/* The player's answers to "cats N" for a full list with long names; with g_catcut the second one gets lost. */
+static int g_catasks, g_catcut;
+static int cats_stub(const char *cmd, char *reply, size_t cap) {
+    if (g_catasks++ && g_catcut) return 0;
+    int m = snprintf(reply, cap, "128 %d", RADIO_MAX_STATIONS + 1);
+    for (int k = atoi(cmd + 5); k <= RADIO_MAX_STATIONS && m < (int)cap - 80; k++)
+        m += snprintf(reply + m, cap - (size_t)m, k ? "\nStation %03d with a name of more than fifty signs in all\t%d" : "\nSoundCloud", k, k == 128);
+    return m;
+}
+static int cats_ok(void) {
+    view keep = g_v;
+    int ok;
+    g_v.ncat = 3;
+    g_catcut = 1; g_catasks = 0;
+    cats_read(cats_stub);
+    ok = g_v.ncat == 3;                                     /* half a list does not count */
+    g_catcut = g_catasks = 0;
+    cats_read(cats_stub);
+    ok = ok && g_catasks > 1 && g_v.ncat == RADIO_MAX_STATIONS + 1 && g_v.cat == 128 && !strcmp(g_v.cats[0], "SoundCloud") &&
+         !strncmp(g_v.cats[128], "Station 128 with", 16) && g_v.catfav[128] && !g_v.catfav[127];
+    for (int k = 1; k <= RADIO_MAX_STATIONS; k++) ok = ok && atoi(g_v.cats[k] + 8) == k;
+    g_v = keep;
+    return ok;
+}
 // ---------------- preview on a PC ----------------
 /* The canvas's top left w x h over a mid-grey "game"; with busy, once more below it over stripes and colour ramps. */
 static int ppm(const char *path, int w, int h, int busy) {
@@ -1664,6 +1711,7 @@ int main(int argc, char **argv) {
         g_lang = keep;
         if (!ok) return 6;
     }
+    if (!cats_ok()) return 10;                              /* a long station list arrives in parts */
     if (!marquee_ok(argv[1])) return 7;                     /* a moving title sends few tiles */
     if (!ui_ok()) return 8;                                 /* every language fits */
     if (g_lang == L_EN) {                                   /* the moving title and the card's bar in the longest language too */
@@ -1850,10 +1898,10 @@ static int player(const char *cmd, char *reply, size_t cap) {
 
 /* The genre of each station, in the order the player numbers its station folders: the lines of stations.txt that
    name a station, "Name|Genre=http...". */
-static void load_genres(char g[16][48]) {
+static void load_genres(char g[RADIO_MAX_STATIONS][48]) {
     char l[768];
     int n = 0;
-    memset(g, 0, 16 * 48);
+    memset(g, 0, RADIO_MAX_STATIONS * 48);
     FILE *f = fopen(RADIO_DATA "/stations.txt", "r");
     while (f && n < RADIO_MAX_STATIONS && fgets(l, sizeof l, f)) {
         char *u = strstr(l, "=http"), *bar;
@@ -1930,19 +1978,7 @@ static int poll_now(int stop) {
     g_v.audible = 1;
     g_v.offline = g_v.infavs = 0;
     if (player("time", r, sizeof r) > 0) sscanf(r, "%d %d %d %d %d", &g_v.elapsed, &g_v.dur, &g_v.audible, &g_v.offline, &g_v.infavs);
-    if (player("cats", r, sizeof r) > 0) {                  /* lines "name" or, for a station, "name<TAB>1 when a favourite" */
-        g_v.ncat = 0;
-        char *line = r, *nl = strchr(r, '\n');
-        g_v.cat = atoi(r);
-        while (nl && g_v.ncat < 16) {
-            line = nl + 1;
-            nl = strchr(line, '\n');
-            int len = nl ? (int)(nl - line) : (int)strlen(line), name = (int)strcspn(line, "\t");
-            g_v.catfav[g_v.ncat] = name < len && line[name + 1] == '1';
-            snprintf(g_v.cats[g_v.ncat], 48, "%.*s", name < len ? name : len, line);
-            utf8_cut(g_v.cats[g_v.ncat++]);
-        }
-    }
+    cats_read(player);
     g_v.mus = -1;
     if (player("music", r, sizeof r) > 0) g_v.mus = atoi(r);
     if (g_v.cat || cur <= 0) g_v.nart[0] = g_v.nttl[0] = g_v.nkey[0] = 0;
@@ -2057,7 +2093,7 @@ static int refresh(int force_list) {
             g_addwatch = r[0] == '1' ? 2 : 0;               /* 2: added, its picture may have to be made */
         }
     } else if (g_v.tab == 1) {                              /* the stations: the folders between the first and the music */
-        char genre[16][48];
+        static char genre[RADIO_MAX_STATIONS][48];
         load_genres(genre);
         g_v.total = g_v.ncat > 1 ? g_v.ncat - 1 : 0;
         g_v.cur = g_v.cat - 1;
