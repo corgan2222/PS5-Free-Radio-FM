@@ -126,7 +126,7 @@ $(T):
 	mkdir -p $@
 
 test: $(addprefix $(T)/,$(TESTS)) build/menu-preview
-	@set -e; for t in audio_stream resampler jsmin m3u music shuffle directory label lang picture netfs soundcloud fmp4 radio_hook sysinfo instance; do \
+	@set -e; for t in audio_stream resampler fx jsmin m3u music shuffle directory label lang picture netfs soundcloud fmp4 radio_hook sysinfo instance; do \
 		echo "== $$t"; ./$(T)/$$t > $(T)/$$t.log 2>&1 || { cat $(T)/$$t.log; exit 1; }; tail -n 1 $(T)/$$t.log; done
 	@echo "== web"; d=$$(mktemp -d); ./$(T)/web $$d > $(T)/web.log 2>&1 || { cat $(T)/web.log; exit 1; }; rm -rf $$d; tail -n 1 $(T)/web.log
 	@echo "== logs"; d=$$(mktemp -d); ./$(T)/logs $$d > $(T)/logs.log 2>&1 || { cat $(T)/logs.log; exit 1; }; rm -rf $$d; tail -n 1 $(T)/logs.log
