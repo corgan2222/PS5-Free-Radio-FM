@@ -215,3 +215,5 @@ Third-party parts:
 | libcurl | curl license | Daniel Stenberg and contributors | linked from the SDK |
 | mbedTLS | Apache-2.0 or GPL-2.0-or-later | The Mbed TLS contributors | linked from the SDK |
 | PS5 Payload SDK | GPL-3.0-or-later, BSD for `include/freebsd` | John Törnblom | linked runtime and headers |
+
+VM-TYZ3HA
