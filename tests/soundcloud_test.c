@@ -27,8 +27,18 @@ static long answer(const char *url, char *out, size_t cap, size_t *len) {
         body = "{\"kind\":\"playlist\",\"id\":5,\"title\":\"Live Sets\",\"user\":{\"username\":\"Other Band\"},\"tracks\":["
                "{\"title\":\"Night Bus\",\"permalink_url\":\"https://soundcloud.com/demo-artist/night-bus\",\"user\":{\"username\":\"Demo Artist\"}},"
                "{\"id\":816}]}";
-    else if (strstr(url, "/tracks?client_id=" ID "&ids=816"))
+    else if (strstr(url, "/tracks?client_id=" ID "&ids=816") || strstr(url, "/tracks?ids=816&"))
         body = "[{\"title\":\"Encore\",\"permalink_url\":\"https://soundcloud.com/other-band/encore\",\"user\":{\"username\":\"Other Band\"}}]";
+    else if (strstr(url, "/search/tracks?q=night%20bus&"))
+        body = "{\"collection\":[{\"title\":\"Night Bus\",\"permalink_url\":\"https://soundcloud.com/demo-artist/night-bus\",\"full_duration\":61000,\"user\":{\"username\":\"Demo Artist\"}},"
+               "{\"title\":\"Night Bus\",\"permalink_url\":\"https://soundcloud.com/demo-artist/night-bus\",\"user\":{\"username\":\"Demo Artist\"}},"
+               "{\"title\":\"Thirty seconds\",\"permalink_url\":\"https://soundcloud.com/demo-artist/snip\",\"policy\":\"SNIP\",\"user\":{\"username\":\"Demo Artist\"}},"
+               "{\"title\":\"Locked\",\"permalink_url\":\"https://soundcloud.com/demo-artist/locked\",\"media\":{\"transcodings\":[{\"format\":{\"protocol\":\"ctr-encrypted-hls\"}}]},\"user\":{\"username\":\"Demo Artist\"}},"
+               "{\"title\":\"Elsewhere\",\"permalink_url\":\"https://evil.example/x\",\"user\":{\"username\":\"X\"}}]}";
+    else if (strstr(url, "/users/4711/likes?"))
+        body = "{\"collection\":[{\"track\":{\"title\":\"Encore\",\"permalink_url\":\"https://soundcloud.com/other-band/encore\",\"user\":{\"username\":\"Other Band\"}}},{\"playlist\":{\"title\":\"P\"}}]}";
+    else if (strstr(url, "/tracks/7/related?"))
+        body = "{\"collection\":[{\"title\":\"Encore\",\"permalink_url\":\"https://soundcloud.com/other-band/encore\",\"user\":{\"username\":\"Other Band\"}}]}";
     else if (strstr(url, "/resolve?url=https%3A%2F%2Fsoundcloud.com%2Fbig&")) body = "{\"id\":99,\"kind\":\"user\",\"username\":\"Big\"}";
     else if (strstr(url, "/resolve?url=https%3A%2F%2Fsoundcloud.com%2Fbig%2Ftrack-1&")) body = "{\"id\":7,\"kind\":\"track\"}";
     else if (strstr(url, "/stream/users/99?")) {         /* more tracks than one source may bring */
@@ -54,12 +64,19 @@ static long answer(const char *url, char *out, size_t cap, size_t *len) {
     } else if (strstr(url, "/tracks?client_id=" ID "&ids=815"))
         body = "[{\"title\":\"Harbour: Dawn\",\"permalink_url\":\"https://soundcloud.com/other-band/harbour\",\"user\":{\"username\":\"Other Band\"}}]";
     else if (strstr(url, "/resolve?url=https%3A%2F%2Fsoundcloud.com%2Fdemo-artist%2Ffirst-light&"))
-        body = "{\"title\":\"First Light\",\"full_duration\":215000,\"user\":{\"username\":\"Demo Artist\"},\"media\":{\"transcodings\":["
+        body = "{\"title\":\"First Light\",\"waveform_url\":\"https://wave.sndcdn.com/abc_m.json\",\"full_duration\":215000,\"user\":{\"username\":\"Demo Artist\"},\"media\":{\"transcodings\":["
                "{\"url\":\"https://api-v2.soundcloud.com/media/soundcloud:tracks:1/abc/stream/hls\",\"preset\":\"mp3_0_0\",\"format\":{\"protocol\":\"hls\"}},"
                "{\"url\":\"https://api-v2.soundcloud.com/media/soundcloud:tracks:1/abc/stream/progressive\",\"format\":{\"protocol\":\"progressive\"}}]},"
                "\"track_authorization\":\"tok\"}";
     else if (strstr(url, "/media/soundcloud:tracks:1/abc/stream/progressive?client_id=" ID "&track_authorization=tok"))
         body = "{\"url\":\"https://cf-media.example/first-light.mp3?sig\\u0026x=1\"}";
+    else if (!strcmp(url, "https://wave.sndcdn.com/abc_m.json")) {
+        static char w[6000];
+        size_t o = (size_t)snprintf(w, sizeof w, "{\"width\":480,\"height\":200,\"samples\":[");
+        for (int i = 0; i < 480; i++) o += (size_t)snprintf(w + o, sizeof w - o, "%s%d", i ? "," : "", i < 240 ? 100 : i % 2 ? 200 : 60);
+        snprintf(w + o, sizeof w - o, "]}");
+        body = w;
+    }
     else if (strstr(url, "https://img.example/")) {
         memset(out, 'J', 200);
         *len = 200;
@@ -115,6 +132,16 @@ int main(void) {
     assert(!strcmp(title, "Demo Artist - First Light"));
     assert(!strcmp(slurp(SC_CACHE), ID));                    /* the client id is kept for the next time */
     assert(sc_resolve("https://soundcloud.com/nobody/nothing", media, sizeof media, title, sizeof title, &hls, &ms) == -1 && ms == 0);
+
+    /* words, and links to a track, a playlist, what a profile likes; what is similar to a track */
+    static struct sc_track hit[8];
+    assert(sc_find("night bus", hit, 8) == 1 && !strcmp(hit[0].name, "Demo Artist - Night Bus") && !strcmp(hit[0].artist, "Demo Artist") && hit[0].secs == 61);
+    assert(sc_find("https://m.soundcloud.com/demo-artist/first-light?si=1&utm_source=x", hit, 8) == 0);   /* its answer names no address */
+    assert(sc_find("https://soundcloud.com/other-band/sets/live", hit, 8) == 2 && !strcmp(hit[1].title, "Encore"));
+    assert(sc_find("https://soundcloud.com/other-band/sets/live", hit, 1) == 1);
+    assert(sc_find("https://www.soundcloud.com/demo-artist/likes/", hit, 8) == 1 && !strcmp(hit[0].title, "Encore"));
+    assert(sc_find("https://soundcloud.com/nobody", hit, 8) == -1);
+    assert(sc_related("https://soundcloud.com/big/track-1", hit, 8) == 1 && !strcmp(hit[0].page, "https://soundcloud.com/other-band/encore"));
 
     /* a profile: own tracks and a playlist, a duplicate once, a track named only by its id asked for afterwards */
     snprintf(path, sizeof path, "%s/soundcloud.txt", dir);
@@ -198,6 +225,19 @@ int main(void) {
     assert(!access(path, F_OK));
     snprintf(path, sizeof path, "%s/covers/Other Band - Harbour_ Dawn.jpg", dir);
     assert(access(path, F_OK));                              /* no picture named */
+    /* the loudness of a track, in percent; the second call asks nobody, a track without one leaves no file */
+    const char *fl = "https://soundcloud.com/demo-artist/first-light";
+    assert(sc_wave(dir, fl, "Demo: Light"));
+    snprintf(path, sizeof path, "%s/waves/Demo_ Light.json", dir);
+    const char *w = slurp(path);
+    int nw = 0;
+    for (const char *p = w; (p = strpbrk(p, "[,")); p++) { assert(atoi(p + 1) == (nw < SC_WAVE / 2 ? 50 : 100)); nw++; }
+    assert(nw == SC_WAVE && w[strlen(w) - 1] == ']');
+    int asked = g_requests;
+    assert(sc_wave(dir, fl, "Demo: Light") && g_requests == asked);
+    assert(!sc_wave(dir, "https://soundcloud.com/nobody/nothing", "Nothing"));
+    snprintf(path, sizeof path, "%s/waves/Nothing.json", dir);
+    assert(access(path, F_OK));
     puts("ok");
     return 0;
 }

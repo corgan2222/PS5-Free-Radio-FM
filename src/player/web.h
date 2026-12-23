@@ -6,6 +6,7 @@
 #define WEB_MARK "X-Free-Radio"
 /* Starts the web page's server on `port` (all interfaces); `dir` is the data folder. Returns 0 when the thread runs. */
 int web_start(const char *dir, int port);
+void web_stop(void);
 /* Set by the player: tries a station address, returns 0 when it plays, else the reason in `why`. While it is NULL,
    stations are saved unchecked. */
 extern int (*web_check_station)(const char *url, char *why, size_t cap);
@@ -15,6 +16,8 @@ extern int (*web_fetch_icon)(int music, const char *name, const char *url);
 /* Set by the player: the network browser. One operation (hosts, shares, dirs, sources, add, del, scan) with its lines
    of input; writes JSON and returns its length, negative when the JSON is an error. */
 extern int (*web_net)(const char *op, char *body, char *out, size_t cap);
+/* The PC only (src/pc/phone.c), NULL on the PS5: the page on the phone. here: the request comes from the PC itself. */
+extern int (*web_pc)(const char *op, int here, char *out, size_t cap);
 /* Set by the player: fetches `url` into out (at most cap bytes), the length into *len. Returns the HTTP status. */
 extern long (*web_http)(const char *url, char *out, size_t cap, size_t *len);
 /* 1 for a file name a logo of gtaradio.net may have (letters, digits, '.', '_', '-', .webp, .png or .jpg, no ".."). */

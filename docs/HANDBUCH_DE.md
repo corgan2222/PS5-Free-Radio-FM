@@ -545,6 +545,7 @@ git clone https://github.com/corgan2222/PS5-Free-Radio-FM.git
 | `make one` | Nur `gta6-free-radio-fm.elf` | `PS5_PAYLOAD_SDK`, python3 |
 | `make test` | Die Tests auf dem Rechner: C-Tests mit AddressSanitizer und UndefinedBehaviorSanitizer, die Prüfungen der Code-Stücke, die Prüfung der Übersetzungen, die Menü-Vorschau, die Prüfung der Kernel-Sperre | clang oder cc, python3, objdump, node |
 | `make preview` | `build/menu-preview`, das Menü auf dem PC gezeichnet | clang oder cc, python3 |
+| `sh src/pc/build.sh` | `build/pc/FreeRadioFM.asi`, die PC-Version | Windows, MSYS2 mit gcc und python |
 | `node tests/i18n_check.js` | Nur die Übersetzungen der Webseite | node |
 | `node tools/screenshots.mjs` | Die Bilder in `docs/img` und die Liste in `docs/SCREENSHOTS.md` | siehe [`docs/SCREENSHOTS.md`](SCREENSHOTS.md) |
 

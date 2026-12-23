@@ -7,12 +7,12 @@
 #include <string.h>
 #include "../player/klock.h"
 #include "game_hook.h"
+#include "pad_events.h"
 
 #define BASE 0x400000ULL
 /* u32: L2 0x1, R2 0x2, L3 0x200, right 0x2000, left 0x8000 are measured; they follow the bit order of the PS3 pad, from
    which R3 0x400 and down 0x4000 are taken. */
 #define PAD0_HELD 0xE063660ULL
-#define STICK 0x600u                /* L3 or R3: R3 is the other hand from the D-pad */
 #define TIMEFLAGS 0xADB71ACULL      /* byte 0 bit 0x04 = slow time (a wheel is open), byte 1 = paused */
 #define RADIO_OBJ 0xDCEC6C0ULL
 #define RO_CALLBACKS 0xD88          /* radio object: {u32 capacity, u32 count, u64 entries} */
@@ -69,45 +69,14 @@ static int wheel_on_ours(uint64_t station) {
 /* Call every 50 ms. `heard`: our music is the player's to control (our station in the vehicle, or the direct output
    on foot, playing or paused). Returns PAD_*. */
 int pad_poll(pid_t pid, uint64_t station, int heard, long long now_ms) {
-    static long long wheel_seen, lock_until, up_since;
-    static uint32_t trig;
-    static int trig_n, trig_done, trig_in;
+    static long long wheel_seen;
     uint32_t h = 0;
-    int ev = PAD_NONE;
     if (pid != g_pid) { g_pid = pid; g_wheel_cb = 0; g_last = 0; }
-    if (!heard || !rd(BASE + PAD0_HELD, &h, 4)) { g_last = 0; return ev; }
+    if (!heard || !rd(BASE + PAD0_HELD, &h, 4)) { g_last = 0; return PAD_NONE; }
     int open = wheel_on_ours(station);
     if (open) wheel_seen = now_ms;
     int in_wheel = wheel_seen && now_ms - wheel_seen <= 300;
-    if (in_wheel) {
-        if ((h & 0x400) && !(g_last & 0x400)) ev = PAD_FOLDER;   /* R3 */
-        if ((h & 0x80) && !(g_last & 0x80)) ev = PAD_VOL_DOWN;   /* square; it and circle (0x20) follow the PS3 pad's bit order too */
-        if ((h & 0x20) && !(g_last & 0x20)) ev = PAD_VOL_UP;
-    } else {
-        int st = (h & STICK) != 0, was = (g_last & STICK) != 0;      /* a stick held, and a direction with it */
-        if (st && (h & 0x2000) && !(was && (g_last & 0x2000))) ev = PAD_NEXT;
-        if (st && (h & 0x8000) && !(was && (g_last & 0x8000))) ev = PAD_PREV;
-        if (st && (h & 0x4000) && !(was && (g_last & 0x4000))) ev = PAD_PAUSE;
-    }
-    /* R2 / L2: a press is one trigger held for two polls, or a quick tap already released. After a skip both
-       triggers must be up for 150 ms (analog flicker gave pairs), and 400 ms pass between skips. */
-    uint32_t t = h & 3, which = 0;
-    int fire = 0;
-    if (t == 1 || t == 2) {
-        if (t == trig) trig_n++; else { trig = t; trig_n = 1; trig_in = in_wheel; }   /* in_wheel: the wheel's mark flickers at a room's radio */
-        up_since = 0;
-        if (trig_n == 2 && !trig_done) { fire = 1; which = t; }
-    } else {
-        if (!t && trig && trig_n == 1 && !trig_done) { fire = 1; which = trig; }
-        if (!t) { if (!up_since) up_since = now_ms; if (now_ms - up_since >= 150) trig_done = 0; } else up_since = 0;
-        trig = 0;
-        trig_n = 0;
-    }
-    if (fire && now_ms >= lock_until && trig_in) {
-        ev = which == 2 ? PAD_NEXT : PAD_PREV;
-        lock_until = now_ms + 400;
-        trig_done = 1;
-    }
+    int ev = pad_events(h, g_last, in_wheel, now_ms);
     g_last = h;
     return ev;
 }

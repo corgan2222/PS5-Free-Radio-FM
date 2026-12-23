@@ -39,6 +39,7 @@ int netfs_sources(char *out, size_t cap);
    its address). */
 int netfs_add(const char *url, const char *user, const char *pass, const char *name, char *out, size_t cap);
 int netfs_del(int n, char *out, size_t cap);
+int netfs_del_named(int n, const char *name, char *out, size_t cap);   /* only while source n has this label ("": any) */
 int netfs_scan(char *out, size_t cap);
 /* {"running":true,"source":"<label>","done":2,"of":5,"files":1234,"errors":[...]} while a scan runs (files: found so
    far), {"running":false,"files":N,"errors":[...]} for the last one. */

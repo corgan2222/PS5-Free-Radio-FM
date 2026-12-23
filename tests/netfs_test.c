@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "netfs.h"
+#include "radio_version.h"
 #include "dlna.h"
 #include "id3art.h"
 #include "jellyfin.h"
@@ -229,6 +230,7 @@ int main(int argc, char **argv) {
     assert(scan_done(out, sizeof out) && strstr(out, "\"files\":3"));
     g_slow = 0;
     assert(started(netfs_add("http://nas/music/Album%20One", "", "", "", out, sizeof out), out) && scan_done(out, sizeof out) && strstr(out, "\"files\":3"));   /* a folder inside the first: nothing twice */
+    assert(netfs_del_named(1, "another", out, sizeof out) < 0 && strstr(out, "has changed"));   /* the list is another by now */
     assert(started(netfs_del(1, out, sizeof out), out) && scan_done(out, sizeof out) && strstr(out, "\"files\":3"));
     netfs_init(dir);                                                          /* the sources and the tags come back from the files */
     assert(netfs_sources(out, sizeof out) > 0 && strstr(out, "http://nas/music"));
@@ -260,7 +262,7 @@ int main(int argc, char **argv) {
     char name[200], ctl[300];
     netfs_http_req = fake_req;
     assert(jf_login("jelly.test:8096/", "Ann", "wrong", out, sizeof out) < 0 && strstr(out, "did not accept"));
-    assert(strstr(g_last_auth, "MediaBrowser Client=\"Free Radio FM\"") && strstr(g_last_auth, "Device=\"PS5\"") && !strstr(g_last_auth, "Token="));
+    assert(strstr(g_last_auth, "MediaBrowser Client=\"Free Radio FM\"") && strstr(g_last_auth, "Device=\"" RADIO_HOME "\"") && !strstr(g_last_auth, "Token="));
     assert(started(jf_login("jelly.test:8096/", "Ann \"A\"", "pa\\ss", out, sizeof out), out) && scan_done(out, sizeof out) && strstr(out, "\"files\":3"));
     assert(strstr(g_last_auth, "Token=\"tok456\""));
     assert(netfs_sources(out, sizeof out) > 0 && strstr(out, "\"url\":\"jellyfin+http://jelly.test:8096\"") && strstr(out, "\"user\":\"Ann\"") &&

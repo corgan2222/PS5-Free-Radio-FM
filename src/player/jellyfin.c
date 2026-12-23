@@ -35,7 +35,7 @@ static int jf_server(const char *in, char *out, size_t cap) {
 static void jf_auth(const char *server, const char *token, char *out, size_t cap) {
     unsigned h = 2166136261u;
     for (const char *s = server; *s; s++) h = (h ^ (unsigned char)*s) * 16777619u;
-    snprintf(out, cap, "Authorization: MediaBrowser Client=\"Free Radio FM\", Device=\"PS5\", DeviceId=\"free-radio-fm-%08x\", "
+    snprintf(out, cap, "Authorization: MediaBrowser Client=\"Free Radio FM\", Device=\"" RADIO_HOME "\", DeviceId=\"free-radio-fm-%08x\", "
              "Version=\"" RADIO_VERSION "\"%s%s%s", h, token ? ", Token=\"" : "", token ? token : "", token ? "\"" : "");
 }
 
@@ -78,7 +78,7 @@ int jf_login(const char *srv, const char *user, const char *password, char *out,
     if (!buf) return netfs_fail(out, cap, "Out of memory");
     long st = jf_req(server, NULL, "/Users/AuthenticateByName", body, buf, JF_ANSWER);
     memset(body, 0, sizeof body);                            /* the password goes no further */
-    int r = st < 0 ? netfs_fail(out, cap, "The Jellyfin server cannot be reached from the PS5")
+    int r = st < 0 ? netfs_fail(out, cap, "The Jellyfin server cannot be reached from the " RADIO_HOME)
           : st == 401 ? netfs_fail(out, cap, "Jellyfin did not accept this user name and password")
           : st != 200 ? netfs_fail(out, cap, "Jellyfin refused the sign-in")
           : jf_signed_in(server, buf, out, cap);
@@ -92,7 +92,7 @@ int jf_qc_start(const char *srv, char *out, size_t cap) {
     if (jf_server(srv, server, sizeof server)) return netfs_fail(out, cap, "Type the Jellyfin server's address, for example http://jellyfin:8096");
     long st = jf_req(server, NULL, "/QuickConnect/Initiate", "", buf, sizeof buf);
     if (st == 404 || st == 405) st = jf_req(server, NULL, "/QuickConnect/Initiate", NULL, buf, sizeof buf);   /* older servers: a GET */
-    if (st < 0) return netfs_fail(out, cap, "The Jellyfin server cannot be reached from the PS5");
+    if (st < 0) return netfs_fail(out, cap, "The Jellyfin server cannot be reached from the " RADIO_HOME);
     if (st == 400 || st == 401 || st == 403) return netfs_fail(out, cap, "Quick Connect is turned off on this Jellyfin server. Sign in with user name and password, or turn it on in Jellyfin's dashboard");
     if (st != 200 || !js_get_str(buf, "Code", code, sizeof code) || !js_get_str(buf, "Secret", secret, sizeof secret) || !code[0] || !secret[0])
         return netfs_fail(out, cap, "Jellyfin did not start Quick Connect");
@@ -114,13 +114,13 @@ int jf_qc_poll(const char *srv, const char *secret, char *out, size_t cap) {
     snprintf(path, sizeof path, "/QuickConnect/Connect?secret=%s", secret);
     long st = jf_req(server, NULL, path, NULL, buf, JF_ANSWER);
     int r;
-    if (st < 0) r = netfs_fail(out, cap, "The Jellyfin server cannot be reached from the PS5");
+    if (st < 0) r = netfs_fail(out, cap, "The Jellyfin server cannot be reached from the " RADIO_HOME);
     else if (st != 200) r = netfs_fail(out, cap, "This Quick Connect request has expired. Start again");
     else if (!js_true(js_get(buf, "Authenticated"))) r = snprintf(out, cap, "{\"done\":false}");
     else {
         snprintf(body, sizeof body, "{\"Secret\":\"%s\"}", secret);
         st = jf_req(server, NULL, "/Users/AuthenticateWithQuickConnect", body, buf, JF_ANSWER);
-        r = st < 0 ? netfs_fail(out, cap, "The Jellyfin server cannot be reached from the PS5")
+        r = st < 0 ? netfs_fail(out, cap, "The Jellyfin server cannot be reached from the " RADIO_HOME)
           : st != 200 ? netfs_fail(out, cap, "Jellyfin refused the Quick Connect sign-in")
           : jf_signed_in(server, buf, out, cap);
         if (r > 0 && out[0] == '{' && (size_t)r + 13 < cap) {   /* the scan's answer, marked as done */
@@ -141,7 +141,7 @@ int jf_find(char *out, size_t cap) {
     int s = socket(AF_INET, SOCK_DGRAM, 0), on = 1, n = 0;
     struct sockaddr_in a;
     size_t o = 0;
-    if (s < 0) return netfs_fail(out, cap, "The PS5 could not open a network socket");
+    if (s < 0) return netfs_fail(out, cap, "The " RADIO_HOME " could not open a network socket");
     memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;
     a.sin_port = htons(7359);
@@ -188,7 +188,7 @@ void jf_scan(const char *src, const char *pass, char **files, int *n, int max, c
         snprintf(path, sizeof path, "/Users/%s/Items?IncludeItemTypes=Audio&Recursive=true&SortBy=AlbumArtist,Album,ParentIndexNumber,IndexNumber,SortName"
                  "&Fields=Genres&EnableUserData=false&EnableImages=false&StartIndex=%lld&Limit=%d", uid, start, JF_PAGE);
         long st = jf_req(server, tok, path, NULL, buf, JF_BUF);
-        if (st < 0) { snprintf(err, ecap, "Jellyfin at %s cannot be reached from the PS5", server); break; }
+        if (st < 0) { snprintf(err, ecap, "Jellyfin at %s cannot be reached from the " RADIO_HOME, server); break; }
         if (st == 401) { snprintf(err, ecap, "Jellyfin at %s no longer accepts the sign-in: sign in again", server); break; }
         if (st != 200) { snprintf(err, ecap, "Jellyfin at %s answered HTTP %ld", server, st); break; }
         total = js_num(js_get(buf, "TotalRecordCount"), 0);

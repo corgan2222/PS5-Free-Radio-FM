@@ -1,0 +1,97 @@
+  <!-- The PC's page only (tools/pc_page.py puts it in the place of the PS5's controls). src/pc/ingame.c answers. -->
+  <section class="card" aria-label="Controls on the PC">
+    <style>
+      .pads { grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr)); }
+      .pads .k { grid-template-columns: 172px 1fr; }
+      .pads kbd { white-space: nowrap; font-size: 12px; }
+    </style>
+    <h2>Controls on the PC</h2>
+    <div class="kgroup"><b>Keyboard and mouse</b>
+      <div class="kitems">
+        <span class="k"><span class="kk"><kbd id="key-name">Home</kbd></span>Open or close</span>
+        <span class="k"><span class="kk"><kbd>Enter</kbd></span>Play</span>
+        <span class="k"><span class="kk"><kbd>Enter</kbd></span>On what plays: pause or resume</span>
+        <span class="k"><span class="kk"><kbd>F</kbd></span>Favorite on or off</span>
+        <span class="k"><span class="kk"><kbd>Esc</kbd></span>Close</span>
+        <span class="k"><span class="kk"><kbd>X</kbd></span>In SoundCloud the next source, in Music the next view</span>
+        <span class="k"><span class="kk"><kbd>P</kbd></span>This page as a QR code</span>
+        <span class="k"><span class="kk"><kbd id="key-3">9</kbd></span>Settings</span>
+        <span class="k"><span class="kk"><kbd>Q</kbd><kbd>E</kbd></span>Other tab</span>
+        <span class="k"><span class="kk"><kbd id="key-1">,</kbd><kbd id="key-2">.</kbd></span>Seek back, forward</span>
+        <span class="k"><span class="kk"><kbd id="key-4">−</kbd><kbd id="key-5">+</kbd></span>Volume down, up</span>
+        <span class="k"><span class="kk"><kbd>↑</kbd><kbd>↓</kbd></span>Select</span>
+        <span class="k"><span class="kk"><kbd>←</kbd><kbd>→</kbd></span>Page back, forward</span>
+      </div>
+      <span></span>
+      <div>
+        <p class="note" style="margin-top:0">Mouse: click plays, the wheel scrolls, the right button goes back.</p>
+        <div class="row" id="key-row" style="margin-top:12px" hidden><button type="button" id="key-go">Use another key for the menu</button></div>
+        <p class="note" id="key-text" role="status"></p>
+      </div>
+    </div>
+    <div class="kgroup"><b>Controller</b>
+      <div class="kitems pads">
+        <span class="k"><span class="kk"><kbd>LB L1</kbd><kbd>RB R1</kbd><kbd>→</kbd></span>Open or close</span>
+        <span class="k"><span class="kk"><kbd>A ✕</kbd></span>Play</span>
+        <span class="k"><span class="kk"><kbd>A ✕</kbd></span>On what plays: pause or resume</span>
+        <span class="k"><span class="kk"><kbd>Y △</kbd></span>Favorite on or off</span>
+        <span class="k"><span class="kk"><kbd>B ○</kbd></span>Close</span>
+        <span class="k"><span class="kk"><kbd>X □</kbd></span>In SoundCloud the next source, in Music the next view</span>
+        <span class="k"><span class="kk"><kbd>View</kbd><kbd>Touchpad</kbd></span>This page as a QR code</span>
+        <span class="k"><span class="kk"><kbd>Menu ☰</kbd></span>Settings</span>
+        <span class="k"><span class="kk"><kbd>LB L1</kbd><kbd>RB R1</kbd></span>Other tab</span>
+        <span class="k"><span class="kk"><kbd>LT L2</kbd><kbd>RT R2</kbd></span>On foot: seek back, forward</span>
+        <span class="k"><span class="kk"><kbd>LS L3</kbd><kbd>RS R3</kbd></span>Press: volume down, up</span>
+        <span class="k"><span class="kk"><kbd>↑</kbd><kbd>↓</kbd></span>Select</span>
+        <span class="k"><span class="kk"><kbd>←</kbd><kbd>→</kbd></span>Page back, forward</span>
+      </div>
+    </div>
+  </section>
+<!-- script -->
+/* The key that opens the menu in the game. The card's new texts, in the order of KEY_KEYS, join the page's own. */
+var KEY_KEYS = ["Controls on the PC", "Keyboard and mouse", "Mouse: click plays, the wheel scrolls, the right button goes back.", "Use another key for the menu",
+  "Press the new key now.", "Saved. {name} opens the menu now.", "This key does not work for the menu. Press another one.", "Volume down, up", "On foot: seek back, forward", "Settings", "Controller"];
+var KEY_T = {
+"de": ["Steuerung auf dem PC", "Tastatur und Maus", "Maus: Klick spielt ab, das Rad blättert, die rechte Taste geht zurück.", "Andere Taste für das Menü nehmen", "Drücke jetzt die neue Taste.", "Gespeichert. {name} öffnet jetzt das Menü.", "Diese Taste geht für das Menü nicht. Drücke eine andere.", "Leiser, lauter", "Zu Fuß: zurück-, vorspulen", "Einstellungen", "Controller"],
+"es": ["Controles en el PC", "Teclado y ratón", "Ratón: un clic reproduce, la rueda desplaza la lista, el botón derecho vuelve atrás.", "Usar otra tecla para el menú", "Pulsa ahora la nueva tecla.", "Guardado. {name} abre ahora el menú.", "Esta tecla no sirve para el menú. Pulsa otra.", "Bajar, subir volumen", "A pie: retroceder, avanzar", "Ajustes", "Mando"],
+"fr": ["Commandes sur le PC", "Clavier et souris", "Souris : un clic lance la lecture, la molette fait défiler, le bouton droit revient en arrière.", "Choisir une autre touche pour le menu", "Appuyez maintenant sur la nouvelle touche.", "Enregistré. {name} ouvre maintenant le menu.", "Cette touche ne convient pas pour le menu. Appuyez sur une autre.", "Baisser, monter le volume", "À pied : reculer, avancer", "Réglages", "Manette"],
+"it": ["Comandi sul PC", "Tastiera e mouse", "Mouse: un clic riproduce, la rotella scorre, il tasto destro torna indietro.", "Usa un altro tasto per il menu", "Premi ora il nuovo tasto.", "Salvato. Ora {name} apre il menu.", "Questo tasto non va bene per il menu. Premine un altro.", "Volume giù, su", "A piedi: indietro, avanti nel brano", "Impostazioni", "Controller"],
+"pt": ["Comandos no PC", "Teclado e rato", "Rato: um clique reproduz, a roda percorre a lista, o botão direito volta atrás.", "Usar outra tecla para o menu", "Prima agora a nova tecla.", "Guardado. {name} abre agora o menu.", "Esta tecla não serve para o menu. Prima outra.", "Baixar, subir o volume", "A pé: recuar, avançar", "Definições", "Comando"],
+"nl": ["Bediening op de PC", "Toetsenbord en muis", "Muis: klikken speelt af, het wiel scrolt, de rechterknop gaat terug.", "Andere toets voor het menu gebruiken", "Druk nu op de nieuwe toets.", "Opgeslagen. {name} opent nu het menu.", "Deze toets werkt niet voor het menu. Druk op een andere.", "Zachter, harder", "Te voet: terug-, vooruitspoelen", "Instellingen", "Controller"],
+"pl": ["Sterowanie na PC", "Klawiatura i mysz", "Mysz: kliknięcie odtwarza, kółko przewija, prawy przycisk cofa.", "Użyj innego klawisza dla menu", "Naciśnij teraz nowy klawisz.", "Zapisano. Menu otwiera teraz {name}.", "Ten klawisz nie nadaje się do menu. Naciśnij inny.", "Ciszej, głośniej", "Pieszo: przewijanie wstecz, w przód", "Ustawienia", "Kontroler"],
+"ro": ["Comenzi pe PC", "Tastatură și mouse", "Mouse: clicul redă, rotița derulează, butonul din dreapta merge înapoi.", "Folosește altă tastă pentru meniu", "Apasă acum noua tastă.", "Salvat. {name} deschide acum meniul.", "Această tastă nu merge pentru meniu. Apasă alta.", "Volum mai mic, mai mare", "Pe jos: derulare înapoi, înainte", "Setări", "Controler"],
+"hu": ["Irányítás PC-n", "Billentyűzet és egér", "Egér: kattintásra lejátszik, a görgő lapoz, a jobb gomb visszalép.", "Másik billentyű a menühöz", "Nyomd meg most az új billentyűt.", "Mentve. A menüt mostantól ez nyitja: {name}.", "Ez a billentyű nem jó a menühöz. Nyomj meg egy másikat.", "Halkabb, hangosabb", "Gyalog: vissza-, előretekerés", "Beállítások", "Kontroller"],
+"ru": ["Управление на ПК", "Клавиатура и мышь", "Мышь: щелчок включает, колесо прокручивает, правая кнопка возвращает назад.", "Выбрать другую клавишу для меню", "Нажмите новую клавишу.", "Сохранено. Теперь меню открывает {name}.", "Эта клавиша не подходит для меню. Нажмите другую.", "Тише, громче", "Пешком: перемотка назад, вперёд", "Настройки", "Геймпад"],
+"uk": ["Керування на ПК", "Клавіатура та миша", "Миша: клацання вмикає, коліщатко прокручує, права кнопка повертає назад.", "Вибрати іншу клавішу для меню", "Натисніть нову клавішу.", "Збережено. Тепер меню відкриває {name}.", "Ця клавіша не підходить для меню. Натисніть іншу.", "Тихіше, гучніше", "Пішки: перемотування назад, вперед", "Налаштування", "Геймпад"],
+"tr": ["PC'de kontroller", "Klavye ve fare", "Fare: tıklama çalar, tekerlek kaydırır, sağ düğme geri gider.", "Menü için başka tuş kullan", "Şimdi yeni tuşa bas.", "Kaydedildi. Menüyü artık {name} açıyor.", "Bu tuş menü için uygun değil. Başka bir tuşa bas.", "Sesi kıs, aç", "Yayayken: geri, ileri sar", "Ayarlar", "Oyun kolu"],
+"ja": ["PCでの操作", "キーボードとマウス", "マウス：クリックで再生、ホイールでスクロール、右ボタンで戻ります。", "メニューのキーを変更", "新しいキーを押してください。", "保存しました。{name}でメニューが開きます。", "このキーはメニューに使えません。別のキーを押してください。", "音量を下げる、上げる", "徒歩時：早戻し、早送り", "設定", "コントローラー"],
+"ko": ["PC에서 조작하기", "키보드와 마우스", "마우스: 클릭하면 재생, 휠로 스크롤, 오른쪽 버튼으로 뒤로 갑니다.", "메뉴에 다른 키 사용", "이제 새 키를 누르세요.", "저장했습니다. 이제 {name} 키로 메뉴를 엽니다.", "이 키는 메뉴에 사용할 수 없습니다. 다른 키를 누르세요.", "음량 줄이기, 키우기", "걸을 때: 되감기, 빨리 감기", "설정", "컨트롤러"],
+"zh-CN": ["PC 上的操作", "键盘和鼠标", "鼠标：点击播放，滚轮滚动，右键返回。", "为菜单换一个按键", "现在请按下新按键。", "已保存。现在按 {name} 打开菜单。", "这个按键不能用于菜单。请按其他键。", "减小、增大音量", "步行时：快退、快进", "设置", "手柄"],
+"zh-TW": ["PC 上的操作", "鍵盤和滑鼠", "滑鼠：點擊播放，滾輪捲動，右鍵返回。", "為選單換一個按鍵", "現在請按下新按鍵。", "已儲存。現在按 {name} 開啟選單。", "這個按鍵不能用於選單。請按其他鍵。", "減小、增大音量", "步行時：倒轉、快轉", "設定", "手把"],
+"th": ["การควบคุมบน PC", "คีย์บอร์ดและเมาส์", "เมาส์: คลิกเพื่อเล่น ล้อเพื่อเลื่อน ปุ่มขวาเพื่อย้อนกลับ", "ใช้ปุ่มอื่นสำหรับเมนู", "กดปุ่มใหม่ตอนนี้", "บันทึกแล้ว ตอนนี้ {name} เปิดเมนู", "ปุ่มนี้ใช้กับเมนูไม่ได้ กดปุ่มอื่น", "ลด เพิ่มเสียง", "ขณะเดินเท้า: ย้อนกลับ เดินหน้า", "การตั้งค่า", "คอนโทรลเลอร์"],
+"ar": ["التحكم على PC", "لوحة المفاتيح والفأرة", "الفأرة: النقر يشغّل، والعجلة تمرّر، والزر الأيمن يعود للخلف.", "استخدام مفتاح آخر للقائمة", "اضغط الآن على المفتاح الجديد.", "تم الحفظ. يفتح {name} القائمة الآن.", "لا يصلح هذا المفتاح للقائمة. اضغط على مفتاح آخر.", "خفض الصوت، رفعه", "سيرًا على الأقدام: ترجيع، تقديم", "الإعدادات", "وحدة التحكم"],
+"fa": ["کنترل‌ها در PC", "صفحه‌کلید و ماوس", "ماوس: کلیک پخش می‌کند، چرخ پیمایش می‌کند، دکمهٔ راست برمی‌گردد.", "استفاده از کلید دیگر برای منو", "اکنون کلید جدید را فشار دهید.", "ذخیره شد. اکنون {name} منو را باز می‌کند.", "این کلید برای منو مناسب نیست. کلید دیگری را فشار دهید.", "کم، زیاد کردن صدا", "پیاده: عقب، جلو بردن", "تنظیمات", "دستهٔ بازی"]
+};
+/* A text the page has already keeps its own translation. */
+Object.keys(KEY_T).forEach(function (l) { KEY_KEYS.forEach(function (k, i) { if (!I18N[l][k]) I18N[l][k] = KEY_T[l][i]; }); });
+var keyWait = false, keySays = 0;                              /* keySays: the text below the button, a number in KEY_KEYS */
+function drawKey() { $("key-text").textContent = keySays ? t(KEY_KEYS[keySays], { name: $("key-name").textContent }) : ""; }
+function askKey(op) {
+  return api("/api/pc/" + op, "").then(function (p) {
+    if (!p) return;
+    $("key-name").textContent = p.name;
+    for (var i = 1; p.keys && i < p.keys.length; i++) $("key-" + i).textContent = p.keys[i];
+    $("key-row").hidden = !p.here; $("key-row").style.display = p.here ? "" : "none";   /* on the PC itself: a phone has not its keys */
+    if (op !== "key") { keyWait = false; keySays = 5; }
+    drawKey();
+  }).catch(function () { if (op !== "key") { keySays = 6; drawKey(); } });
+}
+$("key-go").onclick = function () { keyWait = !keyWait; keySays = keyWait ? 4 : 0; drawKey(); this.blur(); };
+document.addEventListener("keydown", function (e) {
+  if (!keyWait || /^(16|17|18|91|92)$/.test(e.keyCode)) return;
+  e.preventDefault(); e.stopPropagation();
+  if (e.keyCode === 27) { keyWait = false; keySays = 0; drawKey(); } else askKey("key/" + e.keyCode);
+}, true);
+$("langSel").addEventListener("change", drawKey);
+applyLang();
+askKey("key");

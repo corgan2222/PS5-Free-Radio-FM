@@ -2,6 +2,9 @@
 // InteractiveToastTemplateB, shape from the payload SDK's notify sample). libSceNotification is opened on first use;
 // where it is missing nothing is shown.
 #pragma once
+#ifdef _WIN32
+int notify_send(const char *title, const char *body, const char *icon);   /* src/pc/notice.c */
+#else
 #include <dlfcn.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -46,3 +49,4 @@ static int notify_send(const char *title, const char *body, const char *icon) {
     snprintf(p + o, sizeof p - o, "\"}}}}},\"localNotificationId\":\"%ld\"}", (long)time(NULL));
     return send(0xFE, true, p);
 }
+#endif

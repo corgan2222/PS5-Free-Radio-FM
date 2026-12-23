@@ -417,6 +417,7 @@ static void preload_wait(void) {
         long long since = now_ms() - g_asked_at;
         pthread_mutex_unlock(&g_mx);
         if (!menu && since >= PRELOAD_GAP_MS && !(g_hold && g_hold())) return;
+        sleep(0);                                                          /* on the PC the thread ends here when the plugin does */
         usleep(500000);
     }
 }

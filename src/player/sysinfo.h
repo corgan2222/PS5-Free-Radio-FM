@@ -69,7 +69,9 @@ static int sysinfo_app_version(const char *json, char *out, size_t cap) {
     return 1;
 }
 
-#ifndef SYSINFO_PURE
+#if !defined SYSINFO_PURE && defined _WIN32
+void sysinfo_log(void (*say)(const char *fmt, ...), const char *data, int game_pid);   /* src/pc/system.c */
+#elif !defined SYSINFO_PURE
 // ---------------- on the PS5 ----------------
 #include <stdlib.h>
 #include <sys/mount.h>

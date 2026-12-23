@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include "soundcloud.h"
@@ -229,6 +230,68 @@ static int jstring(const char *val, char *out, size_t cap) {
     return out[0] != 0;
 }
 
+/* The API's waveform file, {"width":1800,"height":140,"samples":[n,...]}, as SC_WAVE of its samples in percent of its
+   height: single ones, their means would be nearly level in loud music. 0 when it is none. */
+static int wave_points(const char *json, unsigned char out[SC_WAVE]) {
+    const char *h = jmember(json, "height"), *a = jfirst(jmember(json, "samples"));
+    int height = h ? atoi(h) : 0, n = 0;
+    if (height <= 0) return 0;
+    for (const char *p = a; p; p = jnext(p)) n++;
+    if (n < SC_WAVE) return 0;
+    for (int i = 0, at = 0; i < SC_WAVE; i++) {
+        for (int want = (int)((2L * i + 1) * n / (2 * SC_WAVE)); at < want; at++) a = jnext(a);
+        long v = atol(a) * 100 / height;
+        out[i] = (unsigned char)(v < 0 ? 0 : v > 100 ? 100 : v);
+    }
+    return 1;
+}
+
+/* The API's answer to `path` (with its own ? and parameters or none) in json. The cached id is read again when it is no
+   longer valid. Returns the HTTP status, 0 without an id. */
+static long api_get(const char *path, char *json, size_t cap) {
+    char id[34], req[2048];
+    long st = 0;
+    for (int attempt = 0; attempt < 2 && (!attempt || st == 401 || st == 403); attempt++) {
+        if (client_id(id, attempt)) return 0;
+        snprintf(req, sizeof req, SC_API "%s%cclient_id=%s", path, strchr(path, '?') ? '&' : '?', id);
+        st = http_get(req, json, cap);
+    }
+    return st;
+}
+static long api_resolve(const char *page, char *json, size_t cap) {
+    char enc[1024], path[1100];
+    url_encode(page, enc, sizeof enc);
+    snprintf(path, sizeof path, "/resolve?url=%s", enc);
+    return api_get(path, json, cap);
+}
+
+int sc_wave(const char *dir, const char *page, const char *name) {
+    static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;   /* the same track twice: the second finds the file */
+    char path[600], tmp[620], safe[256], req[2048];
+    unsigned char v[SC_WAVE];
+    snprintf(safe, sizeof safe, "%s", name);
+    for (char *s = safe; *s; s++) if (strchr("/\\:*?\"<>|", *s)) *s = '_';   /* as for the pictures */
+    snprintf(path, sizeof path, "%s/waves", dir);
+    mkdir(path, 0777);
+    snprintf(path, sizeof path, "%s/waves/%s.json", dir, safe);
+    pthread_mutex_lock(&mx);
+    int ok = !access(path, F_OK);
+    char *json = ok ? NULL : malloc(JSON_MAX);
+    if (json && api_resolve(page, json, JSON_MAX) == 200 && jstring(jmember(json, "waveform_url"), req, sizeof req) &&
+        !strncmp(req, "https://wave.sndcdn.com/", 24) && http_get(req, json, JSON_MAX) == 200 && wave_points(json, v)) {
+        snprintf(tmp, sizeof tmp, "%s.tmp", path);
+        FILE *f = fopen(tmp, "w");
+        if (f) {
+            for (int i = 0; i < SC_WAVE; i++) fprintf(f, "%c%d", i ? ',' : '[', v[i]);
+            fputc(']', f);
+            ok = !fclose(f) && !rename(tmp, path);
+        }
+    }
+    free(json);
+    pthread_mutex_unlock(&mx);
+    return ok;
+}
+
 /* Each line of soundcloud.txt is a source: a profile or a playlist. Each brings up to SC_PER_SOURCE tracks, all
    together at most SC_MAX_TRACKS (the player holds 4096 entries for everything); a source over either limit is cut
    and says so in soundcloud.sources. A track two sources name is listed once, for the first. */
@@ -286,6 +349,175 @@ static void list_name(char *s) {
             *s = '_';
 }
 
+/* The picture address of a track, `size` ("-t300x300.") in place of the small one; the artist's picture without one. */
+static void track_art(const char *t, const char *size, char *art, size_t cap) {
+    if (!jstring(jmember(t, "artwork_url"), art, cap)) jstring(jmember(jmember(t, "user"), "avatar_url"), art, cap);
+    char *lg = strstr(art, "-large."), rest[16];
+    if (!lg || strlen(art) + 4 >= cap) return;
+    snprintf(rest, sizeof rest, "%s", lg + 7);
+    snprintf(lg, cap - (size_t)(lg - art), "%s%s", size, rest);
+}
+/* The track's name in the list: "User - Title", or the title when it begins with the user. */
+static void track_name(const char *user, const char *title, char *name, size_t cap) {
+    if (user[0] && strncasecmp(title, user, strlen(user))) snprintf(name, cap, "%s - %s", user, title);
+    else snprintf(name, cap, "%s", title);
+    list_name(name);
+}
+static void column(char *s);
+/* The track object t as a row. 0 when it is none, is blocked here, or plays its first seconds only. */
+/* 1 when the site gives the track out only encrypted (every third one a search finds): nothing here can play it. */
+static int locked(const char *t) {
+    const char *list = jmember(jmember(t, "media"), "transcodings"), *e = jfirst(list);
+    if (!e) return 0;                                        /* it does not say */
+    for (char how[32]; e; e = jnext(e)) {
+        jstring(jmember(jmember(e, "format"), "protocol"), how, sizeof how);
+        if (!strcmp(how, "hls") || !strcmp(how, "progressive")) return 0;
+    }
+    return 1;
+}
+static int track_row(const char *t, struct sc_track *o) {
+    char title[160], user[80], policy[16];
+    memset(o, 0, sizeof *o);
+    if (!t || !jstring(jmember(t, "title"), title, sizeof title) || !jstring(jmember(t, "permalink_url"), o->page, sizeof o->page)) return 0;
+    if (strncmp(o->page, "https://soundcloud.com/", 23)) return 0;
+    jstring(jmember(t, "policy"), policy, sizeof policy);
+    if (!strcmp(policy, "BLOCK") || !strcmp(policy, "SNIP") || locked(t)) return 0;
+    jstring(jmember(jmember(t, "user"), "username"), user, sizeof user);
+    track_art(t, "-t500x500.", o->art, sizeof o->art);
+    track_name(user, title, o->name, sizeof o->name);
+    column(user);
+    column(title);
+    sc_split_title(title, user, o->artist, sizeof o->artist, o->title, sizeof o->title);
+    const char *d = jmember(t, "full_duration");
+    o->secs = d ? (int)(atol(d) / 1000) : 0;
+    return 1;
+}
+/* The tracks of an array, each the track itself or an object that holds it, from n on. Returns how many there are now;
+   the ids of those that came without their title go to ids (as many as fit). */
+static int rows_of(const char *arr, struct sc_track *out, int n, int max, char *ids, size_t cap) {
+    for (const char *e = jfirst(arr); e && n < max; e = jnext(e)) {
+        const char *t = jmember(e, "track"), *id;
+        if (!t) t = e;
+        if (track_row(t, out + n)) {
+            int twice = 0;
+            for (int i = 0; i < n; i++) twice |= !strcmp(out[i].page, out[n].page);
+            n += !twice;
+        } else if (ids && !jmember(t, "title") && (id = jmember(t, "id"))) {
+            size_t o = strlen(ids);
+            if (o + 30 < cap) snprintf(ids + o, cap - o, "%s%.*s", o ? "%2C" : "", (int)(jskip(id) - id), id);
+        }
+    }
+    return n;
+}
+#define FIND_JSON (4u << 20)
+int sc_find(const char *q, struct sc_track *out, int max) {
+    char path[1100], enc[1000], ids[900] = "", link[300], kind[16] = "";
+    char *json = malloc(FIND_JSON);
+    const char *at = strstr(q, "soundcloud.com/");
+    int n = -1;
+    if (!json) return -1;
+    if (!at) {
+        url_encode(q, enc, sizeof enc);
+        snprintf(path, sizeof path, "/search/tracks?q=%s&limit=40", enc);
+        if (api_get(path, json, FIND_JSON) == 200) n = rows_of(jmember(json, "collection"), out, 0, max, NULL, 0);
+        free(json);
+        return n;
+    }
+    snprintf(link, sizeof link, "https://soundcloud.com/%.*s", (int)strcspn(at + 15, " ?#\t"), at + 15);   /* m. and www. too, without what a share button adds */
+    size_t l = strlen(link);
+    while (l && link[l - 1] == '/') link[--l] = 0;
+    int likes = l > 6 && !strcmp(link + l - 6, "/likes");
+    if (likes) link[l - 6] = 0;
+    if (api_resolve(link, json, FIND_JSON) == 200) {
+        const char *id = jmember(json, "id");
+        n = 0;
+        jstring(jmember(json, "kind"), kind, sizeof kind);
+        if (!strcmp(kind, "track")) n = track_row(json, out);
+        else if (!strcmp(kind, "playlist")) {
+            n = rows_of(jmember(json, "tracks"), out, 0, max, ids, sizeof ids);
+            snprintf(path, sizeof path, "/tracks?ids=%s", ids);
+            if (ids[0] && api_get(path, json, FIND_JSON) == 200) n = rows_of(json, out, n, max, NULL, 0);
+        } else if (!strcmp(kind, "user") && id) {
+            snprintf(path, sizeof path, "/users/%.*s/%s?limit=50", (int)(jskip(id) - id), id, likes ? "likes" : "tracks");
+            if (api_get(path, json, FIND_JSON) == 200) n = rows_of(jmember(json, "collection"), out, 0, max, NULL, 0); else n = -1;
+        }
+    }
+    free(json);
+    return n;
+}
+int sc_related(const char *page, struct sc_track *out, int max) {
+    char *json = malloc(FIND_JSON), path[80];
+    const char *id;
+    int n = -1;
+    if (json && api_resolve(page, json, FIND_JSON) == 200 && (id = jmember(json, "id"))) {
+        snprintf(path, sizeof path, "/tracks/%.*s/related?limit=30", (int)(jskip(id) - id), id);
+        if (api_get(path, json, FIND_JSON) == 200) n = rows_of(jmember(json, "collection"), out, 0, max, NULL, 0);
+    }
+    free(json);
+    return n;
+}
+
+static void pic_path(char *path, size_t cap, const char *dir, const char *sub, const char *name) {
+    char safe[256];
+    snprintf(safe, sizeof safe, "%s", name);
+    for (char *s = safe; *s; s++) if (strchr("/\\:*?\"<>|", *s)) *s = '_';
+    snprintf(path, cap, "%s/%s/%s.jpg", dir, sub, safe);
+}
+static int fetch_file(const char *url, const char *path) {
+    enum { ART_MAX = 2 << 20 };
+    char tmp[720], *buf = malloc(ART_MAX);
+    void *keep = NULL;
+    size_t len = 0;
+    int ok = 0;
+    if (buf && http_fetch(&keep, url, buf, ART_MAX, &len) == 200 && len > 100) {
+        snprintf(tmp, sizeof tmp, "%s.tmp", path);
+        FILE *f = fopen(tmp, "wb");
+        if (f) { ok = fwrite(buf, 1, len, f) == len; ok = !fclose(f) && ok; }
+        if (ok) { remove(path); ok = !rename(tmp, path); }
+        if (!ok) remove(tmp);
+    }
+    http_keep_close(&keep);
+    free(buf);
+    return ok;
+}
+void sc_art(const char *dir, const char *sub, const struct sc_track *t) {
+    char path[700];
+    pic_path(path, sizeof path, dir, sub, t->name);
+    if (t->art[0] && access(path, F_OK)) fetch_file(t->art, path);
+}
+/* The width of a JPEG, 0 when it is none. */
+static int jpeg_width(const char *path) {
+    unsigned char b[9];
+    FILE *f = fopen(path, "rb");
+    int w = 0;
+    if (!f) return 0;
+    if (fread(b, 1, 2, f) == 2 && b[0] == 0xFF && b[1] == 0xD8)
+        while (fread(b, 1, 4, f) == 4 && b[0] == 0xFF) {
+            int len = b[2] << 8 | b[3];
+            if (b[1] >= 0xC0 && b[1] <= 0xCF && b[1] != 0xC4 && b[1] != 0xC8 && b[1] != 0xCC) {
+                if (fread(b, 1, 5, f) == 5) w = b[3] << 8 | b[4];
+                break;
+            }
+            if (len < 2 || fseek(f, len - 2, SEEK_CUR)) break;
+        }
+    fclose(f);
+    return w;
+}
+int sc_art_large(const char *dir, const char *page, const char *name) {
+    char path[700], art[256];
+    pic_path(path, sizeof path, dir, "covers", name);
+    if (access(path, F_OK)) pic_path(path, sizeof path, dir, "xcovers", name);
+    if (jpeg_width(path) >= 500) return 0;
+    char *json = malloc(JSON_MAX);
+    int ok = 0;
+    if (json && api_resolve(page, json, JSON_MAX) == 200) {
+        track_art(json, "-t500x500.", art, sizeof art);
+        ok = !strncmp(art, "https://", 8) && fetch_file(art, path);
+    }
+    free(json);
+    return ok;
+}
+
 static void sync_track(struct sync *y, const char *t) {
     char title[160], user[80], page[160], art[256], name[256];
     if (y->n >= SC_MAX_TRACKS || y->src_n >= SC_PER_SOURCE) { y->capped = 1; return; }
@@ -298,12 +530,8 @@ static void sync_track(struct sync *y, const char *t) {
     for (int i = 0; i < y->n; i++) if (!strcmp(y->seen[i], page)) return;   /* an earlier source has it */
     const char *u = jmember(t, "user");
     jstring(jmember(u, "username"), user, sizeof user);
-    if (!jstring(jmember(t, "artwork_url"), art, sizeof art)) jstring(jmember(u, "avatar_url"), art, sizeof art);
-    char *lg = strstr(art, "-large.");
-    if (lg && strlen(art) + 4 < sizeof art) { memmove(lg + 9, lg + 6, strlen(lg + 6) + 1); memcpy(lg, "-t300x300", 9); }
-    if (user[0] && strncasecmp(title, user, strlen(user))) snprintf(name, sizeof name, "%s - %s", user, title);
-    else snprintf(name, sizeof name, "%s", title);
-    list_name(name);
+    track_art(t, "-t300x300.", art, sizeof art);
+    track_name(user, title, name, sizeof name);
     fprintf(y->list, "%s=%s\n", name, page);
     char when[40] = "";                              /* the day it was published, as YYYY-MM-DD */
     if (!jstring(jmember(t, "display_date"), when, sizeof when)) jstring(jmember(t, "created_at"), when, sizeof when);
@@ -399,6 +627,23 @@ static int sync_run(const char *dir) {
         if (!why[0]) why = y->capped ? "cap" : !y->src_n ? "none" : "";
         if (srcs) fprintf(srcs, "%s\t%s\t%d\t%s\n", line, y->src, y->src_n, why);
     }
+    char sv[512];                                     /* the found tracks the user marked (player.c, "fav x") */
+    snprintf(sv, sizeof sv, "%s/soundcloud.saved", dir);
+    FILE *saved = fopen(sv, "r");
+    char row[800];
+    while (saved && fgets(row, sizeof row, saved) && y->n < SC_MAX_TRACKS) {
+        char *c[4] = { row, NULL, NULL, NULL };
+        int twice = 0;
+        row[strcspn(row, "\r\n")] = 0;
+        for (int k = 1; k < 4 && c[k - 1]; k++) if ((c[k] = strchr(c[k - 1], '\t'))) *c[k]++ = 0;
+        for (int i = 0; i < y->n; i++) twice |= !strcmp(y->seen[i], row);
+        if (!c[3] || twice || strlen(row) >= sizeof y->seen[0]) continue;
+        fprintf(y->list, "%s=%s\n", c[1], row);
+        if (y->dates) fputc('\n', y->dates);
+        if (y->parts) fprintf(y->parts, "%s\t%s\tFavorites\n", c[2], c[3]);
+        snprintf(y->seen[y->n++], sizeof y->seen[0], "%s", row);
+    }
+    if (saved) fclose(saved);
     if (srcs && !fclose(srcs)) rename(stmp, spath);   /* what each source brought, also when none brought anything */
     fclose(y->list);
     y->list = NULL;
@@ -417,6 +662,9 @@ static int sync_run(const char *dir) {
     snprintf(path, sizeof path, "%s/covers", dir);
     mkdir(path, 0777);
     for (int i = 0; i < y->n; i++) {                  /* pictures: only what is missing */
+#ifdef _WIN32
+        if (pc_off) break;                            /* the next copy of the plugin waits, and goes on with them */
+#endif
         if (!y->art[i][1][0]) continue;
         snprintf(path, sizeof path, "%s/covers/%s.jpg", dir, y->art[i][0]);
         if (!access(path, F_OK)) continue;
@@ -450,7 +698,17 @@ void sc_parts(const char *name, const char *parts, char *artist, size_t acap, ch
 int sc_sync(const char *dir) {
     static int busy;
     if (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQ_REL)) return -1;
+#ifdef _WIN32                           /* nor two copies of the plugin, while one takes over from the other */
+    char name[40];
+    snprintf(name, sizeof name, "FreeRadioFM.sync.%lu", GetCurrentProcessId());
+    HANDLE mx = CreateMutexA(NULL, FALSE, name);
+    WaitForSingleObject(mx, INFINITE);
+#endif
     int n = sync_run(dir);
+#ifdef _WIN32
+    ReleaseMutex(mx);
+    CloseHandle(mx);
+#endif
     __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
     return n;
 }

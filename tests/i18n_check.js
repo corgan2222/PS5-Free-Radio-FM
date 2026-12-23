@@ -10,7 +10,7 @@ const fail = (m) => errors.push(m);
 
 /* Not translated: names, addresses, the controller's buttons, and the countries (the page names them through
    Intl.DisplayNames). */
-const KEEP = new Set(["Free Radio", "FM", "radio-browser", "GTA Radio", "SoundCloud", "DLNA", "Jellyfin", "Quick Connect", "USB",
+const KEEP = new Set(["Free Radio", "FM", "Vice", "radio-browser", "GTA Radio", "SoundCloud", "DLNA", "Jellyfin", "Quick Connect", "USB",
   "L1", "R1", "L2", "R2", "L3", "R3", "0:00", "https://soundcloud.com/your-name", "http://nas/music/",
   "/data/gta6-free-radio-fm/network.txt",
   "Germany", "Austria", "Switzerland", "United Kingdom", "United States", "Netherlands", "France", "Italy", "Spain"]);

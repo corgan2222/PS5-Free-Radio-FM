@@ -18,23 +18,64 @@ static const char *const LANG_NAME[LANGS] = { "English", "Deutsch", "Español", 
 enum {
     T_STATIONS, T_BROWSE, T_MUSIC,
     T_ON_AIR, T_PAUSED, T_WAITING, T_NO_INTERNET, T_VOL, T_VOL_FOOT, T_NOTHING, T_CHECK_DNS, T_LIVE,
-    T_SETTINGS_HEAD, T_SETTINGS, T_VOL_VEHICLE, T_VOL_ONFOOT, T_GET_OUT, T_PS5_MSG, T_SHUFFLE, T_LARGE_VIEW, T_CARD, T_LANGUAGE,
+    T_SETTINGS_HEAD, T_SETTINGS, T_VOL_VEHICLE, T_VOL_ONFOOT, T_GET_OUT, T_PS5_MSG, T_SHUFFLE, T_LARGE_VIEW, T_CARD, T_LANGUAGE, T_STYLE, T_EMBER,
     T_V_PAUSE, T_KEEP_PLAYING, T_ON, T_OFF, T_SMALL, T_LARGE, T_AUTO, T_SC_NOTE,
     T_WEB_HEAD, T_WEB_HINT, T_NO_ADDR,
     T_PLAY, T_SEEK, T_CHANGE, T_BACK, T_TAB, T_ADD, T_LISTEN, T_OPEN, T_REMOVE, T_VIEW_IS, T_SOURCE_IS, T_VIEW, T_SOURCE,
-    T_K_PAUSE, T_CLOSE, T_LESS_MORE, T_PRESS_VOL, T_PHONE, T_FAVORITE,
-    T_LOADING, T_NO_MP3, T_NO_STATIONS, T_NO_FAVS, T_FAV_FULL, T_NOT_RUNNING, T_ASKING, T_DIR_NO_ANSWER, T_NO_MORE, T_STATION,
+    T_K_PAUSE, T_LESS_MORE, T_PRESS_VOL, T_FAVORITE,
+    T_LOADING, T_NO_FAVS, T_FAV_FULL, T_NOT_RUNNING, T_ASKING, T_DIR_NO_ANSWER, T_NO_MORE, T_STATION,
     T_ALL, T_FOLDERS, T_ARTISTS, T_ALBUMS, T_GENRES, T_PLAYLISTS, T_N_TITLES, T_N_STATIONS,
     T_COUNTRY_IS, T_NEXT_COUNTRY, T_MOST_POPULAR,
     T_C_ALL, T_C_DE, T_C_AT, T_C_CH, T_C_GB, T_C_US, T_C_NL, T_C_FR, T_C_IT, T_C_ES,   /* RADIO_COUNTRY's order */
     T_REMOVED, T_PRESS_AGAIN, T_CHECKING, T_LISTENING, T_ADDED, T_ALREADY, T_FULL, T_NOT_WRITTEN,
     T_BY, T_NOW_PLAYING,
+    T_FIND, T_FIND_LINK, T_FINDING, T_FIND_FAILED, T_FOUND_NONE, T_K_FIND, T_SPACE, T_ERASE, T_PASTE, T_QUEUE, T_NEXT,
+    T_QUEUED, T_NO_QUEUE, T_RECENT, T_REPEAT, T_SIMILAR, T_BASS, T_SPEED, T_REVERB, T_FADE,
     T_SKIP, T_W_VOLUME, T_CUSTOM, T_NETWORK, T_WEB_FOLDER, T_PLAYLIST, T_FAVORITES, T_LOADED, T_LOADED_HINT, T_REFUSED,
+    T_KEYS_HEAD, T_KEY_MENU, T_KEY_BACK, T_KEY_FORWARD, T_KEY_SOURCE, T_KEY_QUIETER, T_KEY_LOUDER,
+    T_KEY_RESET, T_KEY_PRESS, T_KEY_BAD, T_KEY_USED, T_PHONE_LOOK, T_WEB_PAGE, T_WEB_HERE, T_WEB_NEW, T_WEB_SHORT,
     T_KEYS
 };
 
 /* en, de, es, fr, it, pt, nl, pl, ro, hu, tr, ru, uk */
 static const char *const TR[T_KEYS][LANGS] = {
+    [T_KEYS_HEAD] = { "Keys", "Tasten", "Teclas", "Touches", "Tasti", "Teclas", "Toetsen", "Klawisze", "Taste", "Billentyűk", "Tuşlar", "Клавиши", "Клавіші" },
+    [T_KEY_MENU] = { "Open the menu", "Menü öffnen", "Abrir el menú", "Ouvrir le menu", "Apri il menu", "Abrir o menu", "Menu openen", "Otwórz menu", "Deschide meniul", "Menü megnyitása", "Menüyü aç", "Открыть меню", "Відкрити меню" },
+    [T_KEY_BACK] = { "Skip back", "Zurückspringen", "Saltar atrás", "Reculer", "Salta indietro", "Recuar", "Terugspoelen", "Do tyłu", "Sari înapoi", "Ugrás vissza", "Geri atla", "Назад", "Назад" },
+    [T_KEY_FORWARD] = { "Skip forward", "Vorspringen", "Saltar adelante", "Avancer", "Salta avanti", "Avançar", "Vooruitspoelen", "Do przodu", "Sari înainte", "Ugrás előre", "İleri atla", "Вперёд", "Вперед" },
+    [T_KEY_SOURCE] = { "Source, settings", "Quelle, Einstellungen", "Fuente, ajustes", "Source, réglages", "Fonte, impostazioni", "Fonte, definições", "Bron, instellingen", "Źródło, ustawienia", "Sursă, setări", "Forrás, beállítások", "Kaynak, ayarlar", "Источник, настройки", "Джерело, налаштування" },
+    [T_KEY_QUIETER] = { "Quieter", "Leiser", "Bajar volumen", "Moins fort", "Volume giù", "Baixar volume", "Zachter", "Ciszej", "Mai încet", "Halkabban", "Sesi kıs", "Тише", "Тихіше" },
+    [T_KEY_LOUDER] = { "Louder", "Lauter", "Subir volumen", "Plus fort", "Volume su", "Subir volume", "Harder", "Głośniej", "Mai tare", "Hangosabban", "Sesi aç", "Громче", "Гучніше" },
+    [T_KEY_RESET] = { "Default keys", "Standardtasten", "Teclas originales", "Touches d'origine", "Tasti predefiniti", "Teclas originais", "Standaardtoetsen", "Domyślne klawisze", "Taste implicite", "Alapbillentyűk", "Varsayılan tuşlar", "Сбросить клавиши", "Скинути клавіші" },
+    [T_KEY_PRESS] = { "Press a key", "Taste drücken", "Pulsa una tecla", "Appuyez", "Premi un tasto", "Prima uma tecla", "Druk op een toets", "Naciśnij klawisz", "Apasă o tastă", "Nyomj meg egyet", "Bir tuşa bas", "Нажмите", "Натисніть" },
+    [T_KEY_BAD] = { "This key does not work here", "Diese Taste geht hier nicht", "Esta tecla no sirve aquí", "Cette touche ne convient pas", "Questo tasto non va bene", "Esta tecla não serve aqui", "Deze toets kan hier niet", "Ten klawisz tu nie działa", "Tasta aceasta nu merge aici", "Ez a billentyű itt nem jó", "Bu tuş burada olmaz", "Эта клавиша не подходит", "Ця клавіша не підходить" },
+    [T_KEY_USED] = { "Already used: %s", "Schon belegt: %s", "Ya en uso: %s", "Déjà prise : %s", "Già in uso: %s", "Já em uso: %s", "Al in gebruik: %s", "Zajęty: %s", "Deja folosită: %s", "Már foglalt: %s", "Zaten kullanılıyor: %s", "Уже занята: %s", "Вже зайнята: %s" },
+    [T_PHONE_LOOK] = { "Look of a phone", "Handy-Ansicht", "Vista de móvil", "Vue téléphone", "Vista telefono", "Vista de telemóvel", "Telefoonweergave", "Widok telefonu", "Aspect de telefon", "Telefonnézet", "Telefon görünümü", "Вид телефона", "Вигляд телефону" },
+    [T_WEB_PAGE] = { "Web page & QR code", "Webseite & QR-Code", "Página web y código QR", "Page web et QR code", "Pagina web e codice QR", "Página web e código QR", "Webpagina & QR-code", "Strona i kod QR", "Pagina web și cod QR", "Weboldal és QR-kód", "Web sayfası ve QR kodu", "Веб-страница и QR-код", "Вебсторінка і QR-код" },
+    [T_WEB_HERE] = { "Open on this PC", "Am PC öffnen", "Abrir en este PC", "Ouvrir sur ce PC", "Apri su questo PC", "Abrir neste PC", "Openen op deze pc", "Otwórz na PC", "Deschide pe PC", "Megnyitás a PC-n", "Bu PC'de aç", "Открыть на ПК", "Відкрити на ПК" },
+    [T_WEB_NEW] = { "Tip: it is easy to add stations and music in the browser", "Tipp: Sender und Musik fügst du ganz einfach im Browser hinzu", "Consejo: añade emisoras y música fácilmente en el navegador", "Astuce : ajoute radios et musique facilement dans le navigateur", "Consiglio: aggiungi radio e musica facilmente nel browser", "Dica: adicione estações e música facilmente no navegador", "Tip: zenders en muziek voeg je makkelijk toe in de browser", "Wskazówka: stacje i muzykę łatwo dodasz w przeglądarce", "Sfat: adaugi ușor posturi și muzică în browser", "Tipp: állomást és zenét egyszerűen a böngészőben adhatsz hozzá", "İpucu: istasyon ve müziği tarayıcıda kolayca ekleyebilirsin", "Совет: станции и музыку легко добавить в браузере", "Порада: станції та музику легко додати у браузері" },
+    [T_WEB_SHORT] = { "Web page", "Webseite", "Web", "Page web", "Pagina web", "Página web", "Webpagina", "Strona", "Pagina web", "Weboldal", "Web sayfası", "Сайт", "Сайт" },
+    [T_FIND] = { "Search SoundCloud", "SoundCloud durchsuchen", "Buscar en SoundCloud", "Chercher sur SoundCloud", "Cerca su SoundCloud", "Procurar no SoundCloud", "Zoeken op SoundCloud", "Szukaj w SoundCloud", "Caută pe SoundCloud", "Keresés a SoundCloudon", "SoundCloud'da ara", "Поиск в SoundCloud", "Пошук у SoundCloud" },
+    [T_FIND_LINK] = { "Words or a link", "Wörter oder ein Link", "Palabras o un enlace", "Des mots ou un lien", "Parole o un link", "Palavras ou um link", "Woorden of een link", "Słowa lub link", "Cuvinte sau un link", "Szavak vagy egy link", "Kelimeler veya bağlantı", "Слова или ссылка", "Слова або посилання" },
+    [T_FINDING] = { "Searching ...", "Suche läuft ...", "Buscando ...", "Recherche ...", "Ricerca ...", "A procurar ...", "Zoeken ...", "Szukam ...", "Se caută ...", "Keresés ...", "Aranıyor ...", "Поиск ...", "Пошук ..." },
+    [T_FIND_FAILED] = { "No answer from SoundCloud", "SoundCloud antwortet nicht", "SoundCloud no responde", "SoundCloud ne répond pas", "SoundCloud non risponde", "O SoundCloud não responde", "SoundCloud antwoordt niet", "SoundCloud nie odpowiada", "SoundCloud nu răspunde", "A SoundCloud nem válaszol", "SoundCloud yanıt vermiyor", "SoundCloud не отвечает", "SoundCloud не відповідає" },
+    [T_FOUND_NONE] = { "Nothing found", "Nichts gefunden", "Nada encontrado", "Rien trouvé", "Nessun risultato", "Nada encontrado", "Niets gevonden", "Nic nie znaleziono", "Nimic găsit", "Nincs találat", "Bir şey bulunamadı", "Ничего не найдено", "Нічого не знайдено" },
+    [T_K_FIND] = { "Search", "Suchen", "Buscar", "Chercher", "Cerca", "Procurar", "Zoeken", "Szukaj", "Caută", "Keresés", "Ara", "Найти", "Знайти" },
+    [T_SPACE] = { "Space", "Leer", "Espacio", "Espace", "Spazio", "Espaço", "Spatie", "Spacja", "Spațiu", "Szóköz", "Boşluk", "Пробел", "Пробіл" },
+    [T_ERASE] = { "Delete", "Löschen", "Borrar", "Effacer", "Cancella", "Apagar", "Wissen", "Usuń", "Șterge", "Törlés", "Sil", "Стереть", "Стерти" },
+    [T_PASTE] = { "Paste", "Einfügen", "Pegar", "Coller", "Incolla", "Colar", "Plakken", "Wklej", "Lipește", "Beillesztés", "Yapıştır", "Вставить", "Вставити" },
+    [T_QUEUE] = { "Up next", "Als Nächstes", "A continuación", "À suivre", "Prossimi titoli", "A seguir", "Hierna", "Następne", "Urmează", "Következik", "Sıradakiler", "Далее", "Далі" },
+    [T_NEXT] = { "Play next", "Als Nächstes", "Tras esta", "À suivre", "Dopo questo", "A seguir", "Hierna", "Jako następny", "Urmează", "Következőnek", "Sıraya ekle", "Далее", "Далі" },
+    [T_QUEUED] = { "Up next: %s", "Als Nächstes: %s", "A continuación: %s", "À suivre : %s", "Dopo questo: %s", "A seguir: %s", "Hierna: %s", "Następny: %s", "Urmează: %s", "Következik: %s", "Sırada: %s", "Далее: %s", "Далі: %s" },
+    [T_NO_QUEUE] = { "Nothing is waiting: add titles from the lists", "Noch nichts vorgemerkt: Füge Titel aus den Listen hinzu", "No hay nada en espera: añade canciones de las listas", "Rien en attente : ajoute des titres depuis les listes", "Niente in attesa: aggiungi brani dagli elenchi", "Nada em espera: adicione faixas das listas", "Er wacht niets: voeg nummers toe uit de lijsten", "Nic nie czeka: dodaj utwory z list", "Nimic în așteptare: adaugă piese din liste", "Semmi sem vár: adj hozzá számokat a listákból", "Sırada bir şey yok: listelerden parça ekle", "Очередь пуста: добавьте треки из списков", "Черга порожня: додайте треки зі списків" },
+    [T_RECENT] = { "Recently played", "Zuletzt gehört", "Escuchado hace poco", "Écoutés récemment", "Ascoltati di recente", "Ouvidas recentemente", "Onlangs gespeeld", "Ostatnio słuchane", "Ascultate recent", "Nemrég hallgatott", "Son çalınanlar", "Недавно играло", "Нещодавно грало" },
+    [T_REPEAT] = { "Repeat the title", "Titel wiederholen", "Repetir la canción", "Répéter le titre", "Ripeti il brano", "Repetir a faixa", "Nummer herhalen", "Powtarzaj utwór", "Repetă piesa", "Szám ismétlése", "Parçayı tekrarla", "Повтор трека", "Повтор треку" },
+    [T_SIMILAR] = { "Go on with similar titles", "Ähnliche Titel folgen", "Seguir con similares", "Suite : titres similaires", "Continua con simili", "Continuar com semelhantes", "Verder met soortgelijke", "Dalej podobne utwory", "Continuă cu similare", "Utána hasonló számok", "Benzerleriyle sürdür", "Дальше похожие", "Далі схожі" },
+    [T_BASS] = { "Bass", "Bass", "Graves", "Basses", "Bassi", "Graves", "Bas", "Basy", "Bas", "Basszus", "Bas", "Басы", "Баси" },
+    [T_SPEED] = { "Speed", "Tempo", "Velocidad", "Vitesse", "Velocità", "Velocidade", "Snelheid", "Tempo", "Viteză", "Sebesség", "Hız", "Скорость", "Швидкість" },
+    [T_REVERB] = { "Reverb", "Hall", "Reverberación", "Réverbération", "Riverbero", "Reverberação", "Galm", "Pogłos", "Reverberație", "Zengés", "Yankı", "Эхо", "Відлуння" },
+    [T_FADE] = { "Crossfade", "Überblenden", "Fundido", "Fondu enchaîné", "Dissolvenza", "Transição suave", "Overvloeien", "Przenikanie", "Tranziție lină", "Átúsztatás", "Yumuşak geçiş", "Плавный переход", "Плавний перехід" },
+
     [T_STATIONS] = { "Stations", "Sender", "Emisoras", "Stations", "Stazioni", "Estações", "Zenders", "Stacje", "Posturi", "Adók",
                      "İstasyonlar", "Станции", "Станції" },
     [T_BROWSE] = { "Browse", "Suchen", "Explorar", "Parcourir", "Sfoglia", "Explorar", "Zoeken", "Przeglądaj", "Caută", "Böngészés",
@@ -90,6 +131,8 @@ static const char *const TR[T_KEYS][LANGS] = {
                  "Карточка «Играет»", "Картка «Грає»" },
     [T_LANGUAGE] = { "Language", "Sprache", "Idioma", "Langue", "Lingua", "Idioma", "Taal", "Język", "Limbă", "Nyelv", "Dil", "Язык",
                      "Мова" },
+    [T_STYLE] = { "Style", "Stil", "Estilo", "Style", "Stile", "Estilo", "Stijl", "Styl", "Stil", "Stílus", "Stil", "Стиль", "Стиль" },
+    [T_EMBER] = { "Ember", "Glut", "Brasa", "Braise", "Brace", "Brasa", "Gloed", "Żar", "Jar", "Parázs", "Kor", "Жар", "Жар" },
     [T_V_PAUSE] = { "Pause", "Pause", "Pausar", "Pause", "Pausa", "Pausar", "Pauzeren", "Pauza", "Pauză", "Szünet", "Duraklat", "Пауза",
                     "Пауза" },
     [T_KEEP_PLAYING] = { "Keep playing", "Weiterspielen", "Seguir sonando", "Continuer", "Continua", "Continuar", "Doorspelen", "Graj dalej",
@@ -155,35 +198,17 @@ static const char *const TR[T_KEYS][LANGS] = {
                    "Джерело" },
     [T_K_PAUSE] = { "Pause", "Pause", "Pausa", "Pause", "Pausa", "Pausa", "Pauze", "Pauza", "Pauză", "Szünet", "Duraklat", "Пауза",
                     "Пауза" },
-    [T_CLOSE] = { "Close", "Schließen", "Cerrar", "Fermer", "Chiudi", "Fechar", "Sluiten", "Zamknij", "Închide", "Bezárás", "Kapat",
-                  "Закрыть", "Закрити" },
     [T_LESS_MORE] = { "Less, more", "Weniger, mehr", "Menos, más", "Moins, plus", "Meno, più", "Menos, mais", "Minder, meer",
                       "Mniej, więcej", "Mai puțin, mai mult", "Kevesebb, több", "Azalt, artır", "Меньше, больше", "Менше, більше" },
     /* %s: where the plate with the two stick buttons goes */
     [T_PRESS_VOL] = { "Press %s: Volume", "%s drücken: Lautstärke", "Pulsa %s: volumen", "Clic %s : volume", "Premi %s: volume",
                       "Prima %s: volume", "Druk %s in: volume", "Wciśnij %s: głośność", "Apasă %s: volum", "%s lenyomása: hangerő",
                       "%s bas: ses", "Нажать %s: звук", "Тисни %s: звук" },
-    [T_PHONE] = { "URL & QR", "URL & QR", "URL & QR", "URL & QR", "URL & QR", "URL & QR", "URL & QR", "URL & QR", "URL & QR", "URL & QR",
-                  "URL & QR", "URL & QR", "URL & QR" },
     [T_FAVORITE] = { "Favorite", "Favorit", "Favorito", "Favori", "Preferito", "Favorito", "Favoriet", "Ulubione", "Favorit", "Kedvenc",
                      "Favori", "Избранное", "Обране" },
 
     [T_LOADING] = { "Loading...", "Wird geladen…", "Cargando…", "Chargement…", "Caricamento…", "A carregar…", "Laden…", "Ładowanie…",
                     "Se încarcă…", "Betöltés…", "Yükleniyor…", "Загрузка…", "Завантаження…" },
-    [T_NO_MP3] = { "No MP3 files yet: the web page says where", "Noch keine MP3-Dateien: Die Webseite sagt, wohin",
-                   "Aún no hay archivos MP3: la página web te dice dónde", "Pas encore de fichiers MP3 : la page web indique où",
-                   "Ancora nessun file MP3: la pagina web dice dove", "Ainda sem ficheiros MP3: a página web diz onde",
-                   "Nog geen MP3-bestanden: de webpagina zegt waar", "Brak plików MP3: strona internetowa podpowie, gdzie",
-                   "Încă nu ai fișiere MP3: pagina web îți spune unde", "Még nincs MP3-fájl: a weboldal megmutatja, hová",
-                   "Henüz MP3 dosyası yok: nereye koyacağını web sayfası söyler", "MP3-файлов пока нет: веб-страница подскажет, куда",
-                   "MP3-файлів ще немає: вебсторінка підкаже, куди" },
-    [T_NO_STATIONS] = { "No stations yet: add them under Browse", "Noch keine Sender: Füge sie unter Suchen hinzu",
-                        "Aún no hay emisoras: añádelas en Explorar", "Pas encore de stations : ajoute-les dans Parcourir",
-                        "Ancora nessuna stazione: aggiungile in Sfoglia", "Ainda sem estações: adicione-as em Explorar",
-                        "Nog geen zenders: voeg ze toe onder Zoeken", "Brak stacji: dodaj je w zakładce Przeglądaj",
-                        "Încă nu ai posturi: adaugă-le din Caută", "Még nincs adó: vedd fel őket a Böngészés lapon",
-                        "Henüz istasyon yok: Göz at sekmesinden ekle", "Станций пока нет: добавьте их в «Каталоге»",
-                        "Станцій ще немає: додайте їх у «Каталозі»" },
     [T_NO_FAVS] = { "No favorites yet: triangle marks one", "Noch keine Favoriten: Dreieck markiert einen",
                     "Aún no hay favoritos: el triángulo marca uno", "Pas encore de favoris : triangle en ajoute un",
                     "Ancora nessun preferito: il triangolo ne aggiunge uno", "Ainda sem favoritos: o triângulo marca um",
@@ -340,7 +365,14 @@ static const char *const TR[T_KEYS][LANGS] = {
                     "Free Radio FM %s не запущено: вже працює інша збірка" },
 };
 
+#ifdef _WIN32
+#include "../pc/lang_pc.h"
+#endif
 static const char *tr_in(int lang, int key) {
+#ifdef _WIN32
+    const char *pc = tr_pc(lang, key);
+    if (pc) return pc;
+#endif
     const char *s = (unsigned)lang < LANGS ? TR[key][lang] : NULL;
     return s ? s : TR[key][L_EN];
 }

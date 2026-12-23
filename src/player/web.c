@@ -12,15 +12,21 @@
 //                         player's order ("" where unknown; music.h)
 //   POST /api/net/<op>    the network browser: hosts | shares | dirs | sources | add | del | scan | progress | jf_find | jf_login |
 //                         jf_qc_start | jf_qc_poll | dlna_find | dlna_dirs, input as lines (netfs.h)
+//   POST /api/pc/<op>     the PC only: state | allow, the way for the phone through the firewall (src/pc/phone.c)
 //   GET  /api/tracks      ["Artist - Title", ...]: the SoundCloud list, in order
 //   GET  /api/scparts     [["Artist","Title","Source"], ...]: per SoundCloud track its artist, title and the profile or
 //                         playlist it came from (soundcloud.parts; the player ignores it when its length differs)
+//   GET  /api/wave?n=N    [n, ...]: the loudness over SoundCloud track N, 0 to 100 (sc_wave), [] while there is none
+//   GET  /api/wave?f=NAME the same for a title by its name (percent-encoded), one that is in no list
+//   GET  /api/x?l=L       {"state","cur","rows":[["name","artist","title",kind,seconds,favourite], ...]}: L is found (what
+//                         the search in all of SoundCloud brought: state 1 it still runs, -1 no answer), queue or recent
 //   GET  /api/dates       ["2025-11-30", ...]: the day each of them was published, "" where unknown
 //   GET  /api/favs        [{"kind","name","sub","src","f","n"}, ...]: the favourites that are there (web_favs_json)
 //   GET  /api/logs        [{"name","size","time"}, ...]: player.log, menu.log and the logs of earlier starts, newest first
 //   GET  /api/log?name=N  one of those as text, masked (web_mask), its last 200 KB; with &download=1 all of it, as a file
 //   GET  /cover?n=N       the picture of SoundCloud track N (covers/<name>.jpg)
 //   GET  /cover?m=N       the picture of music entry N (mcovers/<name>.jpg or .png)
+//   GET  /cover?f=NAME    the picture of a title by its name (percent-encoded), wherever it lies
 //   GET  /icon?n=N        the picture of station N (icons/<name>.png or .jpg), 404 when it has none
 //   POST /api/stations    body = stations.txt, lines "Name|Genre=http..."; at most RADIO_MAX_STATIONS; an address that
 //                         is new is tried first, and nothing is saved when it does not play: 422 {"error":"Name: reason"}
@@ -36,9 +42,12 @@
 //                         PS5 (the site sends no CORS header, so the page cannot read either itself); only these two
 //                         addresses, 400 for anything else, 502 when the fetch fails
 //   POST /api/soundcloud  body = soundcloud.txt, one profile address per line
+//   POST /api/station/add, /api/soundcloud/add, /api/soundcloud/del   body = the one line to add or remove; the rest of the file
+//                         stays as it is by then (the menu: its check may take longer than another change)
 //   POST /api/sync        lists the SoundCloud profiles again (in the background)
 //   POST /api/cmd         body = one control command (next, prev, pause, resume, vol N, cat N, goto F N [K name],
-//                         goto fav N, fav F N, shuffle on|off, ...: cmd_allowed)
+//                         goto fav N, fav F N, shuffle on|off, ...: cmd_allowed); {"r":"..."} is the
+//                         player's answer to xadd and xfav
 // No login. A request must name the PS5 in Host as an address or a home network name, and a POST must carry
 // WEB_MARK (web.h): a page of another site can then neither change anything nor read an answer.
 #include <arpa/inet.h>
@@ -73,6 +82,7 @@
 static char g_dir[128];
 int (*web_check_station)(const char *url, char *why, size_t cap);
 int (*web_fetch_icon)(int music, const char *name, const char *url);
+int (*web_pc)(const char *op, int here, char *out, size_t cap);
 int (*web_net)(const char *op, char *body, char *out, size_t cap);
 long (*web_http)(const char *url, char *out, size_t cap, size_t *len);
 #define GTA_MAX (600 * 1024)           /* a logo of gtaradio.net or its playlist */
@@ -183,6 +193,43 @@ int web_split_station(char *line, char **name, char **genre, char **url) {
     return (*name)[0] != 0;
 }
 
+/* A title's name from an address, decoded, as its files are named: signs no file name may have as '_'. */
+static void file_name(const char *from, char *name, size_t cap) {
+    size_t o = 0;
+    for (int h; *from && o + 1 < cap; from++) {
+        char ch = *from;
+        if (ch == '%' && sscanf(from + 1, "%2x", (unsigned *)&h) == 1 && from[1] && from[2]) { ch = (char)h; from += 2; }
+        name[o++] = (unsigned char)ch < 32 || strchr("/\\:*?\"<>|", ch) ? '_' : ch;
+    }
+    name[o] = 0;
+}
+
+/* One of the player's lists of titles beside the folders, asked for eight rows at a time. */
+static size_t x_json(const char *list, char *out, size_t cap) {
+    char c[40], r[4700];
+    int total = 0, cur = -1, state = 0, n = 0;
+    size_t o = 0;
+    do {
+        int had = n;
+        snprintf(c, sizeof c, "xlist %s %d", list, n);
+        if (ctl(c, r, sizeof r) <= 0 || sscanf(r, "%d %d %d", &total, &cur, &state) != 3) break;
+        if (!n) o = (size_t)snprintf(out, cap, "{\"state\":%d,\"cur\":%d,\"rows\":[", state, cur);
+        for (char *nl = strchr(r, '\n'), *line = nl ? nl + 1 : NULL; line; line = nl ? nl + 1 : NULL) {
+            char *f[6] = { line };
+            if ((nl = strchr(line, '\n'))) *nl = 0;
+            int k = 1;
+            for (; k < 6 && (f[k] = strchr(f[k - 1], '\t')); k++) *f[k]++ = 0;
+            if (k < 6 || o + 4096 > cap) continue;
+            o += (size_t)snprintf(out + o, cap - o, "%s[", n++ ? "," : "");
+            for (int i = 0; i < 3; i++) { o = web_json_str(out, o, cap, f[i]); out[o++] = ','; }
+            o += (size_t)snprintf(out + o, cap - o, "%d,%d,%d]", atoi(f[3]), atoi(f[4]), atoi(f[5]));
+        }
+        if (n == had) break;
+    } while (n < total);
+    if (!o) return (size_t)snprintf(out, cap, "{\"state\":0,\"cur\":-1,\"rows\":[]}");
+    return o + (size_t)snprintf(out + o, cap - o, "]}");
+}
+
 static size_t state_json(char *out, size_t cap) {
     char r[512] = "", cats[700] = "", path[256], line[768];
     int vol = 0, off = 0, paused = 0, tracks = 0, pos = 0, folder = -1;
@@ -202,6 +249,10 @@ static size_t state_json(char *out, size_t cap) {
     char op[32] = "", foot[8] = "pause";
     int notify = 1, fvol = 40, shuffle = 0;
     if (ctl("opts", op, sizeof op) > 0) sscanf(op, "%7s %d %d %d", foot, &notify, &fvol, &shuffle);
+    char xo[64] = "", xn[1024] = "", *x[4] = { xn, NULL, NULL, NULL };
+    int rep = 0, sim = 0, bass = 0, speed = 100, reverb = 0, fade = 0, queue = 0, ext = 0;
+    if (ctl("xopts", xo, sizeof xo) > 0) sscanf(xo, "%d %d %d %d %d %d %d %d", &rep, &sim, &bass, &speed, &reverb, &fade, &queue, &ext);
+    if (ext && ctl("xnow", xn, sizeof xn) > 0) for (int k = 1; k < 4 && (x[k] = strchr(x[k - 1], '\t')); k++) *x[k]++ = 0;
     snprintf(path, sizeof path, "%s/soundcloud.list", g_dir);
     FILE *f = fopen(path, "r");
     if (f) { while (fgets(line, sizeof line, f)) tracks++; fclose(f); }
@@ -209,9 +260,16 @@ static size_t state_json(char *out, size_t cap) {
     size_t o = (size_t)snprintf(out, cap, "{\"version\":\"" RADIO_VERSION "\",\"now\":");
     o = web_json_str(out, o, cap, now);
     o += (size_t)snprintf(out + o, cap - o, ",\"paused\":%s,\"vol\":%d", paused ? "true" : "false", vol);
-    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"elapsed\":%d,\"dur\":%d,\"audible\":%s,\"offline\":%s,\"foot\":\"%s\",\"notify\":%s,\"fvol\":%d,\"shuffle\":%s,\"music\":%d,\"mtracks\":%d,\"mlocal\":[%d,%d],\"infavs\":%s,\"stations\":[",
+    o += (size_t)snprintf(out + o, cap - o, ",\"folder\":%d,\"pos\":%d,\"tracks\":%d,\"elapsed\":%d,\"dur\":%d,\"audible\":%s,\"offline\":%s,\"foot\":\"%s\",\"notify\":%s,\"fvol\":%d,\"shuffle\":%s,\"music\":%d,\"mtracks\":%d,\"mlocal\":[%d,%d],\"infavs\":%s",
                           folder, pos - 1, tracks, elapsed, dur, audible ? "true" : "false", offline ? "true" : "false", !strcmp(foot, "play") ? "play" : "pause",
                           notify ? "true" : "false", fvol, shuffle ? "true" : "false", music, mtracks, local[0], local[1], infavs ? "true" : "false");
+    o += (size_t)snprintf(out + o, cap - o, ",\"repeat\":%s,\"similar\":%s,\"bass\":%d,\"speed\":%d,\"reverb\":%d,\"fade\":%d,\"queue\":%d,\"ext\":",
+                          rep ? "true" : "false", sim ? "true" : "false", bass, speed, reverb, fade, queue);
+    if (x[3]) {                                          /* what plays is in no folder: its name, artist, title */
+        for (int k = 1; k < 4; k++) { out[o++] = k > 1 ? ',' : '['; o = web_json_str(out, o, cap, x[k]); }
+        out[o++] = ']';
+    } else o += (size_t)snprintf(out + o, cap - o, "null");
+    o += (size_t)snprintf(out + o, cap - o, ",\"stations\":[");
     snprintf(path, sizeof path, "%s/stations.txt", g_dir);
     int n = 0;
     if ((f = fopen(path, "r"))) {
@@ -414,6 +472,37 @@ static int keep_station(const char *l) {
     const char *u = strstr(l, "=http");
     return l[0] && l[0] != '#' && u && u != l && strlen(l) < 700 && (!strncmp(u + 1, "http://", 7) || !strncmp(u + 1, "https://", 8));
 }
+/* One line added to a list, or taken out of it, and every other left as it is. 0, 1 when the list is full, -1 when it
+   cannot be read or written. An address that is there already is added no second time. */
+static int change_line(const char *name, const char *line, int add) {
+    char path[256], tmp[256], l[1024];
+    const char *addr = strstr(line, "=http");                /* a station is known by its address, not by its name */
+    int there = 0, count = 0, ends = 1, bad = 0;
+    snprintf(path, sizeof path, "%s/%s", g_dir, name);
+    snprintf(tmp, sizeof tmp, "%s/%s.tmp", g_dir, name);
+    pthread_mutex_lock(&web_stations_mx);
+    errno = 0;
+    FILE *f = fopen(path, "r"), *o = NULL;
+    if (!f && errno != ENOENT) bad = -1;
+    else if (!(o = fopen(tmp, "w"))) bad = -1;
+    while (o && f && fgets(l, sizeof l, f)) {
+        size_t n = strcspn(l, "\r\n");
+        const char *u = strstr(l, "=http");
+        int same = addr ? u && strcspn(u, "\r\n") == strlen(addr) && !strncmp(u, addr, strlen(addr)) : n == strlen(line) && !strncmp(l, line, n);
+        ends = l[strlen(l) - 1] == '\n';
+        there |= same;
+        count += keep_station(l);
+        if (add || !same) fputs(l, o);
+    }
+    if (f && ferror(f)) bad = -1;
+    if (f) fclose(f);
+    if (!bad && add && !there && addr && count >= RADIO_MAX_STATIONS) bad = 1;
+    if (!bad && add && !there) fprintf(o, "%s%s\n", ends ? "" : "\n", line);
+    if (o) { if (ferror(o)) bad = -1; if (fclose(o)) bad = -1; }
+    if (!bad) bad = rename(tmp, path) ? -1 : 0; else if (o) remove(tmp);
+    pthread_mutex_unlock(&web_stations_mx);
+    return bad;
+}
 static int keep_profile(const char *l) { return sc_is_soundcloud(l) && strlen(l) < 300; }
 
 /* Tries every station of `body` whose address stations.txt does not hold yet. Returns 1 with "Name: reason" in
@@ -565,9 +654,9 @@ static int pic_job_fetch(const char *sub, const char *name, void *arg) {
 
 static int cmd_allowed(const char *c) {
     static const char *const ok[] = { "next", "prev", "pause", "resume", "vol ", "cat ", "goto ", "rescan", "foot ", "notify ", "fvol ",
-                                      "shuffle ", "seek ", "fav ", NULL };
+                                      "shuffle ", "seek ", "fav ", "repeat ", "radio ", "fx ", "sfind ", "xplay ", "xadd ", "xdel ", "xclear", "xfav ", NULL };
     for (int i = 0; ok[i]; i++)
-        if (!strncmp(c, ok[i], strlen(ok[i]))) return strlen(c) < 300;   /* goto may name a group */
+        if (!strncmp(c, ok[i], strlen(ok[i]))) return strlen(c) < 300;   /* goto may name a group, sfind has words or a link */
     return 0;
 }
 
@@ -650,8 +739,8 @@ static void serve(int c) {
     }
     if (!body || (long)(n - (size_t)(body - req)) < clen) return;   /* incomplete: nothing of it is used */
     body[clen] = 0;
-    char method[8] = "", path[128] = "", host[256] = "", mark[8] = "";
-    sscanf(req, "%7s %127s", method, path);   /* a longer path is cut: it matches nothing */
+    char method[8] = "", path[1024] = "", host[256] = "", mark[8] = "";
+    sscanf(req, "%7s %1023s", method, path);   /* a longer path is cut: it matches nothing */
     int post = !strcmp(method, "POST");
     /* A web page on another site can make the browser send a request here, and with a name that resolves to the PS5
        (DNS rebinding) also read the answer. Such a request names that site in Host; a POST from another site cannot
@@ -671,6 +760,12 @@ static void serve(int c) {
     } else if (post && !strncmp(path, "/api/net/", 9) && web_net) {
         char none[1] = "";
         int n = web_net(path + 9, body ? body : none, out, sizeof out);
+        reply(c, n < 0 ? "422 Unprocessable Content" : "200 OK", "application/json", out, (size_t)(n < 0 ? -n : n));
+    } else if (post && !strncmp(path, "/api/pc/", 8) && web_pc) {
+        struct sockaddr_in me, you;                  /* the same address at both ends: the machine itself asks */
+        socklen_t a = sizeof me, b = sizeof you;
+        int here = !getsockname(c, (struct sockaddr *)&me, &a) && !getpeername(c, (struct sockaddr *)&you, &b) && me.sin_addr.s_addr == you.sin_addr.s_addr;
+        int n = web_pc(path + 8, here, out, sizeof out);
         reply(c, n < 0 ? "422 Unprocessable Content" : "200 OK", "application/json", out, (size_t)(n < 0 ? -n : n));
     } else if (!post && !strcmp(path, "/api/music")) {
         reply(c, "200 OK", "application/json", out, table_json(out, sizeof out, "music.list", 7));
@@ -695,14 +790,39 @@ static void serve(int c) {
         else reply(c, "200 OK", list ? "audio/x-mpegurl; charset=utf-8" : strstr(u, ".webp") ? "image/webp" : strstr(u, ".png") ? "image/png" : "image/jpeg", out, n);
     } else if (!post && !strcmp(path, "/api/favs")) {
         reply(c, "200 OK", "application/json", out, web_favs_json(out, sizeof out, ctl));
+    } else if (!post && (!strncmp(path, "/api/wave?n=", 12) || !strncmp(path, "/api/wave?f=", 12))) {
+        char name[256] = "", p[700];
+        size_t len = 0;
+        FILE *f = NULL;
+        if (path[10] == 'f') file_name(path + 12, name, sizeof name);
+        else if (track_name(atoi(path + 12), name, sizeof name))
+            for (char *s = name; *s; s++) if (strchr("/\\:*?\"<>|", *s)) *s = '_';   /* as sc_wave names the file */
+        if (name[0]) {
+            snprintf(p, sizeof p, "%s/waves/%s.json", g_dir, name);
+            f = fopen(p, "r");
+        }
+        if (f) { len = fread(out, 1, sizeof out, f); fclose(f); }
+        if (len) reply(c, "200 OK", "application/json", out, len); else reply(c, "200 OK", "application/json", "[]", 2);
+    } else if (!post && (!strcmp(path, "/api/x?l=found") || !strcmp(path, "/api/x?l=queue") || !strcmp(path, "/api/x?l=recent"))) {
+        reply(c, "200 OK", "application/json", out, x_json(path + 9, out, sizeof out));
     } else if (!post && !strcmp(path, "/api/dates")) {
         reply(c, "200 OK", "application/json", out, dates_json(out, sizeof out));
-    } else if (!post && (!strncmp(path, "/cover?n=", 9) || !strncmp(path, "/cover?m=", 9))) {   /* n: a SoundCloud track, m: a music entry */
+    } else if (!post && (!strncmp(path, "/cover?n=", 9) || !strncmp(path, "/cover?m=", 9) || !strncmp(path, "/cover?f=", 9))) {   /* n: a SoundCloud track, m: a music entry, f: by name */
         char name[256], p[700];
         size_t len = 0;
         int png = 0;
         FILE *pic = NULL;
-        if (path[7] == 'm' ? music_entry(atoi(path + 9), name, sizeof name) : track_name(atoi(path + 9), name, sizeof name)) {
+        if (path[7] == 'f') {
+            static const char *const where[] = { "covers/%s.jpg", "xcovers/%s.jpg", "mcovers/%s.jpg", "icons/%s.jpg", "mcovers/%s.png", "icons/%s.png", NULL };
+            char rel[300];
+            struct stat st;
+            file_name(path + 9, name, sizeof name);
+            for (int k = 0; name[0] && where[k] && !pic; k++) {
+                snprintf(rel, sizeof rel, where[k], name);
+                snprintf(p, sizeof p, "%s/%s", g_dir, rel);
+                if (!stat(p, &st) && st.st_size > 0 && (pic = fopen(p, "rb"))) { len = (size_t)st.st_size; png = k > 3; }
+            }
+        } else if (path[7] == 'm' ? music_entry(atoi(path + 9), name, sizeof name) : track_name(atoi(path + 9), name, sizeof name)) {
             for (char *s = name; *s; s++)                /* the same replacements as when the picture was stored */
                 if (*s == '/' || *s == '\\' || *s == ':' || *s == '*' || *s == '?' || *s == '"' || *s == '<' || *s == '>' || *s == '|') *s = '_';
             struct stat st;
@@ -795,15 +915,38 @@ static void serve(int c) {
         else if (bad) reply(c, path[8] ? "422 Unprocessable Content" : "500 Internal Server Error", "application/json", "{}", 2);
         else { ctl("pic", NULL, 0); reply(c, "200 OK", "application/json", "{}", 2); }
     } else if (post && !strcmp(path, "/api/soundcloud")) {
+        pthread_mutex_lock(&web_stations_mx);
         int rc = save_lines("soundcloud.txt", body, keep_profile);
+        pthread_mutex_unlock(&web_stations_mx);
         reply(c, rc ? "500 Internal Server Error" : "200 OK", "application/json", "{}", 2);
+    } else if (post && (!strcmp(path, "/api/station/add") || !strcmp(path, "/api/soundcloud/add") || !strcmp(path, "/api/soundcloud/del"))) {
+        char err[300] = "";
+        int station = path[6] == 't', rc = -1;
+        body[strcspn(body, "\r\n")] = 0;
+        if (!(station ? keep_station(body) : keep_profile(body))) snprintf(err, sizeof err, "This address cannot be used");
+        else if (!station || !new_station_fails(body, err, sizeof err)) {
+            rc = change_line(station ? "stations.txt" : "soundcloud.txt", body, path[strlen(path) - 1] == 'd');
+            if (rc) snprintf(err, sizeof err, rc > 0 ? "The list is full: at most %d stations" : "The list could not be written", RADIO_MAX_STATIONS);
+            else if (station) ctl("rescan", NULL, 0);
+        }
+        if (rc) {
+            size_t o = (size_t)snprintf(out, sizeof out, "{\"error\":");
+            o = web_json_str(out, o, sizeof out, err);
+            out[o++] = '}';
+            reply(c, "422 Unprocessable Content", "application/json", out, o);
+        } else reply(c, "200 OK", "application/json", "{}", 2);
     } else if (post && !strcmp(path, "/api/sync")) {
         pthread_t t;
         if (!pthread_create(&t, NULL, sync_thread, NULL)) pthread_detach(t);   /* sc_sync lets one run at a time */
         reply(c, "200 OK", "application/json", "{}", 2);
     } else if (post && !strcmp(path, "/api/cmd")) {
         body[strcspn(body, "\r\n")] = 0;
-        if (cmd_allowed(body)) { ctl(body, NULL, 0); reply(c, "200 OK", "application/json", "{}", 2); }
+        if (!strncmp(body, "xadd ", 5) || !strncmp(body, "xfav ", 5)) {
+            char r[16] = "";
+            ctl(body, r, sizeof r);
+            r[strspn(r, "-0123456789ful?")] = 0;
+            reply(c, "200 OK", "application/json", out, (size_t)snprintf(out, sizeof out, "{\"r\":\"%s\"}", r));
+        } else if (cmd_allowed(body)) { ctl(body, NULL, 0); reply(c, "200 OK", "application/json", "{}", 2); }
         else reply(c, "400 Bad Request", "text/plain", "unknown command", 15);
     } else reply(c, "404 Not Found", "text/plain", "not found", 9);
 }
@@ -954,6 +1097,8 @@ static int web_listen(int port) {
 #ifndef WEB_IP_SECONDS
 #define WEB_IP_SECONDS 5
 #endif
+static volatile int g_stop;
+static int g_port;
 static void *web_thread(void *arg) {
     int port = (int)(intptr_t)arg;
     for (;;) {
@@ -963,6 +1108,7 @@ static void *web_thread(void *arg) {
         for (;;) {
             struct pollfd p = { s, POLLIN, 0 };
             int r = poll(&p, 1, WEB_IP_SECONDS * 1000);
+            if (g_stop) { close(s); return NULL; }
             if (r > 0) {
                 int c = accept(s, NULL, NULL);
                 if (c >= 0) { serve(c); close(c); }
@@ -981,7 +1127,21 @@ static void *web_thread(void *arg) {
 int web_start(const char *dir, int port) {
     pthread_t t;
     snprintf(g_dir, sizeof g_dir, "%s", dir);
+    g_stop = 0;
+    g_port = port;
     if (pthread_create(&t, NULL, web_thread, (void *)(intptr_t)port)) return -1;
     pthread_detach(t);
     return 0;
+}
+
+/* The page ends and its port is free: a call of our own wakes the thread that waits for one. */
+void web_stop(void) {
+    struct sockaddr_in a;
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    g_stop = 1;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons((uint16_t)g_port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (s >= 0) { (void)!connect(s, (struct sockaddr *)&a, sizeof a); close(s); }
 }

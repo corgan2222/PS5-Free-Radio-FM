@@ -20,6 +20,7 @@
 #include <smb2/libsmb2-dcerpc-srvsvc.h>
 
 #include "netfs.h"
+#include "radio_version.h"
 #include "dlna.h"
 #include "id3art.h"
 #include "jellyfin.h"
@@ -490,7 +491,7 @@ static void http_walk(const char *base, int depth, char **out, int *n, char *err
     page[0] = 0;
     long st = netfs_http_get(base, page, NF_PAGE);
     page[NF_PAGE - 1] = 0;
-    if (st < 0 && !depth) snprintf(err, ecap, "%s cannot be reached from the PS5", base);
+    if (st < 0 && !depth) snprintf(err, ecap, "%s cannot be reached from the " RADIO_HOME, base);
     else if (st != 200 && !depth) snprintf(err, ecap, "%s answered HTTP %ld", base, st);
     for (const char *p = page; st == 200 && *n < NF_FILES && netfs_next_link(&p, href, sizeof href);) {
         int kind = netfs_link_kind(href);
@@ -601,7 +602,7 @@ static int scan_start(char *out, size_t cap) {
     }
     pthread_mutex_unlock(&g_pmx);
     if (busy > 0) return fail(out, cap, "The sources are being read right now. Wait until that is done");
-    if (busy < 0) return fail(out, cap, "The PS5 could not start reading the sources");
+    if (busy < 0) return fail(out, cap, "The " RADIO_HOME " could not start reading the sources");
     return snprintf(out, cap, "{\"started\":true}");
 }
 static int scan_running(void) {
@@ -643,6 +644,13 @@ int netfs_add(const char *url, const char *user, const char *pass, const char *n
     src_save();
     pthread_mutex_unlock(&g_mx);
     return scan_start(out, cap);
+}
+int netfs_del_named(int k, const char *name, char *out, size_t cap) {
+    char label[600];
+    pthread_mutex_lock(&g_mx);
+    int same = !name[0] || (k >= 0 && k < g_nsrc && (src_label(&g_src[k], label, sizeof label), !strcmp(label, name)));
+    pthread_mutex_unlock(&g_mx);
+    return same ? netfs_del(k, out, cap) : fail(out, cap, "The list of sources has changed. Look at it again");
 }
 int netfs_del(int k, char *out, size_t cap) {
     if (scan_running()) return fail(out, cap, "The sources are being read right now. Wait until that is done");
@@ -693,7 +701,7 @@ int netfs_hosts(char *out, size_t cap) {
     a.sin_port = htons(53);
     a.sin_addr.s_addr = htonl(0x08080808);
     int u = socket(AF_INET, SOCK_DGRAM, 0);                  /* no packet leaves: the route tells this PS5's own address */
-    if (u < 0 || connect(u, (struct sockaddr *)&a, sizeof a) || getsockname(u, (struct sockaddr *)&me, &ml)) { if (u >= 0) close(u); return fail(out, cap, "This PS5 has no network address"); }
+    if (u < 0 || connect(u, (struct sockaddr *)&a, sizeof a) || getsockname(u, (struct sockaddr *)&me, &ml)) { if (u >= 0) close(u); return fail(out, cap, "This " RADIO_HOME " has no network address"); }
     close(u);
     uint32_t own = ntohl(me.sin_addr.s_addr), net = own & 0xFFFFFF00u;
     size_t o = 0;
@@ -722,7 +730,8 @@ int netfs_hosts(char *out, size_t cap) {
             close(pfd[i].fd);
             if (!open || o + 200 >= cap) continue;
             char ip[32], name[32];
-            struct in_addr ia = { htonl(net | (uint32_t)(first + i)) };
+            struct in_addr ia;
+            ia.s_addr = htonl(net | (uint32_t)(first + i));
             inet_ntop(AF_INET, &ia, ip, sizeof ip);
             nb_name(ia.s_addr, name, sizeof name);
             o += (size_t)snprintf(out + o, cap - o, "%s{\"ip\":\"%s\",\"name\":", n++ ? "," : "", ip);

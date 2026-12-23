@@ -20,6 +20,8 @@ Easy setup without text files, with its own configuration web page and an in-gam
 
 Deutsch: [README_DE.md](README_DE.md)
 
+**Playing on the PC?** The PC version has its own page and downloads: [pc-free-radio-fm](https://github.com/corgan2222/pc-free-radio-fm). Its source code is here, in `src/pc`.
+
 <p align="center">
   <img src="docs/img/menu-strip.png" width="100%" alt="Four views of the in-game menu: SoundCloud, Stations, Music by album, Settings">
 </p>
@@ -210,6 +212,7 @@ Third-party parts:
 | stb_image, stb_truetype | MIT or public domain (Unlicense) | Sean Barrett | `src/third_party/stb_image.h`, `src/third_party/stb_truetype.h` |
 | FAAD2 | GPL-2.0-or-later | FAAD2 authors | `src/third_party/faad2`, license in `COPYING` |
 | libsmb2 | LGPL-2.1-or-later | Ronnie Sahlberg | `src/third_party/libsmb2`, license in `COPYING` and `LICENCE-LGPL-2.1.txt` |
+| MinHook 1.3.3 (PC) | BSD-2-Clause | Tsuda Kageyu, Vyacheslav Patkov | `src/third_party/minhook`, license in `LICENSE.txt` |
 | CA certificates | MPL-2.0 | Mozilla, as provided by curl | `src/player/cacert_pem.h` |
 | Roboto Medium | Apache-2.0 | Google | `assets/Roboto-Medium.ttf`, notice in `assets/Roboto-LICENSE.txt`; embedded into the menu at build time |
 | libcurl | curl license | Daniel Stenberg and contributors | linked from the SDK |

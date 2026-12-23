@@ -53,7 +53,8 @@
 //   Each of these in another language: MENU_LANG=<code> in the environment (de, fr, pl, ru, ...; src/player/lang.h).
 //   /data/gta6-free-radio-fm/menu.txt     the menu's own settings, one key=value per line: large=1 the large view,
 //                                         card=large|small the now-playing card's size, lang=<code>|auto the language
-//                                         (auto: the PS5's system language; the player reads this line too)
+//                                         (auto: the PS5's system language; the player reads this line too),
+//                                         style=vice|ember the colours
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -80,6 +81,11 @@ static void stb_check_failed(void) { pthread_exit(NULL); }
 #include "roboto_ttf.h"             /* build/, made by tools/embed.py from assets/Roboto-Medium.ttf */
 #include "../player/radio_version.h"
 #include "../player/lang.h"
+#include "../player/soundcloud.h"
+#ifdef _WIN32                  /* old words of the Windows headers, and names in qr3.h */
+#undef near
+#undef far
+#endif
 #include "qr3.h"
 #include "../vip/genres.h"
 #define GENRES RADIO_GENRES
@@ -99,9 +105,28 @@ static void stb_check_failed(void) { pthread_exit(NULL); }
 // ---------------- canvas: premultiplied RGBA8, R in the low byte ----------------
 static uint32_t g_canvas[W * H];
 typedef struct { uint8_t r, g, b; } rgb;
-static const rgb NIGHT = { 20, 10, 38 }, DEEP = { 44, 20, 78 }, PINK = { 255, 79, 163 }, HOT = { 255, 46, 136 },
-                 ORANGE = { 255, 154, 60 }, SUN = { 255, 209, 102 }, TEAL = { 45, 226, 230 }, INK = { 255, 243, 251 },
-                 DIM = { 201, 179, 230 };
+/* The colours of the two styles; the drawing code names them by what they are in Vice. SOFT: the large view's unmarked
+   text, lighter than DIM. PLATE: under the controller's signs. Ember is warm charcoal under a glow, with one
+   orange and hard corners. */
+typedef struct { rgb night, deep, pink, hot, orange, sun, teal, ink, dim, soft, plate; } palette;
+static const palette STYLE[2] = {
+    { { 20, 10, 38 }, { 44, 20, 78 }, { 255, 79, 163 }, { 255, 46, 136 }, { 255, 154, 60 }, { 255, 209, 102 }, { 45, 226, 230 },
+      { 255, 243, 251 }, { 201, 179, 230 }, { 230, 218, 246 }, { 62, 46, 98 } },
+    { { 30, 26, 26 }, { 58, 44, 39 }, { 255, 106, 26 }, { 255, 106, 26 }, { 255, 145, 60 }, { 255, 197, 61 }, { 255, 176, 112 },
+      { 242, 240, 236 }, { 190, 181, 175 }, { 222, 214, 207 }, { 74, 60, 54 } },
+};
+static int g_ember;                                         /* the style; kept in MENU_CONF */
+#define NIGHT (STYLE[g_ember].night)
+#define DEEP (STYLE[g_ember].deep)
+#define PINK (STYLE[g_ember].pink)
+#define HOT (STYLE[g_ember].hot)
+#define ORANGE (STYLE[g_ember].orange)
+#define SUN (STYLE[g_ember].sun)
+#define TEAL (STYLE[g_ember].teal)
+#define INK (STYLE[g_ember].ink)
+#define DIM (STYLE[g_ember].dim)
+#define SOFT (STYLE[g_ember].soft)
+#define PLATE (STYLE[g_ember].plate)
 
 static void px(int x, int y, rgb c, unsigned a) {            /* source over, a = 0..255 */
     if ((unsigned)x >= W || (unsigned)y >= H || !a) return;
@@ -114,6 +139,7 @@ static void px(int x, int y, rgb c, unsigned a) {            /* source over, a =
 
 /* A filled rectangle with rounded corners (radius 0 = square), edges smoothed over one pixel. */
 static void rrect(int x0, int y0, int w, int h, int rad, rgb c, unsigned a) {
+    if (g_ember && rad > 3 && !(w == h && 2 * rad >= w)) rad = 3;   /* a circle stays one */
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
             float cov = 1;
@@ -131,6 +157,18 @@ static void frame(int x0, int y0, int w, int h, int rad, int t, rgb c, unsigned 
     for (int y = t; y < h - t; y++)                         /* cut the inside out again, then fill it */
         for (int x = t; x < w - t; x++) g_canvas[(y0 + y) * W + x0 + x] = 0;
     rrect(x0 + t, y0 + t, w - 2 * t, h - 2 * t, rad > t ? rad - t : 0, in, ia);
+}
+
+/* Ember's light over the panel: one glow behind the card and the list, a redder one from the lower right corner. */
+static void glow(int in) {
+    static const rgb red = { 196, 48, 18 };
+    for (int y = in; y < H - in; y++)
+        for (int x = in; x < W - in; x++) {
+            float dx = (float)(x - W / 2) / 420, dy = (float)(y - 300) / 520, a = 1 - sqrtf(dx * dx + dy * dy);
+            float ex = (float)(x - W) / 420, ey = (float)(y - H) / 460, b = 1 - sqrtf(ex * ex + ey * ey);
+            if (a > 0) px(x, y, HOT, (unsigned)(78 * a));
+            if (b > 0) px(x, y, red, (unsigned)(96 * b));
+        }
 }
 
 /* A five-pointed star of outer radius r around cx, cy, its edges smoothed by 4 x 4 samples a pixel. Drawn as a shape:
@@ -326,6 +364,7 @@ static void scroll_text(int slot, const char *s, int x, int y, float size, int m
 // ---------------- pictures ----------------
 typedef struct { char name[256]; const char *dir; int size, ok; uint32_t *px; } pic;
 static char g_covers[256] = RADIO_DATA "/covers", g_icons[256] = RADIO_DATA "/icons";
+static char g_xcovers[256] = RADIO_DATA "/xcovers";        /* covers of tracks that are not in the lists: looked at after g_covers */
 static char g_mcovers[256] = RADIO_DATA "/mcovers";       /* a music folder's picture, copied for each of its files */
 static char g_cache[256] = RADIO_DATA "/dircache";        /* the directory's station logos the player keeps */
 
@@ -346,9 +385,9 @@ static void pic_load(pic *p, const char *dir, const char *name, int size) {
     char safe[256], path[600];
     snprintf(safe, sizeof safe, "%s", name);
     file_name(safe);
-    static const char *const ext[] = { ".jpg", ".png", NULL };
-    for (int e = 0; ext[e] && !p->ok; e++) {
-        snprintf(path, sizeof path, "%s/%s%s", dir, safe, ext[e]);
+    static const char *const ext[] = { ".jpg", ".png" };
+    for (int e = 0; name[0] && e < (dir == g_covers ? 3 : 2) && !p->ok; e++) {
+        snprintf(path, sizeof path, "%s/%s%s", e < 2 ? dir : g_xcovers, safe, ext[e % 2]);
         FILE *f = fopen(path, "rb");
         if (!f) continue;
         fseek(f, 0, SEEK_END);
@@ -377,6 +416,7 @@ static void pic_load(pic *p, const char *dir, const char *name, int size) {
 }
 /* The picture with rounded corners, or a placeholder tile when there is none. */
 static void pic_draw(const pic *p, int x0, int y0, int size, int rad, rgb fallback) {
+    if (g_ember && rad > 3) rad = 3;
     for (int y = 0; y < size; y++)
         for (int x = 0; x < size; x++) {
             int cx = x < rad ? rad : x >= size - rad ? size - rad - 1 : x, cy = y < rad ? rad : y >= size - rad ? size - rad - 1 : y;
@@ -402,6 +442,7 @@ typedef struct {
     char now[200]; int paused, audible, offline, vol, volfoot, elapsed, dur;   /* vol: the one that counts now; volfoot: it is the on-foot one */
     char cats[RADIO_MAX_STATIONS + 1][48]; int ncat, cat, mus;   /* mus: the player's folder of MP3 files, -1 without one */
     int onrow, tab;                                         /* the tab row has the keys; 0 = SoundCloud, 1 = stations */
+    int keys, ksel, kwait; char knote[120];                 /* in them the page of keys (PC); its row, waiting for a key, what came of it */
     int opt, osel, o_vol, o_fvol, o_foot, o_notify, o_shuffle;   /* the settings panel is up; its row; the player's values */
     int web; char addr[64];                                 /* the address panel is up; the web page's address */
     int bview, bsel, boff, bstate;                          /* Browse: 1 = stations (else genres), the genre's row, page offset, 0 asking / 1 there / 2 no answer */
@@ -410,8 +451,15 @@ typedef struct {
     char names[ROWS][256]; int nnames, first, total, cur;   /* the page of the list that is loaded */
     char sub[ROWS][96];                                     /* the second line: a station's genre, a track's artist */
     char nart[96], nttl[200], nkey[200];                    /* SoundCloud: what plays, artist and title; nkey: whose they are */
+    int fresh;                                              /* nothing was added yet: no station, no track, no music */
     int scsrc, nsrc;                                        /* SoundCloud: the source shown (0 all), the sources there are */
     char scname[96];                                        /* its name */
+    int ext;                                                /* what plays is in no folder: found on SoundCloud */
+    int xview, xsel, xn, xq, xstate; char query[200];       /* Search: 0 its first page, 1 what comes next, 2 played before, 3 what was found; the row
+                                                               to go back to; tracks found, waiting; 1 asking, -1 no answer; what for */
+    int find, fkey; char ftext[500];                        /* the letters are up; the marked one; what is typed */
+    int ooff, o_rep, o_sim, o_bass, o_speed, o_rev, o_fade; /* settings: the first row shown; more of the player's values */
+    int qf[ROWS], qn[ROWS];                                 /* the favourites: each row's folder and entry in it */
     int sel;                                                /* selected track, index in the list */
     int mview, mgsel;                                       /* Music: 0 all, 1..4 by MVIEWS; the group's row to go back to */
     char mgroup[128];                                       /* Music: the open group, "" for the list of groups */
@@ -421,12 +469,19 @@ typedef struct {
     int catfav[RADIO_MAX_STATIONS + 1], infavs;             /* each folder is a favourite; the favourites play */
 } view;
 /* The tabs in their order on screen: the favourites, then SoundCloud, the stations, Browse and Music. g_v.tab numbers
-   them 0 SoundCloud, 1 stations, 2 Browse, 3 Music, 4 the favourites. */
-enum { TAB_FAV = 4, TABS = 5 };
-static const int TAB_ORDER[TABS] = { TAB_FAV, 0, 1, 2, 3 };
+   them 0 SoundCloud, 1 stations, 2 Browse, 3 Music, 4 the favourites, 5 the search in all of SoundCloud (first on screen). */
+enum { TAB_FAV = 4, TAB_FIND = 5, TABS = 6 };
+static const int TAB_ORDER[TABS] = { TAB_FIND, TAB_FAV, 0, 1, 2, 3 };
+static const char *const XLIST[4] = { "found", "queue", "recent", "found" };   /* the player's names of its lists, by xview */
 /* The views of the Music tab; the player calls their kinds folder, artist, album, genre (MKINDS, player.c). */
 static const int MVIEWS[6] = { T_ALL, T_FOLDERS, T_ARTISTS, T_ALBUMS, T_GENRES, T_PLAYLISTS };
 static view g_v;
+/* The search's first page: the search itself, what it found (a list of its own, once there was one), what comes next,
+   played before, the pages that add content. A row's id is the xview it opens. */
+enum { X_FIND, X_QUEUE, X_RECENT, X_FOUND, X_ADD };
+static int found_row(void) { return g_v.query[0] || g_v.xn > 0; }
+#define FIND_HEAD (4 + found_row())
+static int head_id(int k) { static const char id[] = { X_FIND, X_FOUND, X_QUEUE, X_RECENT, X_ADD }; return id[k && !found_row() ? k + 1 : k]; }
 static pic g_now_pic, g_row_pic[ROWS];
 
 /* Where things go in the two views. The classic view has a header and a key legend and shows seven rows; the large
@@ -446,14 +501,19 @@ typedef struct {
     int empty;                                              /* the text of an empty list */
     int ohead, ohead_y, orow_h, oname, oname_dy, obar_dy, obar_h, onote, onote_dy; unsigned onote_a;   /* settings */
 } layout;
+#ifdef _WIN32
+#define OROW_H 72                                           /* the key line is higher there */
+#else
+#define OROW_H 74
+#endif
 static const layout CLASSIC = {
     236, 20, 124, 132, 18, 235, 104, 34, 138, 14, 154, 17, 140, 26, 164, 32, 17, 228,
     24, 276, 20, 12, 32, 7, 77, 326, 14, 10, 58, 30, 6, 9, 104, 23, 7, 18, 39, 150, 10, 22, 64, 22,
-    20, 284, 76, 21, 10, 46, 6, 15, 40, 200,
+    20, 284, 67, 21, 8, 43, 6, 15, 36, 200,
 }, LARGE = {
     250, 16, 16, 184, 22, 255, 136, 32, 32, 18, 186, 22, 28, 34, 56, 38, 22, 148,
     16, 214, 24, 14, 42, 5, 128, 270, 20, 22, 104, 26, 12, 16, 146, 34, 20, 24, 66, 255, 14, 43, 90, 28,
-    26, 220, 84, 28, 14, 56, 10, 20, 54, 255,      /* eight settings rows end above the key line (H - 84) */
+    26, 220, OROW_H, 28, 10, 48, 10, 20, 44, 255,  /* nine settings rows end above the key line (hint_line) */
 };
 /* Every text that may move stays inside one row of tiles, so that a step of it sends few tiles (marquee_ok): the
    large on-air card's second line ends at 128 (56 + 38 + 34), the large rows' two lines share one row of tiles, and
@@ -472,6 +532,11 @@ static int conf_flag(const char *s, const char *key, const char *off, int dflt) 
 }
 static int conf_large(const char *s) { return conf_flag(s, "large=", "0", 1); }
 static int conf_card_small(const char *s) { return !conf_flag(s, "card=", "small", 1); }
+#ifdef _WIN32
+static int g_phone_look;                                    /* the menu as a phone; in MENU_CONF. Opened from the game's phone it is on that one's screen */
+#endif
+static int g_as_phone;                                      /* now: the phone has the edges */
+static int conf_ember(const char *s) { return !conf_flag(s, "style=", "ember", 1); }
 
 /* A pill with s in it: pad pixels left and right of the text, h tall. */
 static void pill(const char *s, int x, int y, float size, int pad, int h, rgb bg, unsigned ba, rgb fg, int *x_after) {
@@ -494,13 +559,55 @@ static void line(int x0, int y0, int x1, int y1, rgb c) {
     }
 }
 enum { K_CROSS, K_CIRCLE, K_TRIANGLE, K_SQUARE };
+/* Whose keys the menu names. Always the PS5's there; on the PC those of what the player used last (src/pc/ingame.h). */
+enum { DEV_PS, DEV_XBOX, DEV_KEYS };
+static int g_dev;
+static int g_no_seek;                                       /* L2 and R2 are gas and brake (PC, in a vehicle) */
+static const char *const FACE_KEY[4] = { "Enter", "Esc", "F", "X" };
+#if defined(_WIN32) && !defined(HOST)
+#include "../pc/phone.h"
+#include "../pc/ingame.h"
+#elif defined(_WIN32)                                       /* the preview has no keyboard to ask */
+enum { KEY_MENU, KEY_BACK, KEY_FORWARD, KEY_SOURCE, KEY_QUIETER, KEY_LOUDER, KEY_COUNT };
+static int phone_ready(void) { return 1; }
+static const char *ingame_key(int i) { static const char *const k[] = { "POS1", ",", ".", "9", "-", "+" }; return k[i]; }
+#endif
+#ifdef _WIN32
+#define WEB_KEYS "Touchpad", "LS+RS"                        /* the game opens its map with the touchpad and View: both sticks */
+#else
+#define WEB_KEYS "Touchpad", "View"
+#endif
+static const char *key_label(const char *key) {
+    static const char *const t[][3] = { { "OPT", "Menu", "9" }, { "L1 R1", "LB RB", "Q E" }, { "L2 R2", "LT RT", ", ." },
+                                        { "L3 R3", "LS RS", "- +" }, { WEB_KEYS, "P" } };
+#ifdef _WIN32
+    static char two[120];                                   /* the keys the player may have changed */
+    int k = g_dev != DEV_KEYS ? -1 : !strcmp(key, "OPT") ? KEY_SOURCE : !strcmp(key, "L2 R2") ? KEY_BACK : !strcmp(key, "L3 R3") ? KEY_QUIETER : -1;
+    if (k == KEY_SOURCE) return ingame_key(k);
+    if (k >= 0) { snprintf(two, sizeof two, "%s %s", ingame_key(k), ingame_key(k + 1)); return two; }
+#endif
+#ifdef _WIN32
+    if (g_dev == DEV_PS && !strcmp(key, "Touchpad")) return "L3+R3";
+#endif
+    for (size_t i = 0; i < sizeof t / sizeof *t; i++) if (!strcmp(key, t[i][0])) return t[i][g_dev];
+    return key;
+}
+static void key_name_at(const char *key, const char *what, int *x, int y, int p, float ts);
 /* p: the plate's side (28 in the key legend), ts: the size of the text behind it. */
 static void key_face_at(int kind, const char *what, int *x, int y, int p, float ts) {
-    static const rgb col[4] = { { 124, 178, 232 }, { 255, 102, 102 }, { 64, 226, 160 }, { 255, 105, 248 } }, plate = { 62, 46, 98 };
+    if (g_dev == DEV_KEYS) { key_name_at(FACE_KEY[kind], what, x, y, p, ts); return; }
+    static const rgb col[4] = { { 124, 178, 232 }, { 255, 102, 102 }, { 64, 226, 160 }, { 255, 105, 248 } };
+    const rgb plate = PLATE;
 #define KS(v) ((v) * p / 28)
     int cx = *x + p / 2, cy = y + p / 2;
     rgb c = col[kind];
     rrect(*x, y, p, p, p / 2, plate, 255);
+    if (g_dev == DEV_XBOX) {
+        static const rgb xc[4] = { { 120, 220, 110 }, { 255, 102, 102 }, { 255, 209, 72 }, { 110, 170, 255 } };
+        const char *n = &"A\0B\0Y\0X"[2 * kind];
+        text(n, cx - (int)(text_width(n, ts) / 2 + 0.5f), cy - (int)ts / 2, ts, xc[kind], 255);
+        kind = -1;
+    }
     if (kind == K_CROSS) { line(cx - KS(6), cy - KS(6), cx + KS(5), cy + KS(5), c); line(cx - KS(6), cy + KS(5), cx + KS(5), cy - KS(6), c); }
     if (kind == K_CIRCLE) { rrect(cx - KS(8), cy - KS(8), KS(16), KS(16), KS(8), c, 255); rrect(cx - KS(6), cy - KS(6), KS(12), KS(12), KS(6), plate, 255); }
     if (kind == K_SQUARE) { rrect(cx - KS(7), cy - KS(7), KS(14), KS(14), 2, c, 255); rrect(cx - KS(5), cy - KS(5), KS(10), KS(10), 1, plate, 255); }
@@ -514,7 +621,7 @@ static void key_face_at(int kind, const char *what, int *x, int y, int p, float 
 static void key_face(int kind, const char *what, int *x, int y) { key_face_at(kind, what, x, y, 28, 17); }
 static void key_name_at(const char *key, const char *what, int *x, int y, int p, float ts) {
     static const rgb plate = { 214, 214, 226 };
-    pill(key, *x, y, ts - 1, p * 3 / 7, p, plate, 255, NIGHT, x);
+    pill(key_label(key), *x, y, ts - 1, p * 3 / 7, p, plate, 255, NIGHT, x);
     *x = text(what, *x - 2, y + (p - (int)ts) / 2, ts, INK, 255) + 14;
 }
 static void key_name(const char *key, const char *what, int *x, int y) { key_name_at(key, what, x, y, 28, 17); }
@@ -526,14 +633,14 @@ static void key_press_at(const char *key, const char *what, int *x, int y, int p
     snprintf(before, sizeof before, "%.*s", at ? (int)(at - what) : (int)strlen(what), what);
     int ty = y + (p - (int)ts) / 2;
     if (before[0]) *x = text(before, *x, ty, ts, INK, 255) + 2;
-    pill(key, *x, y, ts - 1, p * 3 / 7, p, plate, 255, NIGHT, x);
+    pill(key_label(key), *x, y, ts - 1, p * 3 / 7, p, plate, 255, NIGHT, x);
     *x = text(after, *x - 6, ty, ts, INK, 255) + 14;
 }
 /* One entry of a key legend: a face button (kind >= 0), a named key before its text, or (press) inside it. */
 typedef struct { int kind; const char *key, *what; int press; } legend_key;
 static int legend_width(const legend_key *k, int p, float ts) {
-    int tw = (int)text_width(k->what, ts), pw = (int)text_width(k->key ? k->key : "", ts - 1) + 2 * (p * 3 / 7);
-    if (k->kind >= 0) return p + 6 + tw + 14;
+    int tw = (int)text_width(k->what, ts), pw = (int)text_width(k->kind >= 0 ? FACE_KEY[k->kind] : key_label(k->key), ts - 1) + 2 * (p * 3 / 7);
+    if (k->kind >= 0 && g_dev != DEV_KEYS) return p + 6 + tw + 14;
     if (!k->press) return pw + 8 - 2 + tw + 14;
     return (int)text_width(k->what, ts) - (int)text_width("%s", ts) + 2 + pw + 8 - 6 + 14;
 }
@@ -576,7 +683,19 @@ static rgb genre_rgb(const char *genre) {
     return hsl((float)(h % 360), 0.45f, 0.70f);
 }
 
-static const rgb SOFT = { 230, 218, 246 };                 /* the large view's unmarked text: lighter than DIM */
+
+/* A magnifying glass, r its ring's radius. */
+static void glass(float cx, float cy, float r, rgb c) {
+    float w = r * 0.32f < 1.3f ? 1.3f : r * 0.32f;
+    cx -= r * 0.25f; cy -= r * 0.25f;
+    for (int y = (int)(cy - r - 2); y <= (int)(cy + 2 * r + 2); y++)
+        for (int x = (int)(cx - r - 2); x <= (int)(cx + 2 * r + 2); x++) {
+            float dx = (float)x + 0.5f - cx, dy = (float)y + 0.5f - cy, t = (dx + dy) / 2;
+            float ring = fabsf(sqrtf(dx * dx + dy * dy) - r), on = t < r * 0.72f ? r * 0.72f : t > r * 1.35f ? r * 1.35f : t;
+            float hand = sqrtf((dx - on) * (dx - on) + (dy - on) * (dy - on)) - w * 0.25f, d = ring < hand ? ring : hand, a = w / 2 + 0.5f - d;
+            if (a > 0) px(x, y, c, a > 1 ? 255 : (unsigned)(a * 255));
+        }
+}
 
 /* s split for two lines into a and b: a as much as fits, broken at a space; b the rest ("" when a holds it all).
    Returns 1 when both lines fit whole. */
@@ -607,9 +726,48 @@ static void clock_text(int s, int hours, char *o, size_t cap) {
     if (hours) snprintf(o, cap, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
     else snprintf(o, cap, "%d:%02d", s / 60, s % 60);
 }
+/* The loudness over a SoundCloud track, SC_WAVE values from 0 to 100 (sc_wave): <data>/waves/<name>.json, there a moment
+   after the track started. */
+static char g_waves[256] = RADIO_DATA "/waves";
+static struct { char name[256]; int n; unsigned char v[SC_WAVE]; } g_wave;
+static void wave_load(const char *name) {
+    if (g_wave.n && !strcmp(g_wave.name, name)) return;
+    char safe[256], path[600], t[SC_WAVE * 4 + 8] = "";
+    snprintf(g_wave.name, sizeof g_wave.name, "%s", name);
+    snprintf(safe, sizeof safe, "%s", name);
+    file_name(safe);
+    snprintf(path, sizeof path, "%s/%s.json", g_waves, safe);
+    g_wave.n = 0;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    t[fread(t, 1, sizeof t - 1, f)] = 0;
+    fclose(f);
+    int n = 0;
+    for (char *p = t; n < SC_WAVE && (*p == '[' || *p == ',');) {
+        long v = strtol(p + 1, &p, 10);
+        g_wave.v[n++] = (unsigned char)(v < 0 ? 0 : v > 100 ? 100 : v);
+    }
+    g_wave.n = n == SC_WAVE ? n : 0;
+}
+/* The card's bar on the picture, for the mouse: x0, x1, y0, y1, no width while there is none; the second it points at, or -1. */
+static int g_bar[4], g_hover = -1;
+/* It in place of the bar, bars of 3 pixels: up from the line 7/10 down, their reflection below it. */
+static void wave_draw(int x0, int x1, int y, int h, int el, int dur) {
+    int n = (x1 - x0 + 1) / 4, mid = h * 7 / 10, top = 1;
+    for (int i = 0; i < SC_WAVE; i++) if (g_wave.v[i] > top) top = g_wave.v[i];
+    for (int i = 0; i < n; i++) {
+        int on = (2L * i + 1) * dur <= 2L * n * el, way = !on && (2L * i + 1) * dur <= 2L * n * g_hover;   /* way: up to where a click goes */
+        float v = powf((float)g_wave.v[(2 * i + 1) * SC_WAVE / (2 * n)] / (float)top, 1.8f);   /* loud music is nearly level: the difference drawn larger */
+        int up = (int)(v * (float)mid + 0.5f), down = (int)(v * (float)(h - mid - 1) + 0.5f);
+        if (up < 2) up = 2;
+        rrect(x0 + i * 4, y + mid - up, 3, up, 0, on ? PINK : way ? SUN : INK, on ? 255 : way ? 200 : 110);
+        rrect(x0 + i * 4, y + mid + 1, 3, down, 0, on ? PINK : way ? SUN : INK, on ? 110 : way ? 80 : 45);
+    }
+}
 /* The elapsed time, a bar, the length, from x0 to x1; the text's top at y. The bar starts behind room for the length
-   and the digits have one width, so the bar stays in place while the time runs. mark: a small play triangle first. */
-static void progress(int x0, int x1, int y, float size, int el, int dur, rgb track, int mark) {
+   and the digits have one width, so the bar stays in place while the time runs. mark: a small play triangle first.
+   wave: so many pixels high, the loudness instead of the bar; 0 the bar. */
+static void progress(int x0, int x1, int y, float size, int el, int dur, rgb track, int mark, int wave) {
     char a[16], b[16];
     int hours = dur >= 3600, gap = (int)(size * 0.6f), bh = (int)(size / 3), by = y + (int)(size * 0.5f) - bh / 2;
     el = el < 0 ? 0 : el > dur ? dur : el;
@@ -627,6 +785,8 @@ static void progress(int x0, int x1, int y, float size, int el, int dur, rgb tra
     text(a, x0, y, size, INK, 255);
     text(b, x1 - tw, y, size, DIM, 255);
     if (bx1 - bx0 < 2 * bh) return;
+    if (!mark) { int half = wave ? wave / 2 + 4 : 14, cy = y + (int)(size * 0.5f); g_bar[0] = bx0; g_bar[1] = bx1; g_bar[2] = cy - half; g_bar[3] = cy + half; }
+    if (wave) { wave_draw(bx0, bx1, y + (int)(size * 0.5f) - wave / 2, wave, el, dur); return; }
     rrect(bx0, by, bx1 - bx0, bh, bh / 2, track, 255);
     int w = (int)((long)(bx1 - bx0) * el / dur);
     if (w >= bh) rrect(bx0, by, w, bh, bh / 2, PINK, 255);
@@ -654,41 +814,84 @@ static void on_air(const layout *l) {
         fit(g_v.nart, (float)l->ctitle, (float)(right - l->ctx), a, sizeof a);
         text(a, l->ctx, l->ctitle_y + l->ctitle_lh, (float)l->ctitle, g_large ? SOFT : DIM, 255);
     } else two_lines(MQ_AIR, g_v.now[0] ? g_v.now : T(T_NOTHING), l->ctx, l->ctitle_y, (float)l->ctitle, l->ctitle_lh, (float)(right - l->ctx), INK);
+    memset(g_bar, 0, sizeof g_bar);
     if (g_v.offline) {
         const char *dns = T(T_CHECK_DNS);
         text(dns, l->ctx, l->ctime_y, fit_size(dns, (float)l->ctime, (float)(right - l->ctx), (float)l->ctime - 4), ORANGE, 255);
-    } else if (g_v.dur > 0) progress(l->ctx, right, l->ctime_y, (float)l->ctime, g_v.elapsed, g_v.dur, NIGHT, 0);
+    } else if (g_v.dur > 0) {
+        if (!g_v.cat) wave_load(g_v.now);
+        progress(l->ctx, right, l->ctime_y, (float)l->ctime, g_v.elapsed, g_v.dur, NIGHT, 0, !g_v.cat && g_wave.n ? g_large ? 44 : 30 : 0);
+        if (g_hover >= 0 && g_bar[1] > g_bar[0]) {          /* where the mouse points: a line, its time beside it */
+            char at[16];
+            float hs = (float)l->ctime * 0.85f;
+            clock_text(g_hover < g_v.dur ? g_hover : g_v.dur, g_v.dur >= 3600, at, sizeof at);
+            int tw = (int)text_width(at, hs), x = g_bar[0] + (int)((long)(g_bar[1] - g_bar[0]) * g_hover / g_v.dur), tx = x + 6 + tw + 8 > g_bar[1] ? x - 14 - tw : x + 6;
+            rrect(x - 1, g_bar[2], 2, g_bar[3] - g_bar[2], 0, INK, 255);
+            rrect(tx, g_bar[2], tw + 8, (int)hs + 4, 4, NIGHT, 235);
+            text(at, tx + 4, g_bar[2] + 1, hs, INK, 255);
+        }
+    }
     else text(T(T_LIVE), l->ctx, l->ctime_y, (float)l->ctime, DIM, 255);
 }
 
-/* The player's settings, as the web page has them: two volumes and three switches; then the menu's own view and the
-   size of its now-playing card. */
-#define OPT_ROWS 8
-#define OPT_LANG 7                                          /* the row of the menu's language */
+/* The player's settings, as the web page has them: two volumes, switches and the sound; then the menu's own view, the
+   size of its now-playing card, its language and style. OPT_SHOWN rows are on screen, the marked one always. */
+enum { O_VOL, O_FVOL, O_FOOT, O_MSG, O_SHUF, O_REP, O_SIM, O_BASS, O_SPEED, O_REV, O_FADE, O_LARGE, O_CARD, O_LANG, O_STYLE, O_WEB,
+#ifdef _WIN32
+       O_PHONE, O_KEYS,
+#endif
+       OPT_ROWS };
+#define OPT_SHOWN 9
+#define VOL_TOP 200                                         /* a volume above 100 makes quiet music louder */
 static void opt_panel(void) {
     const layout *l = LY;
-    static const int name[OPT_ROWS] = { T_VOL_VEHICLE, T_VOL_ONFOOT, T_GET_OUT, T_PS5_MSG, T_SHUFFLE, T_LARGE_VIEW, T_CARD, T_LANGUAGE };
+    static const int name[OPT_ROWS] = { T_VOL_VEHICLE, T_VOL_ONFOOT, T_GET_OUT, T_PS5_MSG, T_SHUFFLE, T_REPEAT, T_SIMILAR, T_BASS,
+                                        T_SPEED, T_REVERB, T_FADE, T_LARGE_VIEW, T_CARD, T_LANGUAGE, T_STYLE, T_WEB_PAGE,
+#ifdef _WIN32
+                                        T_PHONE_LOOK, T_KEYS_HEAD,
+#endif
+    };
     const char *v[OPT_ROWS];
-    char vol[2][16];
+    char vol[2][16], fx[4][16];
     rgb soft = g_large ? SOFT : DIM;
     snprintf(vol[0], sizeof vol[0], "%d", g_v.o_vol);
     snprintf(vol[1], sizeof vol[1], "%d", g_v.o_fvol);
     v[0] = vol[0];
     v[1] = vol[1];
-    v[2] = T(g_v.o_foot ? T_V_PAUSE : T_KEEP_PLAYING);
-    v[3] = T(g_v.o_notify ? T_ON : T_OFF);
-    v[4] = T(g_v.o_shuffle ? T_ON : T_OFF);
-    v[5] = T(g_large ? T_ON : T_OFF);
-    v[6] = T(g_card_small ? T_SMALL : T_LARGE);
-    v[7] = g_lang_set < 0 ? T(T_AUTO) : LANG_NAME[g_lang_set];
+    v[O_FOOT] = T(g_v.o_foot ? T_V_PAUSE : T_KEEP_PLAYING);
+    v[O_MSG] = T(g_v.o_notify ? T_ON : T_OFF);
+    v[O_SHUF] = T(g_v.o_shuffle ? T_ON : T_OFF);
+    v[O_REP] = T(g_v.o_rep ? T_ON : T_OFF);
+    v[O_SIM] = T(g_v.o_sim ? T_ON : T_OFF);
+    snprintf(fx[0], sizeof fx[0], "%d %%", g_v.o_bass);
+    snprintf(fx[1], sizeof fx[1], "%d %%", g_v.o_speed);
+    snprintf(fx[2], sizeof fx[2], "%d %%", g_v.o_rev);
+    snprintf(fx[3], sizeof fx[3], "%d s", g_v.o_fade);
+    for (int i = 0; i < 4; i++) v[O_BASS + i] = fx[i];
+    v[O_LARGE] = T(g_large ? T_ON : T_OFF);
+    v[O_CARD] = T(g_card_small ? T_SMALL : T_LARGE);
+    v[O_LANG] = g_lang_set < 0 ? T(T_AUTO) : LANG_NAME[g_lang_set];
+    v[O_STYLE] = g_ember ? T(T_EMBER) : "Vice";
+    v[O_WEB] = ">";
+#ifdef _WIN32
+    v[O_PHONE] = T(g_phone_look ? T_ON : T_OFF);
+    v[O_KEYS] = ">";
+#endif
     /* one size for every row: the largest at which each name and its value fit side by side */
     float ns = (float)l->oname;
     for (int i = 0; i < OPT_ROWS; i++)
         while (ns > (float)l->oname - 4 && text_width(T(name[i]), ns) + 16 + text_width(v[i], ns) > (float)(W - 68)) ns -= 0.5f;
     text(T(T_SETTINGS_HEAD), 30, l->ohead_y, fit_size(T(T_SETTINGS_HEAD), (float)l->ohead, (float)(W - 60), (float)l->ohead - 4), TEAL, 255);
-    for (int i = 0; i < OPT_ROWS; i++) {
-        int y = l->list_y + i * l->orow_h, sel = i == g_v.osel, ny = y + l->oname_dy + ((int)l->oname - (int)ns) / 2;
-        int on = i < 2 || i >= 6 || (i == 2 ? g_v.o_foot : i == 3 ? g_v.o_notify : i == 4 ? g_v.o_shuffle : g_large);
+    if (g_v.ooff > g_v.osel) g_v.ooff = g_v.osel;
+    if (g_v.ooff < g_v.osel - OPT_SHOWN + 1) g_v.ooff = g_v.osel - OPT_SHOWN + 1;
+    for (int i = g_v.ooff; i < g_v.ooff + OPT_SHOWN; i++) {
+        int y = l->list_y + (i - g_v.ooff) * l->orow_h, sel = i == g_v.osel, ny = y + l->oname_dy + ((int)l->oname - (int)ns) / 2;
+        int on = i == O_FOOT ? g_v.o_foot : i == O_MSG ? g_v.o_notify : i == O_SHUF ? g_v.o_shuffle : i == O_REP ? g_v.o_rep : i == O_SIM ? g_v.o_sim :
+                 i == O_BASS ? g_v.o_bass : i == O_SPEED ? g_v.o_speed != 100 : i == O_REV ? g_v.o_rev : i == O_FADE ? g_v.o_fade : i == O_LARGE ? g_large :
+#ifdef _WIN32
+                 i == O_PHONE ? g_phone_look :
+#endif
+                 1;
         if (sel) {
             rrect(14, y, W - 28, l->orow_h - 6, l->sel_rad, HOT, g_large ? 96 : 70);
             rrect(14, y + l->sel_inset, 5, l->orow_h - 6 - 2 * l->sel_inset, 2, PINK, 255);
@@ -703,16 +906,53 @@ static void opt_panel(void) {
         }
         text(v[i], W - 34 - vw, ny, ns, on ? SUN : soft, 255);
         if (i < 2) {                                           /* a volume: its bar */
-            int val = i ? g_v.o_fvol : g_v.o_vol, w = (W - 68) * val / 100;
+            int val = i ? g_v.o_fvol : g_v.o_vol, w = (W - 68) * val / VOL_TOP;
             rrect(34, y + l->obar_dy, W - 68, l->obar_h, l->obar_h / 2, DEEP, 255);
-            if (w > 5) rrect(34, y + l->obar_dy, w, l->obar_h, l->obar_h / 2, PINK, 255);
-        } else if (i == 4) {
+            if (w > 5) rrect(34, y + l->obar_dy, w, l->obar_h, l->obar_h / 2, val > 100 ? ORANGE : PINK, 255);
+            rrect(34 + (W - 68) / 2, y + l->obar_dy - 2, 2, l->obar_h + 4, 0, SOFT, 200);   /* 100 */
+        } else if (i == O_SHUF) {
             const char *note = T(T_SC_NOTE);
             text(note, 34, y + l->onote_dy, fit_size(note, (float)l->onote, (float)(W - 68), (float)l->onote - 3), DIM, l->onote_a);
         }
     }
 }
+#ifdef _WIN32
+/* The page of keys behind the last setting: each with its name, below them the way back to the first choice. */
+#define KEY_ROWS (KEY_COUNT + 1)
+static void keys_panel(void) {
+    const layout *l = LY;
+    char t[160];
+    float ns = (float)l->oname;
+    rgb soft = g_large ? SOFT : DIM;
+    for (int i = 0; i < KEY_ROWS; i++)
+        while (ns > (float)l->oname - 6 && text_width(T(T_KEY_MENU + i), ns) + 16 + (i < KEY_COUNT ? fmaxf(text_width(ingame_key(i), ns), text_width(T(T_KEY_PRESS), ns)) : 0) > (float)(W - 68)) ns -= 0.5f;
+    text(T(T_KEYS_HEAD), 30, l->ohead_y, (float)l->ohead, TEAL, 255);
+    for (int i = 0; i < KEY_ROWS; i++) {
+        int y = l->list_y + i * l->orow_h, sel = i == g_v.ksel, ny = y + l->oname_dy + ((int)l->oname - (int)ns) / 2, wait = sel && g_v.kwait;
+        const char *v = i == KEY_COUNT ? "" : wait ? T(T_KEY_PRESS) : ingame_key(i);
+        if (sel) {
+            rrect(14, y, W - 28, l->orow_h - 6, l->sel_rad, HOT, g_large ? 96 : 70);
+            rrect(14, y + l->sel_inset, 5, l->orow_h - 6 - 2 * l->sel_inset, 2, PINK, 255);
+        }
+        int vw = (int)text_width(v, ns), room = W - 68 - vw - 16;
+        if (text_width(T(T_KEY_MENU + i), ns) > (float)room) { g_ui_cut++; g_ui_what = T(T_KEY_MENU + i); }
+        fit(T(T_KEY_MENU + i), ns, (float)room, t, sizeof t);
+        text(t, 34, ny, ns, sel ? INK : soft, 255);
+        text(v, W - 34 - vw, ny, ns, wait ? PINK : SUN, 255);
+    }
+    if (g_v.knote[0]) text(g_v.knote, 34, l->list_y + KEY_ROWS * l->orow_h + 14, fit_size(g_v.knote, (float)l->oname, W - 68, 15), ORANGE, 255);
+}
+#endif
 /* The address panel: where the web page is, as text and as a QR code a phone's camera reads. */
+#ifdef _WIN32
+static int g_phone_ok;                                      /* Windows lets a phone reach the web page */
+#endif
+static void web_open(void) {
+    g_v.web = 1;
+#ifdef _WIN32
+    g_phone_ok = phone_ready();
+#endif
+}
 static void web_panel(void) {
     static unsigned char m[QR3_SIZE][QR3_SIZE];
     static const rgb white = { 255, 255, 255 }, black = { 0, 0, 0 };
@@ -730,6 +970,9 @@ static void web_panel(void) {
     float s = fit_size(a, as, W - 40, as - 8);
     text(a, (W - (int)text_width(a, s)) / 2, y0 + side + (g_large ? 22 : 26) + ((int)as - (int)s) / 2, s, INK, 255);
     snprintf(hint, sizeof hint, "%s", T(T_WEB_HINT));
+#ifdef _WIN32
+    if (!g_phone_ok) snprintf(hint, sizeof hint, "%s", tr_phone_first(g_lang));
+#endif
     utf8_cut(hint);
     if (!g_large) {                                          /* one line */
         for (char *p = hint; *p; p++) if (*p == '\n') *p = ' ';
@@ -746,74 +989,160 @@ static void web_panel(void) {
     for (int i = 0; i < 2; i++) text(two[i], (W - (int)text_width(two[i], s)) / 2, y0 + side + 76 + i * 32, s, DIM, 255);
 }
 
+/* The letters to type a search with: ten to a row, then the wide keys. On the PC the keyboard types too. */
+static const char FIND_KEYS[] = "1234567890qwertyuiopasdfghjkl-zxcvbnm._/";
+#ifdef _WIN32
+enum { F_SPACE = 40, F_BACK, F_PASTE, F_GO, F_CELLS };
+#else
+enum { F_SPACE = 40, F_BACK, F_GO, F_CELLS, F_PASTE };
+#endif
+static void find_cell(int i, int *x, int *y, int *w, int *h) {
+    int ch = g_large ? 66 : 54, y0 = g_large ? 372 : 426, n = F_CELLS - F_SPACE, r = i < F_SPACE ? i / 10 : 4;
+    *y = y0 + r * ch;
+    *h = ch - 6;
+    *w = i < F_SPACE ? 41 : 460 / n - 5;
+    *x = 26 + (i < F_SPACE ? i % 10 * 46 : (i - F_SPACE) * 460 / n);
+}
+#include "add_view.h"
+static const char *const FIND_SET[3] = { FIND_KEYS, "1234567890QWERTYUIOPASDFGHJKL-ZXCVBNM._/", ":/.@-_?=&#!\"$%'()*+,;<>[]\\^{}|`~0123456" };   /* L1 and R1 change them */
+static void find_panel(void) {
+    char dots[700];
+    const char *head = g_add.edit ? AT(g_add.edit - 1 == AF_LINK ? A_LINK : g_add.edit - 1 == AF_NAME ? A_NAME : g_add.edit - 1 == AF_GENRE ? A_GENRE : g_add.edit - 1 == AF_USER || g_add.edit - 1 == AF_JUSER ? A_USER : add_secret(g_add.edit - 1) ? A_PASS : A_ADDR) : T(T_FIND), *s = g_v.ftext;
+    if (g_add.edit && add_secret(g_add.edit - 1)) { add_dots(s, dots, sizeof dots); s = dots; }
+    const float hs = fit_size(head, g_large ? 28 : 22, W - 52, 15), ts = g_large ? 28 : 24;
+    int y = g_large ? 222 : 286, fy = g_large ? 284 : 340, fh = g_large ? 60 : 50, x, w, h;
+    text(head, 26, y, hs, TEAL, 255);
+    rrect(26, fy, W - 52, fh, 14, DEEP, 255);
+    rrect(26, fy + fh - 3, W - 52, 3, 1, PINK, 255);
+    while (text_width(s, ts) > W - 100) for (s++; (*s & 0xC0) == 0x80;) s++;   /* its end is what is being typed */
+    x = text(s, 42, fy + (fh - (int)ts) / 2 - 1, ts, INK, 255);
+    rrect(x + 3, fy + 12, 3, fh - 24, 1, SUN, 255);
+    for (int i = 0; i < F_CELLS; i++) {
+        char one[2] = { i < F_SPACE ? FIND_SET[g_add.edit ? g_add.set : 0][i] : 0, 0 };
+        const char *t = i < F_SPACE ? one : i == F_GO && g_add.edit ? AT(A_DONE) : T(i == F_SPACE ? T_SPACE : i == F_BACK ? T_ERASE : i == F_GO ? T_K_FIND : T_PASTE);
+        float z = i < F_SPACE ? 26 : 22;
+        int on = i == g_v.fkey;
+        find_cell(i, &x, &y, &w, &h);
+        if (i >= F_SPACE) z = fit_size(t, z, (float)(w - 8), 12);
+        rrect(x, y, w, h, 10, on ? PINK : i == F_GO ? HOT : DEEP, 255);
+        text(t, x + (w - (int)text_width(t, z)) / 2, y + (h - (int)z) / 2 - 1, z, on ? NIGHT : INK, 255);
+    }
+    if (g_add.edit && g_dev != DEV_KEYS) { x = 26; key_name_at("L1 R1", "abc  ABC  #+=", &x, y + h + 24, 28, 20); }
+}
+
 /* The tab lists entries that play (not Browse, not the groups of the Music tab) and has some: triangle marks them as
    favourites. */
-static int entry_tab(void) { return g_v.total > 0 && (g_v.tab == 0 ||g_v.tab == 1 || g_v.tab == TAB_FAV || (g_v.tab == 3 && (!g_v.mview || g_v.mgroup[0]))); }
+/* The tabs that list what the player added keep their first place for the way to add more. */
+static int top_place(void) { return g_v.tab == 0 || g_v.tab == 1 || g_v.tab == 3; }
+static int top_slot(void) { return top_place() && g_v.total > 0 && !g_add.page && !g_v.opt && !g_v.web && !g_v.find; }
+static int list_rows(void) { return LY->rows - top_place(); }
+static void add_open(int page);
+static void top_open(void) {
+    if (g_v.tab == 3) { add_open(AP_MENU); g_add.sel = 2; g_add.tabbed = 0; }   /* on the first of the music's sources */
+    else { add_open(g_v.tab ? AP_STATION : AP_SC); g_add.tabbed = 1; }
+}
+static int entry_tab(void) { return g_v.total > 0 && (g_v.tab == 0 || g_v.tab == 1 || g_v.tab == TAB_FAV || (g_v.tab == TAB_FIND && g_v.xview) || (g_v.tab == 3 && (!g_v.mview || g_v.mgroup[0]))); }
 /* What cross does on the marked entry: pause the one that plays, else play it (or resume it). */
 static int cross_key(void) { return entry_tab() && g_v.cur >= 0 && g_v.sel == g_v.cur && !g_v.paused ? T_K_PAUSE : T_PLAY; }
 
-/* The large view's last line: the two keys that matter where the menu stands, or what the last action said; where
-   in the list at its right end. It replaces the classic view's legend of every key. */
-enum { HINT_P = 36, HINT_Y = H - 64 };
-#define HINT_TS 24.0f
-static int hint_width(int kind, const char *key, const char *what, float ts) {
-    int w = (int)text_width(what, ts) + 14;
-    return w + (kind >= 0 ? HINT_P + 6 : (int)text_width(key, ts - 1) + 2 * (HINT_P * 3 / 7) + 6);
+/* The large view's last two lines: what the keys do where the menu stands, or what the last action said, and where in the
+   list at its right end; below, the keys that are the same everywhere. It replaces the classic view's legend. */
+enum { HINT_P = 32, HINT_Y = H - 84 };                      /* two lines of the same size */
+#define HINT_TS 20.0f
+/* What the keys do right here, for both views' key lines and always in this order: cross, square, triangle, then the rest.
+   The classic view shows them all, the large one those that have a place in its grid (hint_line). */
+static int foot_keys(legend_key *k) {
+    const char *cross = NULL, *square = NULL;
+    int n = 0, music = g_v.tab == 3, groups = music && g_v.mview && !g_v.mgroup[0], page = g_v.opt || g_v.web || g_v.find || g_add.page, list = 0;
+    if (g_v.opt) cross = T(T_CHANGE);
+#ifdef _WIN32
+    else if (g_v.web) cross = T(T_WEB_HERE);
+#else
+    else if (g_v.web) ;                                     /* the PS5 opens no browser over the game */
+#endif
+    else if (g_v.find) { cross = g_dev != DEV_KEYS ? "OK" : g_add.edit ? AT(A_DONE) : T(T_K_FIND); if (g_dev != DEV_KEYS) square = T(T_ERASE); }
+    else if (g_add.page) cross = add_cross();
+    else if (g_add.top) cross = T(T_OPEN);
+    else if (g_v.onrow) k[n++] = (legend_key){ -1, "< >", T(T_TAB), 0 };
+    else if (tip_n()) cross = T(T_OPEN);
+    else if (g_v.tab == TAB_FIND && !g_v.xview) cross = T(g_v.sel ? T_OPEN : T_K_FIND);
+    else if (g_v.tab == 2) { cross = T(g_v.bview ? T_ADD : T_OPEN); if (g_v.bview) square = T(T_LISTEN); }
+    else if (g_v.total > 0) {
+        list = 1;
+        cross = T(groups ? T_OPEN : cross_key());
+        if (music || (!g_v.tab && g_v.nsrc > 1)) {
+            square = T(music ? T_VIEW : T_SOURCE);          /* which one is shown stands above the list's end */
+        } else square = T(g_v.tab == 1 || (g_v.tab == TAB_FIND && g_v.xview == 1) ? T_REMOVE : T_NEXT);
+    }
+    if (cross) k[n++] = (legend_key){ K_CROSS, NULL, cross, 0 };
+    if (square) k[n++] = (legend_key){ K_SQUARE, NULL, square, 0 };
+    if (g_v.find && g_dev != DEV_KEYS) k[n++] = (legend_key){ K_TRIANGLE, NULL, T(T_SPACE), 0 };
+    if (list && entry_tab()) k[n++] = (legend_key){ K_TRIANGLE, NULL, T(T_FAVORITE), 0 };
+    if (g_v.opt) k[n++] = (legend_key){ -1, "< >", T(T_LESS_MORE), 0 };
+    if (!page && !g_v.onrow && g_v.dur > 0 && !g_no_seek) k[n++] = (legend_key){ -1, "L2 R2", T(T_SEEK), 0 };
+    return n;
+}
+/* The keys at the foot stand in three columns, the same on every page: what cross, square and triangle do, and below back,
+   the web page and the settings. y: the lower line; the upper one (up, NULL without) rh above it. */
+static void foot_grid(const legend_key *up, int y, int rh, int p, float ts) {
+    const legend_key low[3] = { { K_CIRCLE, NULL, T(T_BACK), 0 }, { -1, "Touchpad", T(T_WEB_SHORT), 0 }, { -1, "OPT", T(T_SETTINGS), 0 } };
+    const legend_key usual[3] = { { K_CROSS, NULL, T(T_PLAY), 0 }, { K_SQUARE, NULL, T(T_NEXT), 0 }, { K_TRIANGLE, NULL, T(T_FAVORITE), 0 } };
+    const legend_key longer = { K_CROSS, NULL, T(T_ADD), 0 };
+    legend_key now[3] = { low[0], low[1], low[2] };
+    int x[4], w[3], sum;
+    if (g_v.keys || g_v.find) now[1].what = now[2].what = NULL;
+    if (g_v.find && g_dev != DEV_KEYS) { now[2] = low[2]; now[2].what = g_add.edit ? AT(A_DONE) : T(T_K_FIND); }
+    for (;; ts -= 0.5f) {                                    /* the columns: as wide as their usual texts, whatever stands there now */
+        sum = 0;
+        for (int i = 0; i < 3; i++) {
+            int a = legend_width(&low[i], p, ts), b = legend_width(&usual[i], p, ts), c = i ? 0 : legend_width(&longer, p, ts);
+            sum += w[i] = a > b && a > c ? a : b > c ? b : c;
+        }
+        if (sum <= W - 52 + 14) break;
+        if (ts <= 13) { g_ui_cut++; g_ui_what = "the key columns"; break; }
+    }
+    int gap = sum < W - 38 ? (W - 38 - sum) / 2 : 0;
+    x[0] = 26; x[1] = x[0] + w[0] + gap; x[2] = x[1] + w[1] + gap; x[3] = W - 12;
+    for (int row = 0; row < 2; row++) {
+        const legend_key *k = row ? now : up;
+        for (int i = 0; k && i < 3; i++) {
+            if (!k[i].what) continue;
+            int n = i + 1, at = x[i];
+            float z = ts;
+            while (n < 3 && !k[n].what) n++;                 /* a longer text may use an empty place beside it, else it is smaller */
+            while (legend_width(&k[i], p, z) > x[n] - x[i] && z > 12) z -= 0.5f;
+            if (legend_width(&k[i], p, z) > x[n] - x[i]) { g_ui_cut++; g_ui_what = k[i].what; }
+            legend_draw(&k[i], &at, row ? y : y - rh, p, z);
+        }
+    }
 }
 static void hint_line(void) {
-    char t[160], view_key[96], src_key[120];
-    int right = W - 28, x = 26;
-    float ts = HINT_TS;
-    rrect(24, H - 84, W - 48, 2, 1, PINK, 120);
-    if (g_v.total > 0 && !g_v.web && !g_v.opt && g_v.tab != 2) {   /* where in the list */
-        snprintf(t, sizeof t, "%d / %d", g_v.sel + 1, g_v.total);
-        int w = (int)text_width(t, HINT_TS);
-        text(t, right - w, HINT_Y + (HINT_P - (int)HINT_TS) / 2, HINT_TS, SUN, 255);
-        right -= w + 18;
+    char t[160], w[300] = "", c[300];
+    int right = W - 26, left = 26, ly = HINT_Y - 14;
+    int plain = !g_add.page && !g_v.opt && !g_v.web && !g_v.find, head = g_v.tab == TAB_FIND && !g_v.xview ? FIND_HEAD : 0;
+    /* the line above the keys: at its left which view or source the list shows, at its right where in it */
+    t[0] = 0;
+    if (g_v.opt || (plain && g_v.total > 0 && g_v.tab != 2 && g_v.sel >= head))
+        snprintf(t, sizeof t, "%d / %d", g_v.keys ? g_v.ksel + 1 : g_v.opt ? g_v.osel + 1 : g_v.sel + 1 - head, g_v.keys ? 7 : g_v.opt ? OPT_ROWS : g_v.total - head);
+    if (plain && g_v.total > 0 && g_v.tab == 3 && g_v.mgroup[0]) snprintf(w, sizeof w, "%s", g_v.mgroup);
+    else if (plain && g_v.total > 0 && g_v.tab == 3) tr_fmt(w, sizeof w, T(T_VIEW_IS), T(MVIEWS[g_v.mview]));
+    else if (plain && g_v.total > 0 && !g_v.tab && g_v.nsrc > 1) tr_fmt(w, sizeof w, T(T_SOURCE_IS), g_v.scsrc ? g_v.scname : T(T_ALL));
+    if (t[0]) { int tw = (int)text_width(t, 16); text(t, right - tw, ly - 8, 16, SUN, 255); right -= tw + 12; }
+    if (w[0]) { fit(w, 16, (float)(right - left - 40), c, sizeof c); left = text(c, left, ly - 8, 16, TEAL, 255) + 12; }
+    rrect(left, ly, right - left, 2, 1, PINK, 120);
+    legend_key k[8], up[3] = { { 0 } };
+    for (int i = 0, n = foot_keys(k); i < n; i++) {
+        int at = k[i].kind == K_CROSS ? 0 : k[i].kind == K_SQUARE ? 1 : k[i].kind == K_TRIANGLE ? 2 : k[i].key[0] == '<' ? g_v.opt : -1;
+        if (at >= 0) up[at] = k[i];
     }
-    if (g_v.bmsg[0] && !g_v.opt && !g_v.web) {               /* what the last add, listen or removal said */
-        int c = g_ui_cut;
-        float s = fit_size(g_v.bmsg, HINT_TS, (float)(right - x), HINT_TS - 6);
-        g_ui_cut = c;                                       /* it may hold a long station name: shortened, not counted */
-        fit(g_v.bmsg, s, (float)(right - x), t, sizeof t);
-        text(t, x, HINT_Y + (HINT_P - (int)s) / 2, s, SUN, 255);
-        return;
-    }
-    /* two keys: a face button (kind >= 0) or a named key */
-    int stations = g_v.tab == 2 && g_v.bview, music = g_v.tab == 3, groups = music && g_v.mview && !g_v.mgroup[0];
-    tr_fmt(view_key, sizeof view_key, T(T_VIEW_IS), T(MVIEWS[g_v.mview]));
-    struct { int kind; const char *key, *what; } k[4] = { { K_CROSS, NULL, T(cross_key()) }, { -1, "OPT", T(T_SETTINGS) },
-                                                          { K_TRIANGLE, NULL, NULL }, { -1, "L2 R2", NULL } };
-    if (!g_v.opt && !g_v.web && !g_v.onrow && g_v.dur > 0) k[3].what = T(T_SEEK);   /* where it fits: it comes last */
-    if (!g_v.opt && !g_v.web && !g_v.onrow && entry_tab()) k[2].what = T(T_FAVORITE);
-    if (g_v.opt) { k[0].what = T(T_CHANGE); k[1].kind = K_CIRCLE; k[1].what = T(T_BACK); }
-    else if (g_v.web) { k[0].kind = K_CIRCLE; k[0].what = T(T_BACK); k[1].what = NULL; }
-    else if (g_v.onrow) { k[0].kind = -1; k[0].key = "< >"; k[0].what = T(T_TAB); }
-    else if (g_v.tab == TAB_FAV) { k[1] = k[2]; k[2].what = NULL; }
-    else if (stations) { k[0].what = T(T_ADD); k[1].kind = K_SQUARE; k[1].what = T(T_LISTEN); }
-    else if (g_v.tab == 2) k[0].what = T(T_OPEN);
-    else if (g_v.tab == 1) { k[1].kind = K_SQUARE; k[1].what = T(T_REMOVE); }
-    else if (music && g_v.mgroup[0]) { k[1].kind = K_CIRCLE; k[1].what = T(T_BACK); }
-    else if (music) { k[0].what = T(groups ? T_OPEN : cross_key()); k[1].kind = K_SQUARE; k[1].what = view_key; }
-    else if (!g_v.tab && g_v.nsrc > 1) {                     /* SoundCloud by source: which one, shortened to its room */
-        char s[160];
-        tr_fmt(s, sizeof s, T(T_SOURCE_IS), g_v.scsrc ? g_v.scname : T(T_ALL));
-        fit(s, HINT_TS, (float)(right - x - hint_width(K_CROSS, NULL, k[0].what, HINT_TS) - hint_width(K_SQUARE, NULL, "", HINT_TS)), src_key,
-            sizeof src_key);
-        k[1].kind = K_SQUARE; k[1].what = src_key;
-    }
-    /* the first two keys always: smaller where they do not fit; the third only where it fits */
-    for (int need; ts > HINT_TS - 5; ts -= 0.5f) {
-        need = 0;
-        for (int i = 0; i < 2; i++) if (k[i].what) need += hint_width(k[i].kind, k[i].key, k[i].what, ts) + 6;
-        if (x + need - 20 <= right) break;
-    }
-    for (int i = 0; i < 4; i++) {
-        if (!k[i].what) continue;
-        if (x + hint_width(k[i].kind, k[i].key, k[i].what, ts) - 14 > right) { if (i < 2) { g_ui_cut++; g_ui_what = k[i].what; } break; }
-        if (k[i].kind >= 0) key_face_at(k[i].kind, k[i].what, &x, HINT_Y, HINT_P, ts);
-        else key_name_at(k[i].key, k[i].what, &x, HINT_Y, HINT_P, ts);
-        x += 6;
+    int said = g_v.bmsg[0] && plain;                        /* what the last add, listen or removal said, in place of the upper keys */
+    foot_grid(said ? NULL : up, HINT_Y + HINT_P + 7, HINT_P + 7, HINT_P, HINT_TS);
+    if (said) {
+        int cuts = g_ui_cut;
+        float s = fit_size(g_v.bmsg, HINT_TS, W - 52, HINT_TS - 5);
+        g_ui_cut = cuts;                                    /* it may hold a long station name: shortened, not counted */
+        fit(g_v.bmsg, s, W - 52, t, sizeof t);
+        text(t, 26, HINT_Y + (HINT_P - (int)s) / 2, s, SUN, 255);
     }
 }
 
@@ -843,15 +1172,28 @@ static void legend(const legend_key *k, int n, int y0, int rows) {
     }
 }
 
+/* For somebody who has added nothing yet: the browser is the easy way. */
+static void new_tip(int y, const char *what) {
+    char a[300], b[300];
+    float s = g_large ? 26 : 19;
+    while (!split2(what, s, W - 92, a, b, sizeof a) && s > 15) s -= 0.5f;
+    if (!split2(what, s, W - 92, a, b, sizeof a)) { g_ui_cut++; g_ui_what = what; }
+    rrect(20, y, W - 40, g_large ? 100 : 72, 16, DEEP, 255);
+    two_lines(-1, what, 46, y + (g_large ? 16 : 12), s, g_large ? 36 : 26, W - 92, SUN);
+}
+
+static int g_tab_x[TABS], g_tab_w[TABS];                    /* where the last picture has them, in TAB_ORDER: the PC's mouse */
 static void draw(void) {
-    const char *tabs[TABS] = { "SoundCloud", T(T_STATIONS), T(T_BROWSE), T(T_MUSIC), "" };
+    const char *tabs[TABS] = { "SoundCloud", T(T_STATIONS), T(T_BROWSE), T(T_MUSIC), "", "" };
     const layout *l = LY;
     char t[300];
     int x;
     g_mq.was = g_mq.seen;                                   /* what did not fit in the last picture; this one starts afresh */
     g_mq.seen = 0;
     memset(g_canvas, 0, sizeof g_canvas);
-    frame(0, 0, W, H, 28, 3, HOT, 255, NIGHT, l->bg_a);
+    if (g_as_phone) rrect(0, 0, W, H, 0, NIGHT, 255);
+    else frame(0, 0, W, H, 28, 3, HOT, 255, NIGHT, l->bg_a);
+    if (g_ember) glow(g_as_phone ? 0 : 3);
 
     if (!g_large) {   /* header */
         text("FREE", 28, 26, 22, TEAL, 255);
@@ -863,46 +1205,73 @@ static void draw(void) {
     }
     on_air(l);
 
-    if (g_v.web) web_panel(); else if (g_v.opt) opt_panel(); else {
-    /* categories: one size for the five, smaller where they would not fit beside the classic view's count; the
-       favourites' tab shows a star alone */
+#ifdef _WIN32
+    if (g_v.opt && g_v.keys) keys_panel(); else
+#endif
+    if (g_v.web) web_panel(); else if (g_v.opt) opt_panel(); else if (g_v.find) find_panel(); else if (g_add.page) add_panel(); else {
+    /* categories: one size for all, smaller where they would not fit beside the classic view's count; the
+       favourites' tab shows a star alone, the search a magnifying glass */
     char where[32] = "";
     if (!g_large && g_v.total > 0 && g_v.tab != 2) snprintf(where, sizeof where, "%d / %d", g_v.sel + 1, g_v.total);
     int tab_room = W - 2 * l->tab_x - (where[0] ? (int)text_width(where, 17) + 8 : 0), tw[TABS];
     float tsz = (float)l->tab;
+    int pad = l->tab_pad, gap = 8;                          /* closer together first, then smaller */
     for (;;) {
-        int need = (TABS - 1) * 8;
-        for (int i = 0; i < TABS; i++) need += (tw[i] = i == TAB_FAV ? (int)(tsz * 1.2f) : (int)text_width(tabs[i], tsz)) + 2 * l->tab_pad;
+        int need = (TABS - 1) * gap;
+        for (int i = 0; i < TABS; i++) need += (tw[i] = i >= TAB_FAV ? (int)(tsz * 1.2f) : (int)text_width(tabs[i], tsz)) + 2 * pad;
         if (need <= tab_room) break;
-        if (tsz <= (float)l->tab - 6) { g_ui_cut++; g_ui_what = "the tabs"; break; }
+        if (pad > 8) { pad--; gap = 6; continue; }
+        if (tsz <= (float)l->tab - 8) { g_ui_cut++; g_ui_what = "the tabs"; break; }
         tsz -= 0.5f;
     }
     x = l->tab_x;
     for (int o = 0; o < TABS; o++) {
-        int i = TAB_ORDER[o], on = i == g_v.tab, ring = l->tab_h + 6, w = tw[i] + 2 * l->tab_pad;
+        int i = TAB_ORDER[o], on = i == g_v.tab, ring = l->tab_h + 6, w = tw[i] + 2 * pad;
         rgb fg = on ? NIGHT : g_large ? SOFT : DIM;
         if (g_v.onrow && on) rrect(x - 3, l->tab_y - 3, w + 6, ring, ring / 2, SUN, 255);
         rrect(x, l->tab_y, w, l->tab_h, l->tab_h / 2, on ? PINK : DEEP, 255);
         if (i == TAB_FAV) star((float)x + (float)w / 2, (float)l->tab_y + (float)l->tab_h / 2, tsz * 0.62f, on ? NIGHT : SUN, 255);
-        else text(tabs[i], x + l->tab_pad, l->tab_y + (l->tab_h - (int)tsz) / 2 - 1, tsz, fg, 255);
-        x += w + 8;
+        else if (i == TAB_FIND) glass((float)x + (float)w / 2, (float)l->tab_y + (float)l->tab_h / 2, tsz * 0.36f, on ? NIGHT : TEAL);
+        else text(tabs[i], x + pad, l->tab_y + (l->tab_h - (int)tsz) / 2 - 1, tsz, fg, 255);
+        g_tab_x[o] = x; g_tab_w[o] = w;
+        x += w + gap;
     }
 
     /* tracks */
-    int n = g_v.nnames < l->rows ? g_v.nnames : l->rows, e = l->eq;
+    if (top_slot()) {
+        int y = l->list_y;
+        if (g_add.top) {
+            rrect(14, y, W - 28, l->row_h - 6, l->sel_rad, HOT, g_large ? 96 : 70);
+            rrect(14, y + l->sel_inset, 5, l->row_h - 6 - 2 * l->sel_inset, 2, PINK, 255);
+        }
+        rrect(l->pic_x, y + l->pic_dy, l->pic, l->pic, l->pic_rad, DEEP, 255);
+        plus_icon(l->pic_x, y + l->pic_dy, l->pic, SUN);
+        fit(AT(A_HEAD), (float)l->title, (float)(W - 30 - l->tx), t, sizeof t);
+        text(t, l->tx, y + l->title_dy, (float)l->title, g_add.top ? INK : g_large ? SOFT : DIM, 255);
+        fit(g_v.tab == 3 ? "SMB, DLNA, Jellyfin" : AT(g_v.tab ? A_STATION_SUB : A_SC_SUB), (float)l->sub, (float)(W - 30 - l->tx), t, sizeof t);
+        text(t, l->tx, y + l->sub_dy, (float)l->sub, DIM, l->sub_a);
+    }
+    int n = g_v.nnames < list_rows() ? g_v.nnames : list_rows(), e = l->eq;
     for (int i = 0; i < n; i++) {
-        int idx = g_v.first + i, y = l->list_y + i * l->row_h, sel = idx == g_v.sel && !g_v.onrow, playing = idx == g_v.cur;
+        int idx = g_v.first + i, y = l->list_y + (i + top_place()) * l->row_h, sel = idx == g_v.sel && !g_v.onrow && !g_add.top, playing = idx == g_v.cur;
         if (sel) {
             rrect(14, y, W - 28, l->row_h - 6, l->sel_rad, HOT, g_large ? 96 : 70);
             rrect(14, y + l->sel_inset, 5, l->row_h - 6 - 2 * l->sel_inset, 2, PINK, 255);
         }
         /* its picture: a station's by its name, a track's or music entry's by its own key (pkey) */
-        int dir = g_v.tab == TAB_FAV ? g_v.kind[i] : g_v.tab == 3 ? 2 : g_v.tab ? 1 : 0;
+        int dir = g_v.tab >= TAB_FAV ? g_v.kind[i] : g_v.tab == 3 ? 2 : g_v.tab ? 1 : 0;
         if (g_v.tab == 2 && g_v.bview && g_v.rkey[i][0]) pic_load(&g_row_pic[i], g_cache, g_v.rkey[i], l->pic);   /* its logo, once the player has it */
-        else pic_load(&g_row_pic[i], dir == 2 ? g_mcovers : dir ? g_icons : g_covers, dir != 1 || g_v.tab == TAB_FAV ? g_v.pkey[i] : g_v.names[i], l->pic);
+        else pic_load(&g_row_pic[i], dir == 2 ? g_mcovers : dir ? g_icons : g_covers, dir != 1 || g_v.tab >= TAB_FAV ? g_v.pkey[i] : g_v.names[i], l->pic);
         rgb tile = playing ? HOT : DEEP;                    /* in Browse: the genre's colour (the first row there is no genre) */
         if (g_v.tab == 2) tile = g_v.bview ? genre_rgb(g_v.rgenre[i]) : idx > 1 ? genre_rgb(g_v.names[i]) : idx ? SUN : TEAL;
-        pic_draw(&g_row_pic[i], l->pic_x, y + l->pic_dy, l->pic, l->pic_rad, tile);
+        if (g_v.tab == TAB_FIND && !g_v.xview && idx < FIND_HEAD) tile = head_id(idx) == X_QUEUE ? HOT : head_id(idx) == X_RECENT ? ORANGE : DEEP;
+        if (g_v.tab == TAB_FIND && !g_v.xview && (!idx || head_id(idx) == X_FOUND)) {
+            rrect(l->pic_x, y + l->pic_dy, l->pic, l->pic, l->pic_rad, tile, 255);
+            glass((float)l->pic_x + (float)l->pic / 2, (float)(y + l->pic_dy) + (float)l->pic / 2, (float)l->pic * 0.24f, idx ? SUN : TEAL);
+        } else if (g_v.tab == TAB_FIND && !g_v.xview && idx == FIND_HEAD - 1) {
+            rrect(l->pic_x, y + l->pic_dy, l->pic, l->pic, l->pic_rad, tile, 255);
+            plus_icon(l->pic_x, y + l->pic_dy, l->pic, SUN);
+        } else pic_draw(&g_row_pic[i], l->pic_x, y + l->pic_dy, l->pic, l->pic_rad, tile);
         /* a favourite's star at the row's right end, left of the playing marks; the text keeps clear of both */
         int sr = g_large ? 11 : 8, fav = g_v.fav[i] && g_v.tab != 2, sx = (playing ? W - 62 * e / 10 : W - 26) - 8 - sr;
         int end = fav ? sx - sr - 8 : playing ? W - l->play_pad : W - 30, room = end - l->tx;
@@ -916,7 +1285,7 @@ static void draw(void) {
         snprintf(s, sizeof s, "%s", g_v.tab == 1 && !g_v.sub[i][0] ? T(T_STATION) : g_v.sub[i]);
         rgb sc = playing ? SUN : DIM;
         unsigned sa = playing ? 255 : l->sub_a;
-        int sroom = (fav ? end : W - 30) - l->tx;
+        int sroom = room;
         if (sel) scroll_text(MQ_ROW2, s, l->tx, y + l->sub_dy, (float)l->sub, sroom, sc, sa);
         else {
             fit(s, (float)l->sub, (float)sroom, t, sizeof t);
@@ -926,12 +1295,13 @@ static void draw(void) {
             for (int k = 0; k < 3; k++)
                 rrect(W - 62 * e / 10 + k * e, y + l->eq_dy + (k == 1 ? 0 : e), 6 * e / 10, (k == 1 ? 26 : 16) * e / 10, 2, k == 1 ? SUN : ORANGE, 255);
     }
-    if (!g_v.nnames) {
-        const char *none = T(g_v.total ? T_LOADING : !g_v.ncat ? T_NOT_RUNNING : g_v.tab == TAB_FAV ? T_NO_FAVS : g_v.tab == 3 ? T_NO_MP3 :
-                             g_v.tab ? T_NO_STATIONS : T_NOT_RUNNING);
+    if (tip_n()) tip_panel();
+    else if (!g_v.nnames) {
+        const char *none = T(g_v.total ? T_LOADING : g_v.ncat && g_v.tab == TAB_FAV ? T_NO_FAVS : T_NOT_RUNNING);
+        if (g_v.tab == TAB_FIND && g_v.ncat && !g_v.total) none = T(g_v.xview == X_QUEUE ? T_NO_QUEUE : g_v.xview != X_FOUND ? T_NOTHING : g_v.xstate > 0 ? T_FINDING : g_v.xstate ? T_FIND_FAILED : T_FOUND_NONE);
         if (g_v.tab == 2) none = T(g_v.bstate == 0 ? T_ASKING : g_v.bstate == 2 ? T_DIR_NO_ANSWER : T_NO_MORE);
         two_lines(-1, none, 34, l->list_y + 20, (float)l->empty, l->empty * 4 / 3, (float)(W - 68), DIM);
-    }
+    } else if (g_v.tab == TAB_FIND && g_v.fresh && !g_v.xview && !found_row()) new_tip(l->list_y + FIND_HEAD * l->row_h + 14, T(T_WEB_NEW));
     if (!g_large && g_v.tab == 3 && g_v.mview) {            /* Music by groups: the view, and the open group */
         char w[200];
         snprintf(w, sizeof w, "%s%s%s", T(MVIEWS[g_v.mview]), g_v.mgroup[0] ? ": " : "", g_v.mgroup);
@@ -954,35 +1324,20 @@ static void draw(void) {
     if (g_large) { hint_line(); return; }
 
     /* footer */
-    if (g_v.total > 0 && !g_v.web && !g_v.opt && g_v.tab != 2) {        /* where in the list, beside the tabs */
+    if (g_v.total > 0 && !g_add.page && !g_v.web && !g_v.opt && !g_v.find && g_v.tab != 2) {        /* where in the list, beside the tabs */
         snprintf(t, sizeof t, "%d / %d", g_v.sel + 1, g_v.total);
         text(t, W - 28 - (int)text_width(t, 17), 284, 17, SUN, 255);
     }
-    if (g_v.opt) {                                          /* the settings have keys of their own, below their eight rows */
-        rrect(24, H - 84, W - 48, 2, 1, PINK, 120);
-        x = 22;
-        key_face(K_CROSS, T(T_CHANGE), &x, H - 76);
-        key_face(K_CIRCLE, T(T_BACK), &x, H - 76);
-        x = 22;
-        key_name("< >", T(T_LESS_MORE), &x, H - 42);
-        return;
-    }
-    int top = l->list_y + l->rows * l->row_h + 2;           /* the keys, in up to four rows below the list */
+    legend_key k[12];
+    int n = foot_keys(k), page = g_v.opt || g_v.find || g_add.page || g_v.web;
+    int top = page ? H - 84 : l->list_y + l->rows * l->row_h + 2;   /* the keys: up to three rows below the list, and the fixed one */
     rrect(24, top, W - 48, 2, 1, PINK, 120);
-    int stations = g_v.tab == 2 && g_v.bview && !g_v.web;   /* a page of the directory: other things on three keys */
-    int music = g_v.tab == 3 && !g_v.web, groups = music && g_v.mview && !g_v.mgroup[0], n = 0;
-    legend_key k[9];
-    k[n++] = (legend_key){ K_CROSS, NULL, T(stations ? T_ADD : g_v.tab == 2 || groups ? T_OPEN : cross_key()), 0 };
-    if (entry_tab()) k[n++] = (legend_key){ K_TRIANGLE, NULL, T(T_FAVORITE), 0 };
-    k[n++] = (legend_key){ K_CIRCLE, NULL, T(stations || (music && g_v.mgroup[0]) ? T_BACK : T_CLOSE), 0 };
-    k[n++] = (legend_key){ -1, "L1 R1", T(T_TAB), 0 };
-    k[n++] = (legend_key){ -1, "OPT", T(T_SETTINGS), 0 };
-    k[n++] = (legend_key){ -1, "L2 R2", T(T_SEEK), 0 };     /* left and right page: the one legend entry that had to go */
-    k[n++] = (legend_key){ -1, "L3 R3", T(T_PRESS_VOL), 1 };   /* the sticks are pressed, not moved */
-    if (stations || g_v.tab == 1 || music || (!g_v.tab && g_v.nsrc > 1))
-        k[n++] = (legend_key){ K_SQUARE, NULL, T(stations ? T_LISTEN : g_v.tab == 1 ? T_REMOVE : music ? T_VIEW : T_SOURCE), 0 };
-    k[n++] = (legend_key){ -1, "Touchpad", T(T_PHONE), 0 };
-    legend(k, n, top + 10, (H - 14 - top - 10 + LEG_ROW_H - 28) / LEG_ROW_H);
+    foot_grid(NULL, H - 42, 0, 28, 17);
+    if (!page) {
+        k[n++] = (legend_key){ -1, "L1 R1", T(T_TAB), 0 };
+        k[n++] = (legend_key){ -1, "L3 R3", T(T_PRESS_VOL), 1 };   /* the sticks are pressed, not moved */
+    }
+    if (n) legend(k, n, top + 8, page ? 1 : (H - 48 - top - 8 + LEG_ROW_H - 28) / LEG_ROW_H);
 }
 
 /* The now-playing card into the canvas's top TOAST_W x toast_h(), in one of two sizes (the setting "Now-playing
@@ -1034,7 +1389,7 @@ static void draw_toast(const char *title, const char *artist, const char *source
         text(t, tx, y, (float)SRC, artist[0] ? SOFT : DIM, 255);
     }
     if (dur <= 0) return;
-    if (!sm) { progress(tx, rx, y + SRC + 6 + 14, (float)TIME, el, dur, DEEP, 1); return; }   /* the mark keeps the seconds in one tile */
+    if (!sm) { progress(tx, rx, y + SRC + 6 + 14, (float)TIME, el, dur, DEEP, 1, 0); return; }   /* the mark keeps the seconds in one tile */
     int bw = maxw * (el < 0 ? 0 : el > dur ? dur : el) / dur;  /* the small card: a thin bar under the text */
     rrect(tx, CY + 88, maxw, 3, 1, DEEP, 255);
     if (bw > 0) rrect(tx, CY + 88, bw, 3, 1, PINK, 255);
@@ -1135,6 +1490,25 @@ static void cats_read(int (*ask)(const char *cmd, char *reply, size_t cap)) {
         }
         if (got == before) return;
         if (got >= total) g_v.ncat = total;
+    }
+}
+
+/* The first page's rows of the search, as far as the page from `first` shows them. */
+static void find_heads(int first) {
+    g_v.nnames = 0; g_v.first = first;
+    for (int k = first; k < FIND_HEAD && g_v.nnames < LY->rows; k++) {
+        int n = g_v.nnames++, id = head_id(k);
+        g_v.fav[n] = g_v.kind[n] = 0;
+        g_v.pkey[n][0] = g_v.sub[n][0] = 0;
+        snprintf(g_v.names[n], 256, "%s", id == X_FOUND ? g_v.query[0] ? g_v.query : "SoundCloud" : T(id == X_FIND ? T_FIND : id == X_QUEUE ? T_QUEUE : id == X_RECENT ? T_RECENT : T_FIND));
+        if (id == X_ADD) { snprintf(g_v.names[n], 256, "%s", AT(A_HEAD)); snprintf(g_v.sub[n], sizeof g_v.sub[n], "%s", AT(A_SUB)); }
+        else if (id == X_QUEUE) tr_count(g_v.sub[n], sizeof g_v.sub[n], g_lang, T_N_TITLES, g_v.xq);
+        else if (!k) snprintf(g_v.sub[n], sizeof g_v.sub[n], "%s", T(T_FIND_LINK));
+        else if (id == X_FOUND) {
+            if (g_v.xstate) snprintf(g_v.sub[n], sizeof g_v.sub[n], "%s", T(g_v.xstate > 0 ? T_FINDING : T_FIND_FAILED));
+            else if (!g_v.xn) snprintf(g_v.sub[n], sizeof g_v.sub[n], "%s", T(T_FOUND_NONE));
+            else tr_count(g_v.sub[n], sizeof g_v.sub[n], g_lang, T_N_TITLES, g_v.xn);
+        }
     }
 }
 
@@ -1240,14 +1614,14 @@ static int marquee_ok(const char *covers) {
         g_large = !v;
         /* below 0: no row marked with a long text, the on-air card's title moves; from 0: the marked row's first line,
            its second line, or both (and a favourite's star) */
-        for (int r = -2, lines = 1; r < LY->rows; lines = r < 0 || lines == 3 ? (r++, 1) : lines + 1) {
+        for (int r = -2, lines = 1; r < list_rows(); lines = r < 0 || lines == 3 ? (r++, 1) : lines + 1) {
             memset(&g_v, 0, sizeof g_v);
-            g_v.ncat = 1; g_v.audible = 1; g_v.vol = 35; g_v.elapsed = 61; g_v.dur = 298; g_v.total = LY->rows; g_v.cur = -1;
-            g_v.nnames = LY->rows; g_v.sel = r < 0 ? 0 : r;
+            g_v.ncat = 1; g_v.audible = 1; g_v.vol = 35; g_v.elapsed = 61; g_v.dur = 298; g_v.total = list_rows(); g_v.cur = -1;
+            g_v.nnames = list_rows(); g_v.sel = r < 0 ? 0 : r;
             snprintf(g_v.nttl, sizeof g_v.nttl, "%s", r == -1 ? long_title : r == -2 ? "" : "First Light");
             snprintf(g_v.now, sizeof g_v.now, "%s", long_title);   /* -2: a title on two lines whose second line moves */
             snprintf(g_v.nart, sizeof g_v.nart, "Demo Artist");
-            for (int i = 0; i < LY->rows; i++) {
+            for (int i = 0; i < list_rows(); i++) {
                 snprintf(g_v.names[i], 256, "%s", i == r && lines & 1 ? long_title : "Demo Artist");
                 snprintf(g_v.sub[i], 96, "%s", i == r && lines & 2 ? long_title : "Night Bus");
                 snprintf(g_v.pkey[i], 256, "sample-cover");
@@ -1281,7 +1655,7 @@ static int marquee_ok(const char *covers) {
         }
         /* nothing cut: nothing moves */
         memset(&g_mq, 0, sizeof g_mq);
-        for (int i = 0; i < LY->rows; i++) { snprintf(g_v.names[i], 256, "Night Bus"); snprintf(g_v.sub[i], 96, "Demo Artist"); }
+        for (int i = 0; i < list_rows(); i++) { snprintf(g_v.names[i], 256, "Night Bus"); snprintf(g_v.sub[i], 96, "Demo Artist"); }
         snprintf(g_v.nttl, sizeof g_v.nttl, "First Light");
         draw(); draw();
         for (uint64_t now = 0; now < 20000; now += 100) if (mq_tick(now)) { puts("marquee: a text that fits moves"); bad = 1; break; }
@@ -1294,13 +1668,25 @@ static int marquee_ok(const char *covers) {
 }
 /* Every language, both views, every tab, panel and state and both cards: no fixed text of the menu is shortened,
    none overlaps its neighbour (g_ui_cut), and the messages the menu writes fit their line. */
-static int ui_ok(void) {
+/* A page of add_view.h as it looks in use. */
+static void add_sample(int page) {
+    static char *const what[][2] = { { "Mira Sol", "dlna" }, { "Night Bus Sessions", "smb" }, { "Kreis Nord", "web" }, { "http://192.0.2.20:8096", "http://192.0.2.20:8096" }, { "Lowend", "jellyfin" } };
+    memset(&g_add, 0, sizeof g_add);
+    g_add.page = page;
+    if (page == AP_NONE || page == AP_MENU || page == AP_STATION || page == AP_JLOGIN || page == AP_SHOST || page == AP_WEBDIR || page == AP_JCODE) g_add.nrow = 0;
+    else { g_add.nrow = 5; g_add.rows_of = page; for (int i = 0; i < 5; i++) { g_add.row[i].name = what[i][0]; g_add.row[i].id = what[i][1]; } }
+    snprintf(g_add.f[AF_JHOST], 500, "http://192.0.2.20:8096"); snprintf(g_add.f[AF_HOST], 500, "NAS"); snprintf(g_add.f[AF_NAME], 500, "Harbour FM"); snprintf(g_add.f[AF_PASS], 500, "geheim");
+    snprintf(g_add.share, sizeof g_add.share, "Music"); snprintf(g_add.server, sizeof g_add.server, "NAS"); snprintf(g_add.code, sizeof g_add.code, "482913");
+    g_add.files = 12; g_add.sel = page == AP_SHOST ? 2 : page == AP_SC ? 1 : 0; g_add.sure = page == AP_SC ? 2 : 0;
+    if (page == AP_SOURCES) add_count(g_add.msg, sizeof g_add.msg, A_SCANNED, 1234);
+}
+static int ui_ok_dev(void) {
     view keep = g_v;
     int keep_large = g_large, keep_small = g_card_small, keep_lang = g_lang, keep_set = g_lang_set, bad = 0;
     for (int lang = 0; lang < LANGS; lang++) {
         g_lang = lang;
         for (int v = 0; v < 2; v++)
-            for (int s = 0; s < 16; s++) {
+            for (int s = 0; s < 22 + AP_PAGES; s++) {
                 g_large = !v;
                 memset(&g_v, 0, sizeof g_v);
                 snprintf(g_v.cats[0], 48, "SoundCloud"); snprintf(g_v.cats[1], 48, "Harbour FM");
@@ -1309,6 +1695,8 @@ static int ui_ok(void) {
                 for (int i = 0; i < 4; i++) { snprintf(g_v.names[i], 256, "Night Bus"); snprintf(g_v.sub[i], 96, "Mira Sol"); g_v.fav[i] = i % 2; }
                 snprintf(g_v.now, sizeof g_v.now, "Mira Sol - Night Bus");
                 g_lang_set = s == 12 ? L_UK : -1;
+                add_sample(s < 22 ? 0 : s - 22);
+                if (s == 22) { g_v.find = 1; g_add.edit = AF_PASS + 1; g_add.set = 2; snprintf(g_v.ftext, sizeof g_v.ftext, "geheim"); }
                 switch (s) {
                 case 0: g_v.nsrc = 3; break;
                 case 1: g_v.tab = 1; break;
@@ -1324,7 +1712,15 @@ static int ui_ok(void) {
                 case 11: g_v.audible = 0; g_v.now[0] = 0; g_v.nnames = 0; g_v.total = 0; g_v.tab = 1; g_v.volfoot = 0; break;
                 case 13: g_v.tab = 2; g_v.bstate = 0; g_v.bview = 1; g_v.nnames = 0; break;
                 case 14: g_v.tab = TAB_FAV; g_v.cur = g_v.sel; break;   /* the favourites, cross pauses the one that plays */
-                case 15: g_v.tab = TAB_FAV; g_v.nnames = 0; g_v.total = 0; break;
+                case 15: g_v.tab = TAB_FAV; g_v.nnames = 0; g_v.total = 0; snprintf(g_v.addr, sizeof g_v.addr, "http://192.168.100.100:9180"); break;
+                case 16: g_v.tab = TAB_FIND; find_heads(0); g_v.sel = 0; g_v.fresh = 1; g_v.total = FIND_HEAD; break;
+                case 17: g_v.tab = TAB_FIND; g_v.xview = X_FOUND; break;
+                case 18: g_v.tab = TAB_FIND; g_v.xview = 1; g_v.nnames = g_v.total = 0; break;
+                case 19: g_v.find = 1; snprintf(g_v.ftext, sizeof g_v.ftext, "a search that is a good deal longer than its field is wide"); break;
+#ifdef _WIN32
+                case 21: g_v.opt = g_v.keys = g_v.kwait = 1; g_v.ksel = 3; tr_fmt(g_v.knote, sizeof g_v.knote, T(T_KEY_USED), T(T_KEY_SOURCE)); break;
+#endif
+                case 20: g_v.opt = 1; g_v.osel = OPT_ROWS - 1; g_v.o_fade = 12; g_v.o_bass = g_v.o_speed = g_v.o_rev = 100; break;
                 }
                 g_ui_cut = 0;
                 draw();
@@ -1337,19 +1733,34 @@ static int ui_ok(void) {
             draw_toast("First Light", "Demo Artist", "SoundCloud", ".", "none", 95, 262);
             if (g_ui_cut) { printf("layout: %s, %s card: the label does not fit\n", LANG_CODE[lang], sm ? "small" : "large"); bad = 1; }
         }
+        for (int v = 0; v < 2; v++)                         /* what the pages that add content say: on two lines at most */
+            for (int i = A_SEARCHING; i < A_TEXTS; i++) {
+                if (i == A_RESCAN || i == A_RESCAN_SUB) continue;
+                g_large = !v; g_ui_cut = 0;
+                add_message(AT(i), 0, INK);
+                if (g_ui_cut) { printf("layout: %s: \"%s\" is too long\n", LANG_CODE[lang], AT(i)); bad = 1; }
+            }
         /* the messages the menu writes itself: whole in the classic view's line (236 px, 12 px at least) and the large
-           view's key line (HINT_TS - 6 at least) */
+           view's key line (HINT_TS - 5 at least) */
         static const int msg[] = { T_PRESS_AGAIN, T_FULL, T_NOT_WRITTEN, T_FAV_FULL };
         for (size_t i = 0; i < sizeof msg / sizeof *msg; i++) {
             const char *m = tr_in(lang, msg[i]);
-            if (text_width(m, 12) > 236 || text_width(m, HINT_TS - 6) > W - 28 - 26 - 18 - text_width("15 / 15", HINT_TS))
+            if (text_width(m, 12) > 236 || text_width(m, HINT_TS - 5) > W - 52)
                 { printf("layout: %s: \"%s\" does not fit its line\n", LANG_CODE[lang], m); bad = 1; }
         }
     }
+    add_sample(0);
     g_v = keep; g_large = keep_large; g_card_small = keep_small; g_lang = keep_lang; g_lang_set = keep_set;
     g_ui_cut = 0;
     printf("layout: %d languages checked\n", LANGS);
     return !bad;
+}
+static int ui_ok(void) {                                    /* with the names of the PS5's, an Xbox controller's and the keyboard's keys */
+    int keep = g_dev, ok = 1;
+    const char *only = getenv("CHECK_DEV");                  /* one of them, to check all three at the same time */
+    for (g_dev = DEV_PS; g_dev <= DEV_KEYS; g_dev++) if (!only || atoi(only) == g_dev) ok &= ui_ok_dev();
+    g_dev = keep;
+    return ok;
 }
 
 static int toast_preview(const char *covers, const char *out) {
@@ -1448,7 +1859,7 @@ static void demo_rows(int n, const char *const *names, const char *const *subs, 
 static int demo_shot(const char *out, const char *name) {
     static view keep;
     char file[80];
-    int f = g_v.opt || g_v.web ? 0 : g_v.sel - g_v.sel % LY->rows;
+    int f = g_v.opt || g_v.web ? 0 : g_v.sel - g_v.sel % list_rows();
     keep = g_v;
     if (f > 0 && f < g_v.nnames) {
         for (int i = 0; i + f < g_v.nnames; i++) {
@@ -1462,7 +1873,7 @@ static int demo_shot(const char *out, const char *name) {
     draw();
     int ok = g_now_pic.ok;                                  /* every picture there */
     if (!ok) printf("demo: %s: no picture for what plays, %s\n", name, g_v.now);
-    for (int i = 0; !g_v.opt && !g_v.web && i < g_v.nnames && i < LY->rows; i++)
+    for (int i = 0; !g_v.opt && !g_v.web && i < g_v.nnames && i < list_rows(); i++)
         if (!g_row_pic[i].ok) { printf("demo: %s: no picture for %s\n", name, g_row_pic[i].name); ok = 0; }
     g_v = keep;
     snprintf(file, sizeof file, "%s%s", name, g_large ? "" : "-classic");
@@ -1564,7 +1975,7 @@ static int demo_preview(const char *pics, const char *out) {
         for (int i = 0; i < 3; i++) g_v.idx[i] = 6 + i;
         ok &= demo_shot(out, "menu-music-album");
         g_v.mgroup[0] = 0; g_v.mview = 0;
-        g_v.opt = 1; g_v.osel = 4; g_v.o_vol = 35; g_v.o_fvol = 40; g_v.o_foot = 1; g_v.o_notify = 1; g_v.o_shuffle = 1;
+        g_v.opt = 1; g_v.osel = 4; g_v.o_speed = 100; g_v.o_fade = 4; g_v.o_vol = 35; g_v.o_fvol = 40; g_v.o_foot = 1; g_v.o_notify = 1; g_v.o_shuffle = 1;
         ok &= demo_shot(out, "menu-settings");
         g_v.opt = 0; g_v.web = 1;
         ok &= demo_shot(out, "menu-phone");
@@ -1613,8 +2024,8 @@ static int shots_preview(const char *pics, const char *out) {
         snprintf(g_v.now, sizeof g_v.now, "%s", sc[0][0]);
         snprintf(g_v.nart, sizeof g_v.nart, "%s", sc[0][1]); snprintf(g_v.nttl, sizeof g_v.nttl, "%s", sc[0][2]);
         g_v.nsrc = 3; g_v.scsrc = 1; snprintf(g_v.scname, sizeof g_v.scname, "Late Night Mixes");
-        g_v.nnames = LY->rows; g_v.total = 42; g_v.cur = 0; g_v.sel = 1;
-        for (int i = 0; i < LY->rows; i++) {                /* as the menu shows SoundCloud: the artist above, the title below */
+        g_v.nnames = list_rows(); g_v.total = 42; g_v.cur = 0; g_v.sel = 1;
+        for (int i = 0; i < list_rows(); i++) {                /* as the menu shows SoundCloud: the artist above, the title below */
             snprintf(g_v.names[i], 256, "%s", sc[i][1]); snprintf(g_v.sub[i], 96, "%s", sc[i][2]); snprintf(g_v.pkey[i], 256, "sample-cover");
             g_v.fav[i] = i == 1 || i == 2 || i == 5;
         }
@@ -1664,7 +2075,7 @@ static int shots_preview(const char *pics, const char *out) {
             ok &= png_write(p, W, H, 1);
             g_v = keep;
         }
-        g_v.opt = 1; g_v.osel = 6; g_v.o_vol = 35; g_v.o_fvol = 40; g_v.o_foot = 1; g_v.o_notify = 1; g_v.o_shuffle = 1;
+        g_v.opt = 1; g_v.osel = 6; g_v.o_speed = 100; g_v.o_fade = 4; g_v.o_vol = 35; g_v.o_fvol = 40; g_v.o_foot = 1; g_v.o_notify = 1; g_v.o_shuffle = 1;
         draw();
         snprintf(p, sizeof p, "%s/settings%s.png", out, suffix);
         ok &= png_write(p, W, H, 1);
@@ -1693,12 +2104,14 @@ int main(int argc, char **argv) {
         g_lang_set = lang_conf(c);
         g_lang = lang_pick(c, -1);
     }
+    if (getenv("MENU_DEV")) g_dev = atoi(getenv("MENU_DEV"));   /* 1: an Xbox controller's names, 2: the keyboard's */
     if (!strcmp(argv[1], "demo")) return argc < 4 ? 2 : demo_preview(argv[2], argv[3]);
     if (!strcmp(argv[1], "toast")) return argc < 4 ? 2 : toast_preview(argv[2], argv[3]);
     if (!strcmp(argv[1], "music")) return argc < 4 ? 2 : music_preview(argv[2], argv[3]);
     if (!strcmp(argv[1], "shots")) return argc < 4 ? 2 : shots_preview(argv[2], argv[3]);
     if (!conf_large("") || !conf_large("\x01\xff") || !conf_large("large=1\r\n") || conf_large("large=0\n") || conf_large("x=1\nlarge=0") ||
-        conf_card_small("") || conf_card_small("large=0\ncard=large\n") || !conf_card_small("large=1\ncard=small\r\n") || conf_large("card=small\nlarge=0"))
+        conf_card_small("") || conf_card_small("large=0\ncard=large\n") || !conf_card_small("large=1\ncard=small\r\n") || conf_large("card=small\nlarge=0") ||
+        conf_ember("") || conf_ember("large=1\nstyle=vice\n") || !conf_ember("large=1\nstyle=ember\r\n"))
         return 6;                                           /* the settings file's reading */
     {   /* the player's answers to an add, in German */
         char m[100];
@@ -1712,8 +2125,8 @@ int main(int argc, char **argv) {
         if (!ok) return 6;
     }
     if (!cats_ok()) return 10;                              /* a long station list arrives in parts */
-    if (!marquee_ok(argv[1])) return 7;                     /* a moving title sends few tiles */
-    if (!ui_ok()) return 8;                                 /* every language fits */
+    if (!getenv("QUICK") && !marquee_ok(argv[1])) return 7;                     /* a moving title sends few tiles */
+    if (!getenv("QUICK") && !ui_ok()) return 8;   /* QUICK: only the picture */                                 /* every language fits */
     if (g_lang == L_EN) {                                   /* the moving title and the card's bar in the longest language too */
         g_lang = L_DE;
         int ok = marquee_ok(argv[1]) && tick_ok(argv[1]);
@@ -1721,7 +2134,9 @@ int main(int argc, char **argv) {
         if (!ok) return 9;
     }
     g_large = !getenv("CLASSIC");                           /* CLASSIC=1: the classic view */
+    g_ember = !!getenv("EMBER");                            /* EMBER=1: the other style */
     snprintf(g_covers, sizeof g_covers, "%s", argv[1]);
+    snprintf(g_waves, sizeof g_waves, "%s", argv[1]);
     snprintf(g_v.now, sizeof g_v.now, "Demo Artist - First Light");
     g_v.vol = 35; g_v.elapsed = 1375; g_v.dur = 4980; g_v.audible = 1;
     const char *cats[] = { "SoundCloud", "Kanal Nordwelle", "Moonwave Avenue", "Lowend Drive DnB" };
@@ -1745,7 +2160,24 @@ int main(int argc, char **argv) {
     }
     snprintf(g_v.addr, sizeof g_v.addr, "http://192.0.2.10:9180");
     g_v.web = argc > 5;                                     /* any sixth argument: the address panel */
-    if (getenv("OPT")) { g_v.opt = 1; g_v.osel = 1; g_v.o_vol = 70; g_v.o_fvol = 25; g_v.o_foot = 1; g_v.o_shuffle = 1; }   /* OPT=1: the settings panel */
+    if (getenv("KEYS")) { g_v.keys = 1; g_v.ksel = 2; g_v.kwait = 1; snprintf(g_v.knote, sizeof g_v.knote, "%s", "Schon belegt: Quelle, Einstellungen"); }   /* with OPT=1 */
+    if (getenv("PHONE")) g_as_phone = 1;
+    if (getenv("TAB")) { g_v.tab = atoi(getenv("TAB")); g_v.sel = 0; g_v.mview = g_v.tab == 3 ? 2 : 0; g_v.nsrc = 3; g_add.top = !!getenv("TOP"); }
+    if (getenv("FRESH")) { g_v.ncat = 1; g_v.nnames = g_v.total = 0; g_v.tab = atoi(getenv("FRESH")); if (g_v.tab == TAB_FIND) { g_v.fresh = 1; g_v.xn = 0; g_v.sel = 0; g_v.total = FIND_HEAD; find_heads(0); } }   /* nothing added yet: the tab */
+    if (getenv("ADD")) { add_sample(atoi(getenv("ADD"))); if (!g_add.page) { g_v.find = 1; g_v.fkey = 12; g_add.edit = AF_PASS + 1; snprintf(g_v.ftext, sizeof g_v.ftext, "geheim"); } }   /* a page of add_view.h, 0: the letters */
+    if (getenv("HOVER")) g_hover = 3000;
+    if (getenv("FIND")) {                                    /* FIND=1: the letters, 2: the search with what it found */
+        static const char *const fn[4][2] = { { "Demo Artist", "First Light" }, { "KORVEN", "DuskRoom [30.11.2025]" }, { "Kreis Nord", "NEST Lindau" }, { "Mira Sol", "Night Bus" } };
+        g_v.tab = TAB_FIND; g_v.xn = 38; g_v.xq = 2; g_v.sel = 0; g_v.cur = -1; g_v.total = 38; g_v.xview = atoi(getenv("FIND")) == 2 ? X_FOUND : 0;   /* 3: its first page */
+        snprintf(g_v.query, sizeof g_v.query, "demo artist"); snprintf(g_v.ftext, sizeof g_v.ftext, "demo artist"); g_v.fkey = 14;
+        g_v.find = atoi(getenv("FIND")) == 1;
+        if (g_v.xview) g_v.nnames = 0; else { find_heads(0); g_v.total = FIND_HEAD; g_v.sel = 1; }
+        for (int i = 0; i < 4 && g_v.xview; i++) {
+            int n = g_v.nnames++;
+            snprintf(g_v.names[n], 256, "%s", fn[i][0]); snprintf(g_v.sub[n], 96, "%s", fn[i][1]); snprintf(g_v.pkey[n], 256, "Demo Artist - First Light");
+        }
+    }
+    if (getenv("OPT")) { g_v.opt = 1; g_v.osel = 9; g_v.o_bass = 40; g_v.o_speed = 100; g_v.o_rev = 20; g_v.o_fade = 4; g_v.o_vol = 130; g_v.o_fvol = 25; g_v.o_foot = 1; g_v.o_shuffle = 1; }   /* OPT=1: the settings panel */
     if (argc > 6) {                                         /* a seventh argument: Browse, its stations; an eighth: its genres */
         const char *nm[] = { "Subway Bass", "Breakline FM", "Junglecart.example" }, *sub[] = { "drum and bass - US - 192 kbit/s", "drum and bass - GB - 128 kbit/s", "jungle - DE - 256 kbit/s" };
         g_v.tab = 2; g_v.bview = argc < 8; g_v.cur = -1; g_v.sel = 1; g_v.bstate = 1; g_v.web = 0;
@@ -1785,13 +2217,17 @@ int main(int argc, char **argv) {
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <stdarg.h>
-#include <sys/mman.h>
-#include <sys/param.h>
 #include <sys/socket.h>
-#include <sys/sysctl.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#ifdef _WIN32
+#define fsync(fd) _commit(fd)
+#else
+#include <sys/mman.h>
+#include <sys/param.h>
+#include <sys/sysctl.h>
 #include <sys/user.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 #include "../player/klock.h"
@@ -1841,6 +2277,9 @@ static void say(const char *fmt, ...) {
     fsync(fileno(g_log));
 }
 
+#ifdef _WIN32
+#include "../pc/menu_glue.h"
+#else
 static pid_t game_pid(void) {
     int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_PROC };
     size_t size = 0;
@@ -1874,6 +2313,7 @@ static int wr_prot(uint64_t a, const void *i, size_t n) {
     }
     return wr(a, i, n);
 }
+#endif
 static uint64_t now_ms(void) { struct timeval tv; gettimeofday(&tv, NULL); return (uint64_t)tv.tv_sec * 1000 + (uint64_t)tv.tv_usec / 1000; }
 
 static int player(const char *cmd, char *reply, size_t cap) {
@@ -1959,14 +2399,15 @@ static int poll_now(int stop) {
     enum { BUSY_MS = 20000 };                   /* the player may be busy this long, reading a slow share or folder */
     static uint64_t heard_at;
     static int last_cur;
-    char r[4200];
-    int cur = 0;
+    char r[4200], *x[3];
+    int cur = 0, up = 0;
     if (player("status", r, sizeof r) > 0) {
         char st[16] = ""; int vol = 0, off = 0, total = 0;
         heard_at = now_ms();
         if (sscanf(r, "%15s %d/%d vol %d %n", st, &cur, &total, &vol, &off) >= 4 && off > 0) {
             snprintf(g_v.now, sizeof g_v.now, "%s", r + off);
             g_v.vol = vol; g_v.paused = !strcmp(st, "paused");
+            up = 1;
         } else cur = 0;
     } else if (heard_at && now_ms() - heard_at < BUSY_MS) {
         return last_cur;                        /* busy, not gone: the view keeps what it said last */
@@ -1993,6 +2434,14 @@ static int poll_now(int stop) {
             snprintf(g_v.nkey, sizeof g_v.nkey, "%s", g_v.now);
         }
     }
+    g_v.ext = up && cur <= 0 && g_v.now[0] && player("xnow", r, sizeof r) > 0 && r[0] == '1' && tabs(r + 2, x, 3) == 3;
+    if (g_v.ext) {                                          /* found on SoundCloud: in no folder, shown as that one's */
+        int both = x[1][0] && x[2][0];
+        g_v.cat = 0;
+        snprintf(g_v.nttl, sizeof g_v.nttl, "%s", both ? x[1] : x[2][0] ? x[2] : x[0]);
+        snprintf(g_v.nart, sizeof g_v.nart, "%s", both ? x[2] : "");
+        snprintf(g_v.nkey, sizeof g_v.nkey, "%s", g_v.now);
+    }
     return last_cur = cur;
 }
 
@@ -2003,27 +2452,46 @@ static void opt_load(void) {
     if (player("opts", r, sizeof r) > 0) sscanf(r, "%7s %d %d %d", foot, &g_v.o_notify, &g_v.o_fvol, &g_v.o_shuffle);
     g_v.o_foot = !strcmp(foot, "pause");
     if (player("status", r, sizeof r) > 0 && (v = strstr(r, " vol "))) g_v.o_vol = atoi(v + 5);
+    if (player("xopts", r, sizeof r) > 0) sscanf(r, "%d %d %d %d %d %d", &g_v.o_rep, &g_v.o_sim, &g_v.o_bass, &g_v.o_speed, &g_v.o_rev, &g_v.o_fade);
 }
 /* The marked setting one step on: d -1 less, 1 more, 2 the cross (a switch flips, a volume goes up). */
 static void opt_change(int d) {
     char c[40];
     int step = d < 0 ? -5 : 5, *vol = g_v.osel ? &g_v.o_fvol : &g_v.o_vol;
     if (g_v.osel < 2) {
-        *vol = *vol + step < 0 ? 0 : *vol + step > 100 ? 100 : *vol + step;
+        *vol = *vol + step < 0 ? 0 : *vol + step > VOL_TOP ? VOL_TOP : *vol + step;
         snprintf(c, sizeof c, g_v.osel ? "fvol %d" : "vol %d", *vol);
-    } else if (g_v.osel == 2) snprintf(c, sizeof c, "foot %s", (g_v.o_foot = !g_v.o_foot) ? "pause" : "play");
-    else if (g_v.osel == 3) snprintf(c, sizeof c, "notify %s", (g_v.o_notify = !g_v.o_notify) ? "on" : "off");
-    else if (g_v.osel == 4) snprintf(c, sizeof c, "shuffle %s", (g_v.o_shuffle = !g_v.o_shuffle) ? "on" : "off");
-    else {                                                  /* the menu's own: the view, the card's size, the language */
-        if (g_v.osel == 5) g_large = !g_large;
-        else if (g_v.osel == 6) g_card_small = !g_card_small;
+    } else if (g_v.osel == O_FOOT) snprintf(c, sizeof c, "foot %s", (g_v.o_foot = !g_v.o_foot) ? "pause" : "play");
+    else if (g_v.osel == O_MSG) snprintf(c, sizeof c, "notify %s", (g_v.o_notify = !g_v.o_notify) ? "on" : "off");
+    else if (g_v.osel == O_SHUF) snprintf(c, sizeof c, "shuffle %s", (g_v.o_shuffle = !g_v.o_shuffle) ? "on" : "off");
+    else if (g_v.osel == O_REP) snprintf(c, sizeof c, "repeat %s", (g_v.o_rep = !g_v.o_rep) ? "on" : "off");
+    else if (g_v.osel == O_SIM) snprintf(c, sizeof c, "radio %s", (g_v.o_sim = !g_v.o_sim) ? "on" : "off");
+    else if (g_v.osel >= O_BASS && g_v.osel <= O_FADE) {    /* cross: up in larger steps, then from the start again */
+        static const struct { const char *name; int lo, hi, step; } F[4] = { { "bass", 0, 100, 10 }, { "speed", 50, 150, 5 }, { "reverb", 0, 100, 10 }, { "fade", 0, 12, 1 } };
+        int k = g_v.osel - O_BASS, *at[4] = { &g_v.o_bass, &g_v.o_speed, &g_v.o_rev, &g_v.o_fade };
+        int to = *at[k] + (d < 0 ? -1 : d == 2 ? 2 : 1) * F[k].step;
+        *at[k] = to > F[k].hi ? d == 2 && *at[k] >= F[k].hi ? F[k].lo : F[k].hi : to < F[k].lo ? F[k].lo : to;
+        snprintf(c, sizeof c, "fx %s %d", F[k].name, *at[k]);
+    }
+    else {                                                  /* the menu's own: the view, the card's size, the language, the style */
+        if (g_v.osel == O_LARGE) g_large = !g_large;
+        else if (g_v.osel == O_CARD) g_card_small = !g_card_small;
+        else if (g_v.osel == O_STYLE) g_ember = !g_ember;
+        else if (g_v.osel == O_WEB) { if (d > 0) { g_v.opt = 0; web_open(); } return; }
+#ifdef _WIN32
+        else if (g_v.osel == O_PHONE) g_phone_look = !g_phone_look;
+        else if (g_v.osel == O_KEYS) { if (d > 0) { g_v.keys = 1; g_v.ksel = 0; g_v.knote[0] = 0; } return; }
+#endif
         else {                                              /* Auto, then each language; left goes back */
             g_lang_set = (g_lang_set + 1 + (d < 0 ? LANGS : 1)) % (LANGS + 1) - 1;
             g_lang = g_lang_set >= 0 ? g_lang_set : lang_pick("", g_sys_lang);
         }
         FILE *f = fopen(MENU_CONF, "w");
-        int saved = f && fprintf(f, "large=%d\ncard=%s\nlang=%s\n", g_large, g_card_small ? "small" : "large",
-                                 g_lang_set >= 0 ? LANG_CODE[g_lang_set] : "auto") > 0;
+        int saved = f && fprintf(f, "large=%d\ncard=%s\nlang=%s\nstyle=%s\n", g_large, g_card_small ? "small" : "large",
+                                 g_lang_set >= 0 ? LANG_CODE[g_lang_set] : "auto", g_ember ? "ember" : "vice") > 0;
+#ifdef _WIN32
+        if (f) saved &= fprintf(f, "phone=%s\n", g_phone_look ? "on" : "off") > 0;
+#endif
         if (f && fclose(f)) saved = 0;
         say("large view %s, card %s, language %s (%s)%s", g_large ? "on" : "off", g_card_small ? "small" : "large",
             g_lang_set >= 0 ? LANG_CODE[g_lang_set] : "auto", LANG_CODE[g_lang], saved ? "" : " (not saved)");
@@ -2031,23 +2499,111 @@ static void opt_change(int d) {
     }
     player(c, NULL, 0);
 }
+#if defined(_WIN32) && !defined(HOST)
+/* The page of keys: cross waits for the new one, which the keyboard hands over instead of pressing it. */
+static void keys_step(uint32_t edge, int *dirty) {
+    uint32_t vk = g_v.kwait ? ingame_captured() : 0;
+    if (g_v.kwait) {
+        if (edge & B_CIRCLE || vk == 27) { g_v.kwait = 0; *dirty = 1; ingame_capture(0); }
+        else if (vk) {
+            int no = ingame_key_set(g_v.ksel, vk);
+            g_v.kwait = 0; *dirty = 1;
+            g_v.knote[0] = 0;
+            if (no >= 2) tr_fmt(g_v.knote, sizeof g_v.knote, T(T_KEY_USED), T(T_KEY_MENU + no - 2));
+            else if (no) snprintf(g_v.knote, sizeof g_v.knote, "%s", T(no < 0 ? T_NOT_WRITTEN : T_KEY_BAD));
+            say("key %d: %u%s", g_v.ksel, vk, no ? " (not taken)" : "");
+        }
+        return;
+    }
+    if (edge) { *dirty = 1; if (edge & (B_CROSS | B_UP | B_DOWN)) g_v.knote[0] = 0; }
+    if (edge & (B_CIRCLE | B_OPTIONS)) g_v.keys = 0;
+    if (edge & B_DOWN) g_v.ksel = (g_v.ksel + 1) % KEY_ROWS;
+    if (edge & B_UP) g_v.ksel = (g_v.ksel + KEY_ROWS - 1) % KEY_ROWS;
+    if (!(edge & B_CROSS)) return;
+    if (g_v.ksel == KEY_COUNT) ingame_keys_reset();
+    else { g_v.kwait = 1; ingame_capture(1); }
+}
+#endif
+/* The marked title behind the one that plays. */
+static void queue_marked(void) {
+    char c[60], r[16] = "";
+    int at = g_v.sel - g_v.first, f = -1, n = -1;
+    if (g_v.tab == TAB_FIND) snprintf(c, sizeof c, "xadd %s %d", XLIST[g_v.xview], g_v.sel);
+    else {
+        if (g_v.tab == TAB_FAV) { f = g_v.qf[at]; n = g_v.qn[at]; } else { f = g_v.tab == 3 ? g_v.mus : 0; n = g_v.idx[at]; }
+        snprintf(c, sizeof c, "xadd %d %d", f, n);
+    }
+    if (player(c, r, sizeof r) > 0 && atoi(r) > 0) tr_fmt(g_v.bmsg, sizeof g_v.bmsg, T(T_QUEUED), g_v.names[at]);
+}
+#include "add_net.h"
+static int find_done;                                       /* the letters went away with this press: it does nothing else */
+/* The letters: the pad's buttons, on the PC also what the keyboard types. Returns 1 when something changed. */
+static int find_keys(uint32_t edge) {
+    size_t n = strlen(g_v.ftext);
+    int go = 0, was = g_v.fkey, press = edge & B_CROSS ? g_v.fkey : -1, changed = 0, wide = F_CELLS - F_SPACE;
+    const char *keys = FIND_SET[g_add.edit ? g_add.set : 0];
+    char add[500] = "";
+    if (edge & B_LEFT) g_v.fkey = was < F_SPACE ? was - was % 10 + (was + 9) % 10 : F_SPACE + (was - F_SPACE + wide - 1) % wide;
+    if (edge & B_RIGHT) g_v.fkey = was < F_SPACE ? was - was % 10 + (was + 1) % 10 : F_SPACE + (was - F_SPACE + 1) % wide;
+    if (edge & B_DOWN) g_v.fkey = was >= F_SPACE ? (was - F_SPACE) * 10 / wide : was >= 30 ? F_SPACE + was % 10 * wide / 10 : was + 10;
+    if (edge & B_UP) g_v.fkey = was >= F_SPACE ? 30 + (was - F_SPACE) * 10 / wide : was < 10 ? F_SPACE + was * wide / 10 : was - 10;
+    if (g_add.edit && (edge & (B_L1 | B_R1))) g_add.set = (g_add.set + (edge & B_R1 ? 1 : 2)) % 3;
+    if (edge & B_SQUARE) press = F_BACK;
+    if (edge & B_TRIANGLE) press = F_SPACE;
+    if (press >= 0 && press < F_SPACE) snprintf(add, sizeof add, "%c", keys[press]);
+    if (press == F_SPACE) snprintf(add, sizeof add, " ");
+    if (press == F_GO || (edge & B_OPTIONS)) go = 1;
+    if (edge & B_CIRCLE) go = -1;
+#ifdef _WIN32
+    char typed[8];
+    if (press == F_PASTE) ingame_clipboard(add, sizeof add);
+    for (int k; !go && (k = ingame_typed(typed)) != 0;) {
+        changed = 1;
+        if (k == '\r') go = 1;
+        else if (k == 27) go = -1;
+        else if (k == '\b') { n = strlen(add); if (n) { do n--; while (n && (add[n] & 0xC0) == 0x80); add[n] = 0; } else { press = F_BACK; break; } }
+        else if (k == 22) ingame_clipboard(add, sizeof add);
+        else if (strlen(add) + 5 < sizeof add) strcat(add, typed);
+    }
+    n = strlen(g_v.ftext);
+#endif
+    if (press == F_BACK && n) { do n--; while (n && (g_v.ftext[n] & 0xC0) == 0x80); g_v.ftext[n] = 0; }
+    if (n + strlen(add) < sizeof g_v.ftext) strcat(g_v.ftext, add);
+    if (go && g_add.edit) add_typed(go > 0);
+    else if (go > 0 && g_v.ftext[strspn(g_v.ftext, " ")]) {
+        char c[220];
+        snprintf(g_v.query, sizeof g_v.query, "%s", g_v.ftext);
+        snprintf(c, sizeof c, "sfind %s", g_v.query);
+        player(c, NULL, 0);
+        g_v.sel = 0; g_v.xn = g_v.nnames = g_v.total = 0; g_v.xstate = 1; g_v.xview = X_FOUND; g_v.xsel = 1;   /* straight to what it finds */
+    }
+    if (go) { g_v.find = 0; find_done = 1; }
+    return edge || changed;
+}
+/* No station, no track, no music file: somebody who has just installed it. */
+static int nothing_yet(void) {
+    static char r[4200];
+    int n = 0;
+    return g_v.ncat == 1 && player("list 0 0", r, sizeof r) > 0 && !atoi(r) && player("music", r, sizeof r) > 0 && sscanf(r, "%*d %d", &n) == 1 && !n;
+}
 static int refresh(int force_list) {
     static view old;
     char r[4200];
     poll_now(0);
+    if (g_add.page) return 1;                               /* no list to be seen: a busy player must not slow these pages down */
     if (player("volstep 0", r, sizeof r) > 0) sscanf(r, "%d %d", &g_v.volfoot, &g_v.vol);
     (void)force_list;
-    int first = g_v.sel - g_v.sel % LY->rows;
+    int first = g_v.sel - g_v.sel % list_rows();
     if (g_v.tab == 2 && !g_v.bview) {                       /* Browse: "Most popular" and the genres */
         g_v.total = 18; g_v.cur = -1;                       /* the country, "Most popular", sixteen genres */
         if (g_v.sel >= g_v.total) g_v.sel = g_v.total - 1;
-        g_v.first = first = g_v.sel - g_v.sel % LY->rows;
+        g_v.first = first = g_v.sel - g_v.sel % list_rows();
         g_v.nnames = 0;
         if (player("counts", r, sizeof r) > 0) {            /* stations per genre, in the whole directory */
             char *p = r;
             for (int i = 0; i < 17; i++) g_v.counts[i] = (int)strtol(p, &p, 10);
         }
-        for (int k = first; k < g_v.total && g_v.nnames < LY->rows; k++, g_v.nnames++) {
+        for (int k = first; k < g_v.total && g_v.nnames < list_rows(); k++, g_v.nnames++) {
             int n = g_v.nnames, count = k ? g_v.counts[k - 1] : 0;
             g_v.sub[n][0] = g_v.rgenre[n][0] = g_v.rkey[n][0] = 0;
             if (!k) {
@@ -2065,7 +2621,7 @@ static int refresh(int force_list) {
             char *nl = strchr(r, '\n');
             sscanf(r, "%d %d", &state, &off);
             if (off != g_v.boff) state = 0;                 /* still the answer for another page */
-            for (char *line = nl ? nl + 1 : NULL; state == 1 && line && *line && g_v.nnames < LY->rows; line = nl ? nl + 1 : NULL, g_v.nnames++) {
+            for (char *line = nl ? nl + 1 : NULL; state == 1 && line && *line && g_v.nnames < list_rows(); line = nl ? nl + 1 : NULL, g_v.nnames++) {
                 nl = strchr(line, '\n');
                 if (nl) *nl = 0;
                 char *genre = strchr(line, '|'), *cc = genre ? strchr(genre + 1, '|') : NULL, *kbit = cc ? strchr(cc + 1, '|') : NULL;
@@ -2098,9 +2654,9 @@ static int refresh(int force_list) {
         g_v.total = g_v.ncat > 1 ? g_v.ncat - 1 : 0;
         g_v.cur = g_v.cat - 1;
         if (g_v.sel >= g_v.total) g_v.sel = g_v.total ? g_v.total - 1 : 0;
-        g_v.first = first = g_v.sel - g_v.sel % LY->rows;
+        g_v.first = first = g_v.sel - g_v.sel % list_rows();
         g_v.nnames = 0;
-        for (int k = first; k < g_v.total && g_v.nnames < LY->rows; k++, g_v.nnames++) {
+        for (int k = first; k < g_v.total && g_v.nnames < list_rows(); k++, g_v.nnames++) {
             snprintf(g_v.names[g_v.nnames], 256, "%s", g_v.cats[k + 1]);
             snprintf(g_v.sub[g_v.nnames], 48, "%s", genre[k]);
             g_v.fav[g_v.nnames] = g_v.catfav[k + 1];
@@ -2109,16 +2665,18 @@ static int refresh(int force_list) {
         char c[40];
         int total = 0, cur = -1, n = 0;
         snprintf(c, sizeof c, "favs %d", first);
+        memset(g_v.qf, -1, sizeof g_v.qf);
         if (player(c, r, sizeof r) > 0) {                   /* lines: kind, name, second line, source, picture name, F, N */
             char *nl = strchr(r, '\n');
             sscanf(r, "%d %d", &total, &cur);
-            for (char *line = nl ? nl + 1 : NULL; line && *line && n < LY->rows; line = nl ? nl + 1 : NULL) {
+            for (char *line = nl ? nl + 1 : NULL; line && *line && n < list_rows(); line = nl ? nl + 1 : NULL) {
                 char *f[7];
                 if ((nl = strchr(line, '\n'))) *nl = 0;
                 if (tabs(line, f, 7) < 5) continue;
                 const char *src = f[3][0] ? f[3] : T(T_STATION);
                 g_v.kind[n] = atoi(f[0]);
                 g_v.fav[n] = 1;
+                if (f[5] && f[6]) { g_v.qf[n] = atoi(f[5]); g_v.qn[n] = atoi(f[6]); }
                 snprintf(g_v.names[n], 256, "%s", f[1]);
                 snprintf(g_v.sub[n], sizeof g_v.sub[n], f[2][0] ? "%s - %s" : "%.0s%s", f[2], src);
                 snprintf(g_v.pkey[n], 256, "%s", f[4]);
@@ -2126,6 +2684,29 @@ static int refresh(int force_list) {
             }
             g_v.total = total; g_v.cur = cur; g_v.first = first; g_v.nnames = n;
         } else g_v.total = g_v.nnames = 0;
+        if (g_v.sel >= g_v.total) g_v.sel = g_v.total ? g_v.total - 1 : 0;
+    } else if (g_v.tab == TAB_FIND) {                       /* the search: its first page with what it found, what comes next, played before */
+        char c[40];
+        int total = 0, cur = -1, state = 0;
+        if (player("xopts", r, sizeof r) > 0) sscanf(r, "%*d %*d %*d %*d %*d %*d %d", &g_v.xq);
+        snprintf(c, sizeof c, "xlist %s %d", XLIST[g_v.xview], g_v.xview ? first : 0);
+        int got = player(c, r, sizeof r) > 0 && sscanf(r, "%d %d %d", &total, &cur, &state) == 3;
+        if (!g_v.xview || g_v.xview == X_FOUND) { g_v.xn = total; g_v.xstate = state; }
+        if (g_v.xview) g_v.nnames = 0; else { find_heads(first); got = 0; total = FIND_HEAD; cur = -1; }
+        for (char *nl = strchr(r, '\n'), *line = nl ? nl + 1 : NULL; got && line && *line && g_v.nnames < list_rows(); line = nl ? nl + 1 : NULL) {
+            char *f[6];                                      /* name, artist, title, kind, seconds, favourite */
+            int n = g_v.nnames;
+            if ((nl = strchr(line, '\n'))) *nl = 0;
+            if (tabs(line, f, 6) < 6) continue;
+            int both = f[1][0] && f[2][0];
+            snprintf(g_v.names[n], 256, "%s", both ? f[1] : f[2][0] ? f[2] : f[0]);
+            snprintf(g_v.sub[n], sizeof g_v.sub[n], "%s", both ? f[2] : "");
+            snprintf(g_v.pkey[n], 256, "%s", f[0]);
+            g_v.kind[n] = atoi(f[3]);
+            g_v.fav[n] = f[5][0] == '1';
+            g_v.nnames++;
+        }
+        g_v.first = first; g_v.total = total; g_v.cur = cur;
         if (g_v.sel >= g_v.total) g_v.sel = g_v.total ? g_v.total - 1 : 0;
     } else if (g_v.tab == 3 && g_v.mview && g_v.mus >= 0) {   /* Music by groups: the groups, or the entries of one */
         char c[300];
@@ -2135,7 +2716,7 @@ static int refresh(int force_list) {
         if (player(c, r, sizeof r) > 0) {
             char *nl = strchr(r, '\n');
             sscanf(r, "%d %d", &total, &cur);
-            for (char *line = nl ? nl + 1 : NULL; line && *line && n < LY->rows; line = nl ? nl + 1 : NULL, n++) {
+            for (char *line = nl ? nl + 1 : NULL; line && *line && n < list_rows(); line = nl ? nl + 1 : NULL, n++) {
                 char *f[4] = { line, NULL, NULL, NULL };      /* groups: name, entries, first entry; glist: index, name, folder, favourite */
                 if ((nl = strchr(line, '\n'))) *nl = 0;
                 for (int k = 1; k < 4 && f[k - 1]; k++) if ((f[k] = strchr(f[k - 1], '\t'))) *f[k]++ = 0;
@@ -2170,7 +2751,7 @@ static int refresh(int force_list) {
             char *nl = strchr(r, '\n');
             sscanf(r, "%d %d", &total, &cur);
             g_v.total = total; g_v.cur = cur; g_v.first = first; g_v.nnames = 0;
-            for (char *line = nl ? nl + 1 : NULL; line && *line && g_v.nnames < LY->rows; line = nl ? nl + 1 : NULL, g_v.nnames++) {
+            for (char *line = nl ? nl + 1 : NULL; line && *line && g_v.nnames < list_rows(); line = nl ? nl + 1 : NULL, g_v.nnames++) {
                 char buf[800], *f[4];
                 int n = g_v.nnames;
                 nl = strchr(line, '\n');
@@ -2195,6 +2776,7 @@ static int refresh(int force_list) {
     return changed;
 }
 
+#ifndef _WIN32
 // ---------------- the copy thread inside the game ----------------
 static int g_thr;                   /* 0 not asked for, 1 start requested (our jump is in), 2 runs, -1 off for this game */
 static int g_thr_tries;
@@ -2369,6 +2951,8 @@ static int show(const uint8_t *pic, uint32_t tx0, uint32_t ty0, uint32_t tw, uin
     return 1;
 }
 
+#endif
+
 // ---------------- the now-playing card ----------------
 #define TOAST_MS 7000               /* on screen at full strength */
 #define TOAST_FADE_MS 150           /* then three weaker pictures this far apart, then off */
@@ -2390,7 +2974,7 @@ static void toast_poll(uint64_t now) {
     char r[700];
     int cur = poll_now(1);
     g_t.poll_at = now + (cur > 0 ? TOAST_POLL_MS : 3 * TOAST_POLL_MS);   /* no player: each question waits 200 ms */
-    if (cur <= 0 || !g_v.now[0]) return;
+    if ((cur <= 0 && !g_v.ext) || !g_v.now[0]) return;
     snprintf(g_t.key, sizeof g_t.key, "%d|%s", g_v.cat, g_v.now);
     if (!strcmp(g_t.key, g_t.shown)) g_t.el = g_v.elapsed;  /* the card's title runs on: its bar follows */
     if (g_t.sync) { g_t.sync = 0; snprintf(g_t.shown, sizeof g_t.shown, "%s", g_t.key); return; }
@@ -2455,7 +3039,9 @@ static int toast_step(uint64_t now, uint8_t *pic, struct mvfg_bridge *b, uint64_
     return 0;
 }
 
+#ifndef _WIN32
 #include <sys/syscall.h>
+#endif
 int main(void) {
 #ifndef RADIO_ONE
     (void)syscall(SYS_thr_set_name, -1, "gta6-frfm-menu");   /* its own process name, as the player does */
@@ -2484,6 +3070,10 @@ int main(void) {
         if (f) { c[fread(c, 1, sizeof c - 1, f)] = 0; fclose(f); }
         g_large = conf_large(c);
         g_card_small = conf_card_small(c);
+        g_ember = conf_ember(c);
+#ifdef _WIN32
+        g_phone_look = !conf_flag(c, "phone=", "on", 1);
+#endif
         if (sceSystemServiceParamGetInt(1, &g_sys_lang)) g_sys_lang = -1;   /* 1: SCE_SYSTEM_SERVICE_PARAM_ID_LANG */
         g_lang_set = lang_conf(c);
         g_lang = lang_pick(c, g_sys_lang);
@@ -2492,6 +3082,9 @@ int main(void) {
     }
     for (;;) {
         uint64_t now = now_ms();
+#ifdef _WIN32
+        if (pc_off) { say("the plugin is switched off: end"); if (g_log) fclose(g_log); g_log = NULL; return 0; }
+#endif
         if (now - pid_at > 3000) {
             pid_at = now;
             pid_t p = game_pid();
@@ -2536,7 +3129,11 @@ int main(void) {
         if (btn & (B_L2 | B_R2)) { if (edge & (B_L2 | B_R2)) seek_at = now + 400; else if (now > seek_at) { edge |= btn & (B_L2 | B_R2); seek_at = now + 250; } }   /* held: four seeks a second */
         if (btn & (B_L3 | B_R3)) { if (edge & (B_L3 | B_R3)) vol_at = now + 400; else if (now > vol_at) { edge |= btn & (B_L3 | B_R3); vol_at = now + 250; } }   /* and four volume steps */
         int touch = (edge & B_TOUCHPAD) && !(btn & (B_L1 | B_R1));   /* with L1 + R1 it opens the frame-generation mod's own menu */
+#ifdef _WIN32
+        if (touch && open && (prev & (B_L3 | B_R3))) player(prev & B_R3 ? "volstep -5" : "volstep 5", NULL, 0);   /* both sticks: the first one alone was a volume step */
+#endif
         prev = btn;
+        if (add_step(now, open) && open) dirty = 1;
         if (combo && !was && !b.mod_menu_open) {
             want = !(want || open);
             say(want ? "asked to open" : "close");
@@ -2546,7 +3143,7 @@ int main(void) {
         else if (toast_step(now, pic, &b, bridge, &seq)) dirty = 1;     /* the card is over: off, as the menu closes */
         if (want && !open) {                                 /* opens once the copy thread runs */
             if (thread_step()) {
-                open = 1; dirty = 1; g_v.onrow = 0; g_v.web = 0; g_v.opt = 0;
+                open = 1; dirty = 1; g_v.onrow = g_add.top = 0; g_v.web = 0; g_v.opt = 0; g_v.find = 0; g_v.xview = 0; g_v.keys = g_v.kwait = 0;
                 {   /* this PS5's address: what a socket towards the outside would send from; nothing is sent */
                     struct sockaddr_in to, me;
                     socklen_t ml = sizeof me;
@@ -2561,13 +3158,25 @@ int main(void) {
                     if (s >= 0) close(s);
                 }
                 player("direct", NULL, 0);                  /* on foot: the player goes on through the PS5's own audio output */
-                refresh(1); g_v.tab = g_v.infavs ? TAB_FAV : g_v.cat == g_v.mus ? 3 : g_v.cat > 0; g_v.sel = 0;  /* the tab of what plays, its entry marked */
+                refresh(1); g_v.fresh = nothing_yet(); g_v.tab = g_v.ext || g_v.fresh ? TAB_FIND : g_v.infavs ? TAB_FAV : g_v.cat == g_v.mus ? 3 : g_v.cat > 0; g_v.sel = 0;  /* the tab of what plays, its entry marked; the search while there is nothing to play */
                 refresh(1); g_v.sel = g_v.cur > 0 ? g_v.cur : 0; refresh(1);
                 say("open");
             }
             else if (g_thr < 0) want = 0;
         } else if (open) {
             char c[300];
+#ifdef _WIN32
+            int foot = 1;
+            edge |= mouse_edges(&dirty);
+            game_heard(&foot);
+            if (g_dev != ingame_device() || g_no_seek != (!foot && g_dev != DEV_KEYS)) dirty = 1;
+            g_dev = ingame_device();
+            g_no_seek = !foot && g_dev != DEV_KEYS;
+#endif
+#ifdef _WIN32
+            if (touch && !g_v.keys && !g_v.find) { ingame_browser(); open = want = 0; dirty = 1; edge = 0; }   /* the browser comes to the front: the game gets its keys back */
+            if (g_v.opt && g_v.keys) { keys_step(edge, &dirty); edge = 0; } else
+#endif
             if (g_v.opt) {                                   /* the settings: up and down choose, left, right and cross change */
                 int d = edge & B_RIGHT ? 1 : edge & B_LEFT ? -1 : edge & B_CROSS ? 2 : 0;
                 if (edge & (B_CIRCLE | B_OPTIONS)) { g_v.opt = 0; poll_at = 0; }
@@ -2576,11 +3185,66 @@ int main(void) {
                 if (d) opt_change(d);
                 if (edge) dirty = 1;
                 edge = 0;
-            } else if ((edge & B_OPTIONS) && !g_v.web) { opt_load(); g_v.opt = 1; g_v.osel = 0; dirty = 1; edge = 0; }
-            if (g_v.web) {                                   /* the address panel: touchpad or circle goes back, nothing else acts */
+            } else if ((edge & B_OPTIONS) && !g_v.find) { g_v.web = 0; opt_load(); g_v.opt = 1; g_v.osel = 0; dirty = 1; edge = 0; }
+            if (g_v.web) {                                   /* the address panel: touchpad or circle goes back, on the PC cross opens the browser */
                 if (touch || (edge & B_CIRCLE)) { g_v.web = 0; dirty = 1; }
+#ifdef _WIN32
+                else if (edge & B_CROSS) { ingame_browser(); open = want = 0; dirty = 1; }
+#endif
                 edge = 0;
-            } else if (touch && !g_v.opt) { g_v.web = 1; dirty = 1; edge = 0; }
+            } else if (touch && !g_v.opt && !g_v.find && open) {
+                web_open(); dirty = 1; edge = 0;
+            }
+            int tips = tip_n();                              /* an empty tab: what can be added to it */
+            if (tips && g_add.tip >= tips) g_add.tip = 0;
+            if (tips && !g_v.onrow) {
+                if (edge & B_DOWN) g_add.tip += g_add.tip + 1 < tips;
+                if (edge & B_UP) { if (g_add.tip) g_add.tip--; else g_v.onrow = 1; }
+                if (edge & B_CROSS) { add_open(TIPS[g_v.tab][g_add.tip]); g_add.tabbed = 1; }
+                if (edge & (B_UP | B_DOWN | B_CROSS)) dirty = 1;
+                edge &= ~(B_UP | B_DOWN | B_CROSS);
+            }
+            /* the place above the list: from the first entry up, once more up to the tabs */
+            if (!top_slot()) { if (!g_add.page) g_add.top = 0; }
+            else if (g_add.top) {
+                if (edge & (B_UP | B_DOWN | B_L1 | B_R1)) g_add.top = 0;
+                if (edge & B_UP) g_v.onrow = 1;
+                if (edge & B_CROSS) top_open();
+                if (edge) dirty = 1;
+                edge &= ~(B_UP | B_DOWN | B_LEFT | B_RIGHT | B_CROSS | B_SQUARE | B_TRIANGLE);
+                if (g_add.page) edge = 0;
+            } else if (g_v.onrow ? edge & B_DOWN : (edge & B_UP) && !g_v.sel) {
+                g_v.onrow = 0; g_add.top = 1; dirty = 1; edge &= ~(B_UP | B_DOWN);
+            }
+            if (g_v.find && find_keys(edge)) dirty = 1;
+            if (g_v.find || find_done) { edge = 0; if (find_done) { poll_at = 0; dirty = 1; } find_done = 0; }
+            if (g_add.page && !g_v.web) { if (add_keys(edge)) dirty = 1; if (!g_add.page) poll_at = 0; edge = 0; }
+            /* square puts the marked title behind the one that plays; where it has another task already, held down */
+            int listed = !g_v.web && !g_v.onrow && !g_add.top && entry_tab() && g_v.sel - g_v.first >= 0 && g_v.sel - g_v.first < g_v.nnames;
+            if (g_v.tab == TAB_FIND) {
+                if ((edge & B_SQUARE) && listed && g_v.xview == 1) {
+                    snprintf(c, sizeof c, "xdel %d", g_v.sel); player(c, NULL, 0);
+                    dirty = 1; poll_at = 0;
+                } else if ((edge & B_SQUARE) && listed) { queue_marked(); dirty = 1; poll_at = 0; }
+                if ((edge & B_CIRCLE) && g_v.xview && !g_v.onrow) {
+                    g_v.xview = 0; g_v.sel = g_v.xsel; g_v.nnames = 0; g_v.bmsg[0] = 0;
+                    dirty = 1; poll_at = 0; edge &= ~B_CIRCLE;
+                }
+                if ((edge & B_CROSS) && !g_v.onrow && !g_v.xview && g_v.sel < FIND_HEAD) {
+                    int id = head_id(g_v.sel);
+                    if (!g_v.sel) { g_v.find = 1; g_v.fkey = 10; snprintf(g_v.ftext, sizeof g_v.ftext, "%s", g_v.query); }
+                    else if (id == X_ADD) { add_open(AP_MENU); g_add.tabbed = 0; }
+                    else { g_v.xview = id; g_v.xsel = g_v.sel; g_v.sel = 0; g_v.nnames = 0; poll_at = 0; }
+                    g_v.bmsg[0] = 0; dirty = 1; edge &= ~B_CROSS;
+                }
+                edge &= ~B_SQUARE;
+            } else if ((g_v.tab == TAB_FAV || (!g_v.tab && g_v.nsrc < 2)) && (edge & B_SQUARE) && listed) { queue_marked(); dirty = 1; }
+            else if ((!g_v.tab || g_v.tab == 3) && listed) {
+                static uint64_t down;
+                if (edge & B_SQUARE) { down = now; edge &= ~B_SQUARE; }
+                if (down && !(btn & B_SQUARE)) { if (now - down < 5000) edge |= B_SQUARE; down = 0; }   /* let go: its other task */
+                else if (down && now - down > 450) { down = 0; queue_marked(); dirty = 1; }
+            }
             if (!g_v.tab && !g_v.web && (edge & B_SQUARE) && g_v.nsrc > 1) {   /* SoundCloud: the next source, after the last all */
                 char r[4200], *nl;
                 g_v.scsrc = (g_v.scsrc + 1) % (g_v.nsrc + 1);
@@ -2599,8 +3263,11 @@ int main(void) {
             if (!g_v.tab || g_v.tab == TAB_FAV) edge &= ~B_SQUARE;
             if (g_v.tab == 3 && !g_v.web) {                  /* Music: square the next view, circle out of a group */
                 if (edge & B_SQUARE) {
-                    g_v.mview = (g_v.mview + 1) % 6; g_v.mgroup[0] = 0; g_v.sel = 0; g_v.nnames = 0;
-                    refresh(1); g_v.sel = g_v.cur > 0 ? g_v.cur : 0;
+                    do {                                     /* a view with nothing in it (no playlists) would look as if there were no music */
+                        g_v.mview = (g_v.mview + 1) % 6; g_v.mgroup[0] = 0; g_v.sel = 0; g_v.nnames = 0;
+                        refresh(1);
+                    } while (g_v.mview && !g_v.total);
+                    g_v.sel = g_v.cur > 0 ? g_v.cur : 0;
                     dirty = 1; poll_at = 0;
                 }
                 if ((edge & B_CIRCLE) && g_v.mgroup[0] && !g_v.onrow) {
@@ -2687,7 +3354,7 @@ int main(void) {
             if (step) {
                 int o = 0;
                 while (TAB_ORDER[o] != g_v.tab) o++;
-                g_v.tab = TAB_ORDER[(o + (step == 1 ? 1 : TABS - 1)) % TABS]; g_v.bview = 0; g_v.bmsg[0] = 0; g_v.sel = 0; g_v.nnames = 0;
+                g_v.tab = TAB_ORDER[(o + (step == 1 ? 1 : TABS - 1)) % TABS]; g_v.bview = g_v.xview = 0; g_v.bmsg[0] = 0; g_v.sel = 0; g_v.nnames = 0;
                 refresh(1); g_v.sel = g_v.cur > 0 ? g_v.cur : 0;
                 dirty = 1; poll_at = 0;
             }
@@ -2701,8 +3368,8 @@ int main(void) {
                 else g_v.sel--;
                 dirty = 1;
             }
-            if (edge & B_RIGHT) { g_v.sel = g_v.sel + LY->rows < g_v.total ? g_v.sel + LY->rows : g_v.total - 1; dirty = 1; }
-            if (edge & B_LEFT) { g_v.sel = g_v.sel >= LY->rows ? g_v.sel - LY->rows : 0; dirty = 1; }
+            if (edge & B_RIGHT) { g_v.sel = g_v.sel + list_rows() < g_v.total ? g_v.sel + list_rows() : g_v.total - 1; dirty = 1; }
+            if (edge & B_LEFT) { g_v.sel = g_v.sel >= list_rows() ? g_v.sel - list_rows() : 0; dirty = 1; }
             if (g_v.sel < 0) g_v.sel = 0;
             int at = g_v.sel - g_v.first, here = at >= 0 && at < g_v.nnames;
             if ((edge & B_CROSS) && entry_tab() && here && g_v.cur >= 0 && g_v.sel == g_v.cur) {   /* the entry that plays: pause, resume */
@@ -2713,6 +3380,7 @@ int main(void) {
             if ((edge & B_TRIANGLE) && entry_tab() && here && !g_v.onrow) {  /* the marked entry in or out of the favourites */
                 char r[16] = "";
                 if (g_v.tab == TAB_FAV) snprintf(c, sizeof c, "fav fav %d", g_v.sel);
+                else if (g_v.tab == TAB_FIND) snprintf(c, sizeof c, "xfav %s %d", XLIST[g_v.xview], g_v.sel);
                 else if (g_v.tab == 1) snprintf(c, sizeof c, "fav %d 0", g_v.sel + 1);
                 else snprintf(c, sizeof c, "fav %d %d", g_v.tab == 3 ? g_v.mus : 0, g_v.idx[at]);
                 if (player(c, r, sizeof r) > 0 && !strcmp(r, "full")) tr_fmt(g_v.bmsg, sizeof g_v.bmsg, "%s", T(T_FAV_FULL));
@@ -2734,21 +3402,33 @@ int main(void) {
             if ((edge & B_CROSS) && g_v.total > 0 && !(g_v.tab == 3 && g_v.mview)) {   /* a station is a folder of its own, a track an entry of the first */
                 if (g_v.tab == 1) snprintf(c, sizeof c, "cat %d", g_v.sel + 1);
                 else if (g_v.tab == TAB_FAV) snprintf(c, sizeof c, "goto fav %d", g_v.sel);
+                else if (g_v.tab == TAB_FIND) snprintf(c, sizeof c, "xplay %s %d", XLIST[g_v.xview], g_v.sel);
                 else if (!g_v.tab && g_v.scsrc && here) snprintf(c, sizeof c, "goto 0 %d source %s", g_v.idx[at], g_v.scname);   /* next stays in it */
                 else snprintf(c, sizeof c, "goto %d %d", g_v.tab == 3 ? g_v.mus : 0, g_v.sel);
                 player(c, NULL, 0);
                 poll_at = 0;
             }
             /* while the directory or an add is awaited, the player is asked more often */
-            uint64_t every = g_v.tab == 2 && g_v.bview && (g_v.bstate == 0 || g_addwatch == 1) ? 300 : 1500;
-            if (dirty || now - poll_at > every) { poll_at = now; if (refresh(0)) dirty = 1; }
+            uint64_t every = g_v.tab == 2 && g_v.bview && (g_v.bstate == 0 || g_addwatch == 1) ? 300 : g_v.tab == TAB_FIND && g_v.xstate == 1 ? 400 : 1500;
+            if ((dirty && !g_add.page) || now - poll_at > every) { poll_at = now; if (refresh(0)) dirty = 1; }
             if (g_addwatch == 2) { make_icon(g_addname, g_addgenre); g_addwatch = 0; dirty = 1; }
         }
 
+#ifdef _WIN32
+        ingame_typing(open && g_v.find);                     /* the keyboard writes instead of pressing buttons */
+#endif
         /* picture */
         if (open && !dirty && mq_tick(now)) dirty = 1;      /* a title that does not fit moves one step */
+#ifdef _WIN32
+        static int held;
+        if (open && held != ingame_on_phone()) { held = !held; dirty = 1; }
+#endif
         if (open && dirty) {
             g_mq.now = now;
+#ifdef _WIN32
+            g_as_phone = g_phone_look || ingame_on_phone();
+            ingame_look(g_as_phone, !g_v.paused && g_v.audible);
+#endif
             draw();
             to_tiles((uint32_t *)pic, pic + MVFG_COL_BYTES, W, H);
             if (show(pic, TX0, TY0, W / 128, H / 128, 1, 1, &b, bridge, &seq)) { drawn_at = now; fails = 0; }

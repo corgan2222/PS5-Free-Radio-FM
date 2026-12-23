@@ -1,9 +1,14 @@
-// Pictures for the radio wheel: 128x128 pixels, four bytes each (red, green, blue, alpha).
+// Pictures for the radio wheel: PIC_SIDE pixels a side, four bytes each (red, green, blue, alpha). 128 is what the PS5's
+// wheel takes; on the PC it shows them at 216 pixels in 4K.
 #pragma once
+#ifdef _WIN32
+#define PIC_SIDE 256
+#else
 #define PIC_SIDE 128
+#endif
 #define PIC_BYTES (PIC_SIDE * PIC_SIDE * 4)
 
-/* Scales `src` (w x h pixels, four bytes each) to 128x128 by averaging the pixels each target pixel covers. */
+/* Scales `src` (w x h pixels, four bytes each) to that by averaging the pixels each target pixel covers. */
 void pic_scale(const unsigned char *src, int w, int h, unsigned char out[PIC_BYTES]);
 /* A JPEG or PNG file as such a picture. Returns 1 when it could be read. */
 int pic_load(const char *path, unsigned char out[PIC_BYTES]);

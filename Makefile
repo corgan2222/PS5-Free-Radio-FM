@@ -45,7 +45,7 @@ build/smb2/.done: $(SMB_SRCS) $(SMB_DIR)/config.h
 
 PLAYER_SRCS := src/vip/player.c src/vip/game_hook.c src/vip/pad.c src/vip/wheel_icon.c src/vip/picture.c \
                src/vip/foot_audio.c src/vip/directory.c src/player/audio_stream.c src/player/as_core.c \
-               src/player/resampler.c src/player/soundcloud.c src/player/hls_aac.c src/player/fmp4.c src/player/web.c \
+               src/player/resampler.c src/player/fx.c src/player/soundcloud.c src/player/hls_aac.c src/player/fmp4.c src/player/web.c \
                src/player/netfs.c src/player/jellyfin.c src/player/dlna.c src/player/klock.c
 PLAYER_DEPS := $(wildcard src/player/*.h src/vip/*.h) $(PAGE_H)
 
@@ -59,7 +59,7 @@ $(FONT_H): assets/Roboto-Medium.ttf tools/embed.py
 $(PAGE_H): web/index.html tools/embed.py
 	$(PYTHON) tools/embed.py $< $@ g_index_html
 
-MENU_DEPS := src/menu/qr3.h src/menu/rm_block.h src/menu/rm_cave.h src/vip/genres.h src/player/radio_version.h \
+MENU_DEPS := src/menu/add_text.h src/menu/add_view.h src/menu/add_net.h src/menu/logos.h src/menu/qr3.h src/menu/rm_block.h src/menu/rm_cave.h src/vip/genres.h src/player/radio_version.h \
              src/player/sysinfo.h src/player/mvfg_bridge.h src/player/lang.h src/player/logs.h src/player/klock.h $(FONT_H)
 
 $(MENU): src/menu/menu.c src/player/klock.c $(MENU_DEPS)
@@ -89,12 +89,14 @@ build/host-smb2/.done: $(SMB_SRCS) $(SMB_DIR)/config.h
 	mkdir -p build/host-smb2 && cd build/host-smb2 && $(HOSTCC) -O1 -w -DHAVE_CONFIG_H -I../../$(SMB_DIR) \
 		-I../../$(SMB_DIR)/include -I../../$(SMB_DIR)/include/smb2 -I../../$(SMB_DIR)/lib -c $(addprefix ../../,$(SMB_SRCS)) && touch .done
 
-TESTS := audio_stream resampler jsmin m3u music shuffle qr3 directory label lang picture web netfs soundcloud fmp4 radio_hook logs sysinfo instance
+TESTS := audio_stream resampler fx jsmin m3u music shuffle qr3 directory label lang picture web netfs soundcloud fmp4 radio_hook logs sysinfo instance
 
 $(T)/audio_stream: tests/audio_stream_test.c src/player/as_core.c src/player/as_core.h
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ tests/audio_stream_test.c src/player/as_core.c -lpthread
 $(T)/resampler: tests/resampler_test.c src/player/resampler.c src/player/resampler.h
 	$(HOSTCC) $(HOSTCFLAGS) -O2 -Isrc/player -o $@ tests/resampler_test.c src/player/resampler.c -lm
+$(T)/fx: tests/fx_test.c src/player/fx.c src/player/fx.h
+	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ tests/fx_test.c src/player/fx.c -lm
 $(T)/jsmin $(T)/m3u $(T)/music $(T)/shuffle $(T)/logs $(T)/sysinfo $(T)/instance: $(T)/%: tests/%_test.c $(wildcard src/player/*.h)
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc/player -o $@ $<
 $(T)/soundcloud: tests/soundcloud_test.c src/player/soundcloud.c src/player/soundcloud.h

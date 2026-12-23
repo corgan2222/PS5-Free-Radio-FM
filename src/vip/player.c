@@ -35,6 +35,14 @@
 //                         1 station, 2 music) | goto fav N (favourite N; next, prev and shuffle stay in the favourites).
 //                         The rows of list, glist and cats end in a field 1 for a favourite, 0 for none; time's fifth
 //                         number is 1 while the favourites play
+//                         sfind <text or soundcloud.com link> (a search, answers ok) | xlist L N (L found, queue or
+//                         recent: "<entries> <the playing one or -1> <1 searching, -1 failed, else 0>", then 8 lines
+//                         "name<TAB>artist<TAB>title<TAB>kind<TAB>seconds<TAB>favourite" from N) | xplay L N (play it) |
+//                         xadd L N, xadd F N (into the queue: entry N of a list, or of folder F; answers how many
+//                         wait) | xdel N, xclear (out of the queue) | xfav L N, xfav now (as fav) |
+//                         repeat on|off (the same entry again) | radio on|off (after a SoundCloud track similar ones) |
+//                         fx bass|reverb N (0..100), fx speed N (50..150 percent), fx fade N (0..12 seconds) |
+//                         xopts ("<repeat> <radio> <bass> <speed> <reverb> <fade> <queue> <1: not from a folder>")
 //                         and for the menu's station directory (directory.h): find <offset> <country or -> <tag> |
 //                         found | counts | add N | added | try N (plays station N of the page without adding
 //                         it) | del N (takes station N out of stations.txt)
@@ -42,6 +50,7 @@
 //   <data>/music.list     the music folder for the web page, see music.h
 //   <data>/player.log     one line per step; the logs of the last ten starts in <data>/logs (logs.h)
 //   <data>/favorites.txt  the favourites (see "favourites" below)
+//   <data>/recent.txt     what played last, newest first
 //   TCP 9180              the web page (web.c)
 //
 // It writes to game memory only where the radio's state block carries its magic number: small pieces of ordinary
@@ -61,15 +70,18 @@
 #include <sys/param.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <sys/sysctl.h>
+#include <sys/syscall.h>
+#include <sys/user.h>
+#endif
 #include <sys/time.h>
 #include <sys/types.h>
-#include <sys/user.h>
 #include <time.h>
 #include <unistd.h>
-#include <sys/syscall.h>
 #include "../player/klock.h"
 #include "../player/resampler.h"
+#include "../player/fx.h"
 #include "../player/soundcloud.h"
 #include "../player/audio_stream.h"
 #include "../player/as_core.h"
@@ -111,23 +123,22 @@
 /* The state block shared with the hook (cave/radio_hook.c). clock (the hook's last tick), have (unused) and lock (the
    hook's allocation claim) are here for the layout only; the player does not read them. */
 struct ri_st { uint64_t mallocfn, ring; uint32_t wpos, rpos, target, clock; float gain; uint32_t have, lock, ver; };
-enum { C_NONE, C_NEXT, C_PREV, C_FOLDER, C_PLAY, C_STOP, C_RELOAD, C_PREVIEW, C_SEEK };
+enum { C_NONE, C_NEXT, C_PREV, C_FOLDER, C_PLAY, C_STOP, C_RELOAD, C_PREVIEW, C_SEEK, C_EXT };
 
 static FILE *g_log;
 /* One line of the log. An address's user and password and any token are masked before they reach the file
    (web_mask): the log is meant to be shown in a report. */
+static pthread_mutex_t g_log_mx = PTHREAD_MUTEX_INITIALIZER;   /* the web thread and the directory's threads log too */
 static void L(const char *fmt, ...) {
-    static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;   /* the web thread and the directory's threads log too */
     static char line[2048], safe[4096];
     if (!g_log) return;
     va_list a;
     va_start(a, fmt);
-    pthread_mutex_lock(&mx);
+    pthread_mutex_lock(&g_log_mx);
     vsnprintf(line, sizeof line, fmt, a);
     web_mask(line, safe, sizeof safe);
-    fprintf(g_log, "%ld %s\n", (long)time(NULL), safe);
-    fflush(g_log);
-    pthread_mutex_unlock(&mx);
+    if (g_log) { fprintf(g_log, "%ld %s\n", (long)time(NULL), safe); fflush(g_log); }
+    pthread_mutex_unlock(&g_log_mx);
     va_end(a);
 }
 static double now_s(void) { struct timeval tv; gettimeofday(&tv, NULL); return (double)tv.tv_sec + (double)tv.tv_usec / 1e6; }
@@ -167,6 +178,13 @@ static int g_ord_ok[6];                 /* g_ord[kind] holds the music folder so
 static int g_ord[6][MAX_TRACKS];
 static int g_ord0[MAX_TRACKS], g_ord0_ok;       /* the SoundCloud folder sorted by source */
 static int g_hist_folder = -1;          /* what played before, for prev while shuffling; positions in this folder */
+
+/* What plays, when it is not simply the current entry of the current folder: see "beside the folders". */
+struct item { int kind; char key[1024], name[256], artist[96], title[176]; int secs; };   /* kind 0 SoundCloud, 1 station, 2 music */
+static struct item g_now, g_ext;        /* what plays; what plays from beside the folders */
+static int g_ext_on;
+static int now_index(void);
+static int now_in(int f);
 
 static void name_of(const char *e, char *out, size_t cap);
 static void file_name(char *out, size_t cap, const char *name);
@@ -381,7 +399,7 @@ static void playlists_load(void) {
 static const char *source_of(int k) {
     const char *e = g_tracks[g_f[g_music].first + k];
     if (k >= g_m3u_first) return "M3U";               /* an address that only a playlist names */
-    if (e[0] == '/') return strncmp(e, "/mnt/usb", 8) ? "PS5" : "USB";
+    if (e[0] == '/') return strncmp(e, "/mnt/usb", 8) ? RADIO_HOME : "USB";
     if (!strncmp(e, "smb://", 6)) return "Net";
     if (!strchr(e, MUSIC_SEP)) return "Web";
     return strstr(e, "api_key=") ? "Jellyfin" : "DLNA";   /* only a Jellyfin address carries its sign-in token */
@@ -615,7 +633,7 @@ static int is_live(int f) { return f > 0 && f != g_music; }
    favourites when there are any. */
 #define WHEEL_FAV 9
 #define WHEEL_N 10
-static const char *const WHEEL_SRC[WHEEL_N] = { "SoundCloud", "Stations", "PS5", "USB", "Net", "Web", "DLNA", "Jellyfin", "M3U", "Favorites" };
+static const char *const WHEEL_SRC[WHEEL_N] = { "SoundCloud", "Stations", RADIO_HOME, "USB", "Net", "Web", "DLNA", "Jellyfin", "M3U", "Favorites" };
 static int g_station_last = 1;          /* the station to come back to */
 static int g_want_folder;
 static char g_want_src[16];             /* with g_want_folder: the music source to stay in, "" for none */
@@ -630,6 +648,7 @@ static int wheel_src_has(int s) {
 static int sources_count(void) { int n = 0; for (int s = 0; s < WHEEL_N; s++) n += wheel_src_has(s); return n; }
 /* What plays belongs to which of them. */
 static int wheel_src_now(void) {
+    if (g_ext_on) return g_ext.kind ? 2 : 0;
     if (g_in_favs) return WHEEL_FAV;
     if (g_fcur != g_music) return g_fcur ? 1 : 0;
     const char *src = g_f[g_music].n ? source_of(g_f[g_music].pos) : "";
@@ -640,10 +659,11 @@ static int wheel_src_now(void) {
    music entry: the kind of source and the folder or album it lies in. */
 static const char *wheel_src_name(void) {
     int lang = lang_for_game(player_lang());
-    const char *shown[WHEEL_N] = { "SoundCloud", "", "PS5", "USB", tr_in(lang, T_NETWORK), tr_in(lang, T_WEB_FOLDER), "DLNA", "Jellyfin",
+    const char *shown[WHEEL_N] = { "SoundCloud", "", RADIO_HOME, "USB", tr_in(lang, T_NETWORK), tr_in(lang, T_WEB_FOLDER), "DLNA", "Jellyfin",
                                    tr_in(lang, T_PLAYLIST), tr_in(lang, T_FAVORITES) };
     static char out[160];
     int s = wheel_src_now();
+    if (g_ext_on && g_ext.kind) return tr_in(lang, T_MUSIC);
     const char *more = s == 1 ? g_genre[g_fcur] : s >= 2 && s < WHEEL_FAV && g_f[g_music].n ?
                        (s == 8 ? g_mm[g_f[g_music].pos].playlist : g_mm[g_f[g_music].pos].folder) : "";
     snprintf(out, sizeof out, more[0] ? "%s - %s" : "%s", s == 1 ? g_f[g_fcur].name : shown[s], more);
@@ -680,7 +700,7 @@ static uint32_t g_w;
 static int g_volume = 70, g_paused, g_want_folder = -1, g_want_play = -1;
 static char g_title[200], g_label[192];
 static char g_preview[600];             /* "Name=address" of a directory station that is listened to without being added */
-static uint64_t g_played;               /* frames of the current entry handed to the game */
+static double g_played;                 /* where the current entry is, in 48 kHz frames of its own */
 static int g_dur_s, g_open_failed;      /* its length in seconds (0: a station, or unknown); the last open failed */
 static int g_can_seek;                  /* what plays can be opened at another position */
 static long g_seek_ms = -1;             /* the position a seek asked for, until it plays from there; -1 none */
@@ -688,11 +708,26 @@ static int g_foot_pause = 1;            /* a track waits while the player is on 
 static int g_direct;                    /* on foot and asked for: the sound goes to the PS5's own audio output */
 static int g_foot_vol = 40;             /* its volume: the game does not mix it, so it has a setting of its own */
 static int g_game_paused;               /* the game's own pause screen is up */
+#ifdef _WIN32
+static int g_notify = 0, g_note_pending;   /* the menu's card says the same there */
+#else
 static int g_notify = 1, g_note_pending;   /* a PS5 message for every new title, sent once the station is heard */
+#endif
 
 static char g_last_folder[64], g_last_track[256];   /* what played last: the folder's name and, for SoundCloud, the track's */
 static int g_offline;                   /* two opens failed and a plain request to the internet too */
 static volatile int g_opening;          /* a title is being opened (the directory's preload waits) */
+
+static int g_repeat, g_radio;           /* the same entry again; after a SoundCloud track similar ones */
+static int g_bass, g_reverb, g_speed = 100, g_fade = 4;   /* percent, percent, percent, seconds two tracks overlap */
+#define VOL_MAX 200                     /* above 100 the samples are made louder (fx.h) */
+/* "bass" and so on with a value from outside: 1 when it is one. */
+static int fx_put(const char *name, int v) {
+    static const struct { const char *name; int *at, lo, hi; } F[] = { { "bass", &g_bass, 0, 100 }, { "reverb", &g_reverb, 0, 100 },
+                                                                       { "speed", &g_speed, 50, 150 }, { "fade", &g_fade, 0, 12 } };
+    for (int i = 0; i < 4; i++) if (!strcmp(name, F[i].name)) { *F[i].at = v < F[i].lo ? F[i].lo : v > F[i].hi ? F[i].hi : v; return 1; }
+    return 0;
+}
 
 static void opts_save(void);
 static void opts_load(void) {
@@ -704,8 +739,12 @@ static void opts_load(void) {
         if (sscanf(l, "foot_pause=%d", &v) == 1) g_foot_pause = !!v;
         if (sscanf(l, "notify=%d", &v) == 1) g_notify = !!v;
         if (sscanf(l, "shuffle=%d", &v) == 1) g_shuffle = !!v;
-        if (sscanf(l, "volume=%d", &v) == 1 && v >= 0 && v <= 100) g_volume = v;
-        if (sscanf(l, "foot_volume=%d", &v) == 1 && v >= 0 && v <= 100) g_foot_vol = v;
+        if (sscanf(l, "volume=%d", &v) == 1 && v >= 0 && v <= VOL_MAX) g_volume = v;
+        if (sscanf(l, "foot_volume=%d", &v) == 1 && v >= 0 && v <= VOL_MAX) g_foot_vol = v;
+        if (sscanf(l, "repeat=%d", &v) == 1) g_repeat = !!v;
+        if (sscanf(l, "radio=%d", &v) == 1) g_radio = !!v;
+        char fx[12];
+        if (sscanf(l, "fx_%11[a-z]=%d", fx, &v) == 2) fx_put(fx, v);
         l[strcspn(l, "\r\n")] = 0;
         if (!strncmp(l, "last_folder=", 12)) snprintf(g_last_folder, sizeof g_last_folder, "%s", l + 12);
         if (!strncmp(l, "last_track=", 11)) snprintf(g_last_track, sizeof g_last_track, "%s", l + 11);
@@ -716,14 +755,19 @@ static void opts_load(void) {
 static void opts_save(void) {
     FILE *f = fopen(DATA "/settings.txt", "w");
     if (f) {
-        fprintf(f, "foot_pause=%d\nnotify=%d\nshuffle=%d\nvolume=%d\nfoot_volume=%d\nlast_folder=%s\nlast_track=%s\n", g_foot_pause, g_notify,
-                g_shuffle, g_volume, g_foot_vol, g_last_folder, g_last_track);
+        fprintf(f, "foot_pause=%d\nnotify=%d\nshuffle=%d\nvolume=%d\nfoot_volume=%d\nrepeat=%d\nradio=%d\nfx_bass=%d\nfx_reverb=%d\nfx_speed=%d\nfx_fade=%d\n"
+                   "last_folder=%s\nlast_track=%s\n", g_foot_pause, g_notify,
+                g_shuffle, g_volume, g_foot_vol, g_repeat, g_radio, g_bass, g_reverb, g_speed, g_fade, g_last_folder, g_last_track);
         fclose(f);
     }
 }
 
 static int g_mvfg;                      /* a ps5-mvfg process runs (seen by game_pid) */
 static double g_game_since;             /* when this game process was first seen */
+#ifdef _WIN32
+int game_running(void);                 /* src/pc/game.c: the player is a thread of the game */
+static pid_t game_pid(void) { return game_running() ? (pid_t)getpid() : -1; }
+#else
 static pid_t game_pid(void) {
     int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_PROC };
     size_t size = 0;
@@ -744,6 +788,7 @@ static pid_t game_pid(void) {
     free(buf);
     return pid;
 }
+#endif
 static int rd(uint64_t a, void *o, size_t n) { return g_pid > 0 && kx_mdbg_copyout(g_pid, (intptr_t)a, o, n) == 0; }
 /* The debugger copy first; where it refuses (writes into the game, on this firmware), the kernel's process copy. */
 static int wr(uint64_t a, const void *i, size_t n) {
@@ -755,7 +800,14 @@ static void net_warn(void);
 static int g_room;                      /* on foot, and a radio that is not the car just left plays our station */
 static int g_pad_event;                 /* PAD_* waiting for poll_cmd */
 /* Silent while the player is on foot: the game keeps a parked car's radio audible, here it stops. */
-static void put_gain(void) { float g = g_on_foot && !g_room ? 0.0f : (float)g_volume / 100.0f / 32768.0f; if (g_ring) wr(RI_STATE + 0x20, &g, 4); }
+#ifdef _WIN32
+#define VOL_STEP 10                                 /* the volume squared, ten at a time: near the top five of a hundred cannot be heard */
+#define VOL_GAIN(v) ((float)(v) * (float)(v) / 10000.0f)
+#else
+#define VOL_STEP 5
+#define VOL_GAIN(v) ((float)(v) / 100.0f)
+#endif
+static void put_gain(void) { float g = g_on_foot && !g_room ? 0.0f : VOL_GAIN(g_volume > 100 ? 100 : g_volume) / 32768.0f; if (g_ring) wr(RI_STATE + 0x20, &g, 4); }
 
 /* On foot our station is heard while the game plays it for a radio nearby. With "keep playing" that is all. With
    "pause when getting out" the music waits until a radio starts our station while the player is on foot: switching
@@ -799,10 +851,11 @@ static void set_pic(const char *entry) {
     char path[400], name[256];
     if (entry != g_pic_entry) snprintf(g_pic_entry, sizeof g_pic_entry, "%s", entry);
     file_name(name, sizeof name, entry);
-    snprintf(path, sizeof path, g_fcur == g_music ? DATA "/mcovers/%s.jpg" : !is_live(g_fcur) ? DATA "/covers/%s.jpg" : DATA "/icons/%s.jpg", name);
-    int ok = pic_load(path, g_pic);
-    if (!ok && (is_live(g_fcur) || g_fcur == g_music)) {
-        snprintf(path, sizeof path, g_fcur == g_music ? DATA "/mcovers/%s.png" : DATA "/icons/%s.png", name);
+    static const char *const where[3][2] = { { DATA "/covers/%s.jpg", DATA "/xcovers/%s.jpg" }, { DATA "/icons/%s.jpg", DATA "/icons/%s.png" },
+                                             { DATA "/mcovers/%s.jpg", DATA "/mcovers/%s.png" } };
+    int ok = 0;
+    for (int i = 0; i < 2 && !ok; i++) {
+        snprintf(path, sizeof path, where[g_now.kind][i], name);
         ok = pic_load(path, g_pic);
     }
     if (!ok) pic_default(g_pic);
@@ -814,13 +867,11 @@ static void send_note(void) {
     char icon[400] = "", path[400], name[256];
     struct stat st;
     g_note_pending = 0;
-    if (!g_notify || !g_nt) return;
-    name_of(g_tracks[cur_index()], path, sizeof path);
-    file_name(name, sizeof name, path);
+    if (!g_notify || !g_now.name[0]) return;
+    file_name(name, sizeof name, g_now.name);
     /* a track's cover, a station's own picture; the system UI knows /data as /user/data and must be able to read it */
-    static const char *const where[5] = { "covers/%s.jpg", "icons/%s.png", "icons/%s.jpg", "mcovers/%s.jpg", "mcovers/%s.png" };
-    int from = g_fcur == g_music ? 3 : is_live(g_fcur) ? 1 : 0, to = g_fcur == g_music ? 5 : is_live(g_fcur) ? 3 : 1;
-    for (int i = from; i < to && !icon[0]; i++) {
+    static const char *const where[6] = { "covers/%s.jpg", "xcovers/%s.jpg", "icons/%s.png", "icons/%s.jpg", "mcovers/%s.jpg", "mcovers/%s.png" };
+    for (int i = g_now.kind * 2; i < g_now.kind * 2 + 2 && !icon[0]; i++) {
         char rel[300];
         snprintf(rel, sizeof rel, where[i], name);
         snprintf(path, sizeof path, DATA "/%s", rel);
@@ -828,7 +879,7 @@ static void send_note(void) {
         chmod(path, 0644);
         snprintf(icon, sizeof icon, "/user" DATA "/%s", rel);
     }
-    int rc = notify_send(g_title, g_fcur == g_music ? tr_in(player_lang(), T_MUSIC) : g_f[g_fcur].name, icon);
+    int rc = notify_send(g_title, g_now.kind == 2 ? tr_in(player_lang(), T_MUSIC) : g_now.kind ? g_now.name : "SoundCloud", icon);
     L("note: \"%s\" (%s)%s", g_title, icon[0] ? "with picture" : "no picture", rc ? ": not sent" : "");
 }
 
@@ -941,6 +992,333 @@ static int fav_step(int back) {
     return 1;
 }
 
+// ---------------- beside the folders: the queue, what a search found, similar tracks, what played last ----------------
+/* A SoundCloud track that is in no list plays as an item, "name=page". The set is a run of such tracks that next and
+   previous go through: what a search found or, with the track radio, similar ones; there its first is the track they are
+   similar to, and more are asked for before it ends. The queue goes before everything: what waits there plays next, and
+   then it goes on where it was. */
+#define FOUND_MAX 100
+#define SET_MAX 200
+#define QUEUE_MAX 100
+#define RECENT_MAX 50
+static struct item g_found[FOUND_MAX], g_set[SET_MAX], g_queue[QUEUE_MAX], g_recent[RECENT_MAX];
+static int g_nfound, g_nset, g_nqueue, g_nrecent;
+static int g_find_state;                /* 1 searching, -1 the last one failed */
+static int g_set_on, g_set_pos, g_set_radio;   /* next and previous go through the set; where in it; it is the track radio's */
+static int g_from_queue;                /* what plays came from the queue */
+static volatile int g_pic_new;          /* a thread stored a picture for what plays */
+
+/* A search beside the playing. The newest one counts. */
+struct job { int related; unsigned nr; char text[300]; struct sc_track *t; int n; };
+static pthread_mutex_t g_job_mx = PTHREAD_MUTEX_INITIALIZER;
+static volatile unsigned g_job_nr[2];
+static struct job *g_job_done[2];
+static int g_radio_asked;               /* similar tracks are on their way */
+static void *job_thread(void *arg) {
+    struct job *j = arg;
+    int old = 0;
+    j->t = calloc(FOUND_MAX, sizeof *j->t);
+    j->n = !j->t ? -1 : j->related ? sc_related(j->text, j->t, FOUND_MAX) : sc_find(j->text, j->t, FOUND_MAX);
+    struct sc_track *pics = j->related || j->n <= 0 ? NULL : malloc((size_t)j->n * sizeof *pics);
+    int n = j->n, rel = j->related;
+    unsigned nr = j->nr;
+    if (pics) memcpy(pics, j->t, (size_t)n * sizeof *pics);
+    pthread_mutex_lock(&g_job_mx);
+    struct job *was = j;
+    if (nr == g_job_nr[rel]) { was = g_job_done[rel]; g_job_done[rel] = j; } else old = 1;
+    pthread_mutex_unlock(&g_job_mx);
+    if (was) { free(was->t); free(was); }
+    for (int i = 0; pics && !old && i < n && nr == g_job_nr[rel]; i++) {   /* the pictures for the lists */
+#ifdef _WIN32
+        if (pc_off) break;
+#endif
+        char p[700], nm[256];
+        file_name(nm, sizeof nm, pics[i].name);
+        snprintf(p, sizeof p, DATA "/covers/%s.jpg", nm);
+        if (access(p, F_OK)) sc_art(DATA, "xcovers", &pics[i]);
+    }
+    free(pics);
+    return NULL;
+}
+static int job_start(int related, const char *text) {
+    pthread_t t;
+    struct job *j = calloc(1, sizeof *j);
+    if (!j) return 0;
+    j->related = related;
+    snprintf(j->text, sizeof j->text, "%s", text);
+    pthread_mutex_lock(&g_job_mx);
+    struct job *was = g_job_done[related];          /* an answer nobody took yet belongs to an older question */
+    g_job_done[related] = NULL;
+    j->nr = ++g_job_nr[related];
+    pthread_mutex_unlock(&g_job_mx);
+    if (was) { free(was->t); free(was); }
+    if (pthread_create(&t, NULL, job_thread, j)) { free(j); return 0; }
+    pthread_detach(t);
+    return 1;
+}
+static struct job *job_take(int related) {
+    pthread_mutex_lock(&g_job_mx);
+    struct job *j = g_job_done[related];
+    g_job_done[related] = NULL;
+    pthread_mutex_unlock(&g_job_mx);
+    return j;
+}
+static void item_of_sc(struct item *it, const struct sc_track *t) {
+    memset(it, 0, sizeof *it);
+    snprintf(it->key, sizeof it->key, "%s", t->page);
+    snprintf(it->name, sizeof it->name, "%s", t->name);
+    snprintf(it->artist, sizeof it->artist, "%s", t->artist);
+    snprintf(it->title, sizeof it->title, "%s", t->title);
+    it->secs = t->secs;
+}
+/* Entry g of the lists as an item. */
+static void item_of(struct item *it, int g) {
+    char k[2100], src[96];
+    int f = folder_of(g);
+    memset(it, 0, sizeof *it);
+    it->kind = entry_kind(g);
+    fav_key(g, k, sizeof k);
+    if (strlen(k) < sizeof it->key) snprintf(it->key, sizeof it->key, "%s", k);   /* "": too long to be found again */
+    name_of(g_tracks[g], it->name, sizeof it->name);
+    if (!it->kind) sc_parts(it->name, g_sc_parts[g], it->artist, sizeof it->artist, it->title, sizeof it->title, src, sizeof src);
+    else {
+        snprintf(it->title, sizeof it->title, "%s", it->name);
+        snprintf(it->artist, sizeof it->artist, "%s", it->kind == 1 ? g_genre[f] : g_mm[g - g_f[f].first].artist);
+    }
+    utf8_cut(it->artist);
+    utf8_cut(it->title);
+}
+/* The entry of the lists an item is, -1 when it is in none. */
+static int item_index(const struct item *it) {
+    char k[2100];
+    int from = it->kind == 0 ? 0 : it->kind == 1 ? g_f[0].n : g_f[g_music].first, to = it->kind == 0 ? g_f[0].n : it->kind == 1 ? g_f[g_music].first : g_nt;
+    size_t l = strlen(it->key);
+    for (int g = from; l && g < to; g++) {
+        if (strncmp(url_of(g_tracks[g]), it->key, 24)) continue;   /* most differ here already */
+        fav_key(g, k, sizeof k);
+        if (!strcmp(k, it->key)) return g;
+    }
+    return -1;
+}
+/* Which entry of the lists plays, -1 for none of them; its place in folder f, or -1. */
+static int now_index(void) { return g_ext_on ? item_index(&g_ext) : g_nt ? cur_index() : -1; }
+static int now_in(int f) {
+    int g = now_index();
+    return g >= 0 && folder_of(g) == f ? g - g_f[f].first : -1;
+}
+static int now_folder(void) { return g_ext_on ? (g_ext.kind ? g_music : 0) : g_fcur; }
+/* What the player opens for it; "" when it is gone. */
+static void item_entry(const struct item *it, char *out, size_t cap) {
+    int g = it->kind ? item_index(it) : -1;
+    out[0] = 0;
+    if (g >= 0) snprintf(out, cap, "%s", g_tracks[g]);
+    else if (!it->kind) snprintf(out, cap, "%s=%s", it->name, it->key);
+}
+/* The list a command names ("found 3"), its entry's number in *k. */
+static struct item *item_list(const char *p, int *n, int *k) {
+    static const struct { const char *name; struct item *at; int *n; } X[] = { { "found ", g_found, &g_nfound }, { "queue ", g_queue, &g_nqueue }, { "recent ", g_recent, &g_nrecent } };
+    for (int i = 0; i < 3; i++) {
+        size_t l = strlen(X[i].name);
+        if (!strncmp(p, X[i].name, l)) { *n = *X[i].n; *k = atoi(p + l); return X[i].at; }
+    }
+    return NULL;
+}
+static void queue_drop(int i) { memmove(g_queue + i, g_queue + i + 1, (size_t)(g_nqueue - i - 1) * sizeof *g_queue); g_nqueue--; }
+static void recent_save(void) {
+    FILE *f = fopen(DATA "/recent.txt.tmp", "w");
+    for (int i = 0; f && i < g_nrecent; i++) {
+        const struct item *it = &g_recent[i];
+        fprintf(f, "%d\t%d\t%s\t%s\t%s\t%s\n", it->kind, it->secs, it->key, it->name, it->artist, it->title);
+    }
+    if (f && !fclose(f)) rename(DATA "/recent.txt.tmp", DATA "/recent.txt");
+}
+static void recent_load(void) {
+    char l[1800];
+    FILE *f = fopen(DATA "/recent.txt", "r");
+    while (f && g_nrecent < RECENT_MAX && fgets(l, sizeof l, f)) {
+        char *c[6] = { l };
+        int n = 1;
+        l[strcspn(l, "\r\n")] = 0;
+        for (; n < 6 && (c[n] = strchr(c[n - 1], '\t')); n++) *c[n]++ = 0;
+        struct item *it = &g_recent[g_nrecent];
+        if (n < 6 || !c[2][0] || strlen(c[2]) >= sizeof it->key || atoi(c[0]) < 0 || atoi(c[0]) > 2) continue;
+        memset(it, 0, sizeof *it);
+        it->kind = atoi(c[0]);
+        it->secs = atoi(c[1]);
+        snprintf(it->key, sizeof it->key, "%s", c[2]);
+        snprintf(it->name, sizeof it->name, "%s", c[3]);
+        snprintf(it->artist, sizeof it->artist, "%s", c[4]);
+        snprintf(it->title, sizeof it->title, "%s", c[5]);
+        g_nrecent++;
+    }
+    if (f) fclose(f);
+}
+/* What plays goes to the top of what played last. */
+static void recent_add(void) {
+    int at = 0;
+    if (!g_now.key[0] || !g_now.name[0]) return;
+    while (at < g_nrecent && (g_recent[at].kind != g_now.kind || strcmp(g_recent[at].key, g_now.key))) at++;
+    if (!at && g_nrecent) return;
+    if (at == g_nrecent) { if (g_nrecent < RECENT_MAX) g_nrecent++; else at--; }
+    memmove(g_recent + 1, g_recent, (size_t)at * sizeof *g_recent);
+    g_recent[0] = g_now;
+    for (char *p = g_recent[0].name; *p; p++) if ((unsigned char)*p < 0x20) *p = ' ';
+    for (char *p = g_recent[0].title; *p; p++) if ((unsigned char)*p < 0x20) *p = ' ';
+    for (char *p = g_recent[0].artist; *p; p++) if ((unsigned char)*p < 0x20) *p = ' ';
+    recent_save();
+}
+/* The track radio, at the start of every entry: a SoundCloud track that is not one of the similar ones itself begins a
+   new set, and near a set's end more is asked for. */
+static void radio_tick(void) {
+    if (!g_radio || g_from_queue) return;
+    if (g_now.kind) { if (!g_set_on) g_set_radio = g_nset = 0; return; }
+    if (!g_set_on || !g_set_radio) {
+        g_set[0] = g_now;
+        g_nset = 1;
+        g_set_pos = 0;
+        g_set_radio = 1;
+        g_radio_asked = 0;
+    }
+    if (g_set_pos + 2 < g_nset || g_radio_asked) return;
+    g_radio_asked = job_start(1, g_set[g_nset - 1].key);
+}
+/* What the searches brought. */
+static void jobs_tick(void) {
+    struct job *j = job_take(0);
+    if (j) {
+        g_find_state = j->n < 0 ? -1 : 0;
+        g_nfound = j->n < 0 ? 0 : j->n;
+        for (int i = 0; i < g_nfound; i++) item_of_sc(&g_found[i], &j->t[i]);
+        L("search: %d tracks", j->n);
+        free(j->t);
+        free(j);
+    }
+    if (!(j = job_take(1))) return;
+    int added = 0;
+    g_radio_asked = 0;
+    for (int again = 0; again < 2 && !added; again++)           /* first only what did not play lately */
+        for (int i = 0; g_set_radio && i < j->n; i++) {
+            int seen = 0;
+            for (int k = 0; k < g_nset && !seen; k++) seen = !strcmp(g_set[k].key, j->t[i].page);
+            for (int k = 0; k < g_nrecent && !seen && !again; k++) seen = !strcmp(g_recent[k].key, j->t[i].page);
+            if (seen) continue;
+            if (g_nset == SET_MAX) {                            /* the oldest ones go; what plays stays */
+                int cut = g_set_pos < 50 ? g_set_pos : 50;
+                if (!cut) break;
+                memmove(g_set, g_set + cut, (size_t)(g_nset - cut) * sizeof *g_set);
+                g_nset -= cut;
+                g_set_pos -= cut;
+            }
+            item_of_sc(&g_set[g_nset++], &j->t[i]);
+            added++;
+        }
+    L("track radio: %d similar tracks", added);
+    free(j->t);
+    free(j);
+}
+/* A SoundCloud track that is in no list joins the SoundCloud list for good: <data>/soundcloud.saved, which every sync
+   puts behind the profiles' tracks, and the list as it is now. */
+static int sc_save_track(const struct item *it) {
+    static const char *const file[4] = { DATA "/soundcloud.saved", DATA "/soundcloud.list", DATA "/soundcloud.parts", DATA "/soundcloud.dates" };
+    int ok = 0;
+    for (int i = 0; i < 4; i++) {
+        FILE *f = i < 2 || !access(file[i], F_OK) ? fopen(file[i], "a") : NULL;
+        if (!f) continue;
+        if (i == 0) fprintf(f, "%s\t%s\t%s\t%s\n", it->key, it->name, it->artist, it->title);
+        if (i == 1) fprintf(f, "%s=%s\n", it->name, it->key);
+        if (i == 2) fprintf(f, "%s\t%s\tFavorites\n", it->artist, it->title);
+        if (i == 3) fputc('\n', f);
+        ok += !fclose(f) && i < 2;
+    }
+    return ok == 2;
+}
+static void sc_unsave_track(const char *page) {
+    char l[800];
+    size_t n = strlen(page);
+    FILE *in = fopen(DATA "/soundcloud.saved", "r"), *out = in ? fopen(DATA "/soundcloud.saved.tmp", "w") : NULL;
+    while (out && fgets(l, sizeof l, in)) if (strncmp(l, page, n) || l[n] != '\t') fputs(l, out);
+    if (in) fclose(in);
+    if (out && !fclose(out)) rename(DATA "/soundcloud.saved.tmp", DATA "/soundcloud.saved");
+}
+/* The item in or out of the favourites, as fav_toggle. */
+static int item_fav(const struct item *it) {
+    struct item copy = *it;                         /* load_list and the lists may move */
+    int g = item_index(&copy);
+    if (g < 0) {
+        if (copy.kind || !copy.key[0] || g_nfav >= FAV_MAX || !sc_save_track(&copy)) return -1;
+        load_list();
+        if ((g = item_index(&copy)) < 0) return -1;
+    }
+    int r = fav_toggle(g);
+    if (!r && !copy.kind) sc_unsave_track(copy.key);
+    return r;
+}
+/* Starts item k of a list. */
+static int item_play(struct item *list, int n, int k) {
+    if (k < 0 || k >= n) return C_NONE;
+    struct item it = list[k];
+    int g = item_index(&it);
+    if (list == g_queue) queue_drop(k);
+    if (list == g_found) {                          /* next and previous go through what was found */
+        memcpy(g_set, g_found, (size_t)n * sizeof *g_set);
+        g_nset = n;
+        g_set_pos = k;
+        g_set_on = 1;
+        g_set_radio = g_radio_asked = 0;
+    } else if (g >= 0) {                            /* an entry of the lists: from its own folder */
+        int f = folder_of(g);
+        g_f[f].pos = g - g_f[f].first;
+        g_scope_kind = -1;
+        if (f == g_fcur) { g_want_play = g_f[f].pos; return C_PLAY; }
+        g_want_folder = f;
+        return C_FOLDER;
+    } else if (it.kind) return C_NONE;
+    else { g_set[0] = it; g_nset = 1; g_set_pos = 0; g_set_on = 1; g_set_radio = g_radio_asked = 0; }
+    g_ext = it;
+    return C_EXT;
+}
+/* Any other track of the set; it has at least three. */
+static int set_other(void) {
+    g_seed = g_seed * 1103515245u + 12345u;
+    return (g_set_pos + 1 + (int)((g_seed >> 16) % (unsigned)(g_nset - 1))) % g_nset;
+}
+/* What comes after (back: before) what played, when that is no matter of the folders: 1 with it in g_ext, 2 when the
+   folder's current entry is next. c: C_NONE it ended, C_NEXT, C_PREV. */
+static int ext_step(int c) {
+    int was_ext = g_ext_on, was_set = g_set_on, was_radio = g_set_radio;
+    if (c != C_PREV)
+        while (g_nqueue) {
+            char e[8];
+            g_ext = g_queue[0];
+            queue_drop(0);
+            item_entry(&g_ext, e, sizeof e);
+            if (!e[0]) continue;                    /* its file or server is gone */
+            g_ext_on = g_from_queue = 1;
+            return 1;
+        }
+    int queued = g_from_queue;
+    g_from_queue = 0;
+    if (g_set_on && queued && c == C_PREV) { g_ext = g_set[g_set_pos]; g_ext_on = 1; return 1; }
+    if (g_set_radio && !g_radio && g_set_on) g_set_on = 0;                       /* switched off: back to the list */
+    if (g_set_radio && g_radio && (g_set_on || (!was_ext && c != C_PREV) || queued)) {
+        if (c != C_PREV && g_set_pos + 1 < g_nset) { g_ext = g_set[++g_set_pos]; g_ext_on = g_set_on = 1; return 1; }
+        if (c == C_PREV && g_set_on && g_set_pos > 0) { g_ext = g_set[--g_set_pos]; return g_ext_on = 1; }
+        g_set_on = 0;
+    } else if (g_set_on) {
+        int at = c == C_PREV ? g_set_pos - 1 : g_shuffle && g_nset > 2 ? set_other() : g_set_pos + 1;
+        if (at >= 0 && at < g_nset) { g_set_pos = at; g_ext = g_set[at]; g_ext_on = 1; return 1; }
+        g_set_on = 0;
+    }
+    g_ext_on = 0;
+    if (was_ext && (c == C_PREV || is_live(g_fcur))) return 2;   /* back to what played before, */
+    return was_set && !was_radio ? 2 : 0;                        /* or on in its folder */
+}
+/* For the overlay's thread: where what plays is, in seconds. */
+void player_progress(int *at, int *length) {
+    *at = g_seek_ms >= 0 ? (int)(g_seek_ms / 1000) : (int)(g_played / 48000);
+    *length = g_dur_s;
+}
+
 // ---------------- control ----------------
 static int g_ctl = -1;
 /* A SoundCloud track as a line of an answer: "name<TAB>artist<TAB>title", the name being the key of its picture. */
@@ -963,13 +1341,34 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     int m = 0;
     /* On foot the radio is silent. The menu opening, or anything that asks for music, switches to the direct output. */
     if (g_on_foot && !g_direct && (!strncmp(c, "direct", 6) || !strncmp(c, "resume", 6) || !strncmp(c, "play ", 5) || !strncmp(c, "goto ", 5) ||
-                                    !strncmp(c, "cat ", 4) || !strncmp(c, "next", 4) || !strncmp(c, "prev", 4) || !strncmp(c, "try ", 4))) {
+                                    !strncmp(c, "cat ", 4) || !strncmp(c, "next", 4) || !strncmp(c, "prev", 4) || !strncmp(c, "try ", 4) || !strncmp(c, "xplay ", 6))) {
         g_direct = 1;
         g_paused = 0;
         L("direct: on foot, the PS5's own audio output takes over");
     }
     /* asking for an entry ends a pause, wherever the player stands */
-    if (!strncmp(c, "play ", 5) || !strncmp(c, "goto ", 5) || !strncmp(c, "cat ", 4) || !strncmp(c, "try ", 4)) g_paused = 0;
+    if (!strncmp(c, "play ", 5) || !strncmp(c, "goto ", 5) || !strncmp(c, "cat ", 4) || !strncmp(c, "try ", 4) || !strncmp(c, "xplay ", 6)) g_paused = 0;
+    if (!strncmp(c, "xplay ", 6)) {
+        int n = 0, k = 0;
+        struct item *l = item_list(c + 6, &n, &k);
+        return l ? item_play(l, n, k) : C_NONE;
+    }
+    if (!strncmp(c, "xclear", 6)) { g_nqueue = 0; return C_NONE; }
+    if (!strncmp(c, "xdel ", 5)) { int k = atoi(c + 5); if (k >= 0 && k < g_nqueue) queue_drop(k); return C_NONE; }
+    if (!strncmp(c, "repeat ", 7)) { g_repeat = !strncmp(c + 7, "on", 2); opts_save(); L("ctl: %s", c); return C_NONE; }
+    if (!strncmp(c, "radio ", 6)) {
+        g_radio = !strncmp(c + 6, "on", 2);
+        opts_save();
+        L("ctl: %s", c);
+        radio_tick();                               /* for what plays already */
+        return C_NONE;
+    }
+    if (!strncmp(c, "fx ", 3)) {
+        char nm[12];
+        int v;
+        if (sscanf(c + 3, "%11[a-z] %d", nm, &v) == 2 && fx_put(nm, v)) opts_save();
+        return C_NONE;
+    }
     if (!strncmp(c, "try ", 4)) return dir_entry(atoi(c + 4), g_preview, sizeof g_preview) ? C_PREVIEW : C_NONE;
     if (!strncmp(c, "del ", 4)) {                   /* station N (0 = the first) out of stations.txt; its folder is N + 1 */
         int want = atoi(c + 4), n = 0, gone = 0;
@@ -1014,15 +1413,15 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     if (!strncmp(c, "foot ", 5)) { g_foot_pause = !strncmp(c + 5, "pause", 5); opts_save(); L("ctl: %s", c); return C_NONE; }
     if (!strncmp(c, "notify ", 7)) { g_notify = !strncmp(c + 7, "on", 2); opts_save(); L("ctl: %s", c); return C_NONE; }
     if (!strncmp(c, "shuffle ", 8)) { g_shuffle = !strncmp(c + 8, "on", 2); opts_save(); L("ctl: %s", c); return C_NONE; }
-    if (!strncmp(c, "fvol ", 5)) { int v = atoi(c + 5); if (v >= 0 && v <= 100) { g_foot_vol = v; opts_save(); } return C_NONE; }
+    if (!strncmp(c, "fvol ", 5)) { int v = atoi(c + 5); if (v >= 0 && v <= VOL_MAX) { g_foot_vol = v; opts_save(); } return C_NONE; }
     if (!strncmp(c, "vol ", 4)) {                  /* with the blank: "volstep" is another command */
         int v = atoi(c + 4);
-        if (v >= 0 && v <= 100) { g_volume = v; if (g_ring) put_gain(); opts_save(); }
+        if (v >= 0 && v <= VOL_MAX) { g_volume = v; if (g_ring) put_gain(); opts_save(); }
         return C_NONE;
     }
     if (!strncmp(c, "folder", 6) || !strncmp(c, "cat ", 4)) {
         int k = atoi(c + (c[0] == 'f' ? 6 : 4));
-        if (k < 0 || k >= g_nf || !g_f[k].n || k == g_fcur) return C_NONE;
+        if (k < 0 || k >= g_nf || !g_f[k].n || (k == g_fcur && !g_ext_on)) return C_NONE;
         g_want_folder = k;
         g_scope_kind = -1;
         return C_FOLDER;
@@ -1054,12 +1453,46 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     if (!strncmp(c, "build", 5))                    /* the kind of build and the version, for a new start (instance.h) */
         m = snprintf(a, sizeof a, "%s %s", RADIO_BUILD, RADIO_VERSION);
     else if (!strncmp(c, "status", 6))
-        m = snprintf(a, sizeof a, "%s %d/%d vol %d %s", g_paused ? "paused" : "playing", g_f[g_fcur].pos + 1, g_f[g_fcur].n, g_volume, g_title);
+        m = snprintf(a, sizeof a, "%s %d/%d vol %d %s", g_paused ? "paused" : "playing", now_in(now_folder()) + 1, g_f[now_folder()].n, g_volume, g_title);
     else if (!strncmp(c, "time", 4))                /* seconds played, length, 1 while somebody hears it, offline, in the favourites */
         m = snprintf(a, sizeof a, "%d %d %d %d %d", g_seek_ms >= 0 ? (int)(g_seek_ms / 1000) : (int)(g_played / 48000), g_dur_s,
-                     !g_paused && (g_heard == 1 || g_room || (g_direct && g_on_foot && !g_game_paused)), g_offline, g_in_favs);
+                     !g_paused && (g_heard == 1 || g_room || (g_direct && g_on_foot && !g_game_paused)), g_offline, g_in_favs && !g_ext_on);
+    else if (!strncmp(c, "sfind ", 6)) {            /* a search or a link */
+        const char *q = c + 6 + strspn(c + 6, " ");
+        if (*q && job_start(0, q)) { g_find_state = 1; g_nfound = 0; }
+        m = snprintf(a, sizeof a, "ok");
+    } else if (!strncmp(c, "xopts", 5))
+        m = snprintf(a, sizeof a, "%d %d %d %d %d %d %d %d", g_repeat, g_radio, g_bass, g_speed, g_reverb, g_fade, g_nqueue, g_ext_on);
+    else if (!strncmp(c, "xnow", 4))                /* 1 when it plays from beside the folders, its name, artist, title */
+        m = snprintf(a, sizeof a, "%d\t%s\t%s\t%s", g_ext_on, g_ext.name, g_ext.artist, g_ext.title);
+    else if (!strncmp(c, "xlist ", 6)) {
+        int n = 0, first = 0, mine = -1;
+        const struct item *l = item_list(c + 6, &n, &first);
+        if (first < 0 || first > n) first = first < 0 ? 0 : n;
+        for (int i = 0; l && l != g_queue && i < n && mine < 0; i++) if (l[i].kind == g_now.kind && g_now.key[0] && !strcmp(l[i].key, g_now.key)) mine = i;
+        if (l) m = snprintf(a, sizeof a, "%d %d %d", n, mine, l == g_found ? g_find_state : 0);
+        for (int i = first; l && i < n && i < first + 8 && m < (int)sizeof a - 560; i++) {   /* a row: 555 bytes at most */
+            int g = item_index(&l[i]);
+            m += snprintf(a + m, sizeof a - (size_t)m, "\n%s\t%s\t%s\t%d\t%d\t%d", l[i].name, l[i].artist, l[i].title, l[i].kind, l[i].secs, g >= 0 && g_fav_of[g] >= 0);
+        }
+    } else if (!strncmp(c, "xadd ", 5)) {           /* into the queue; a station would never end */
+        int n = 0, k = -1, f = -1;
+        const struct item *l = item_list(c + 5, &n, &k);
+        struct item it = { 0 };
+        if (l && k >= 0 && k < n) it = l[k];
+        else if (!l && sscanf(c + 5, "%d %d", &f, &k) == 2 && f >= 0 && f < g_nf && k >= 0 && k < g_f[f].n) item_of(&it, g_f[f].first + k);
+        int ok = it.key[0] && it.kind != 1 && g_nqueue < QUEUE_MAX;
+        if (ok) g_queue[g_nqueue++] = it;
+        m = snprintf(a, sizeof a, "%d", ok ? g_nqueue : -1);
+    } else if (!strncmp(c, "xfav ", 5)) {
+        int n = 0, k = -1;
+        const struct item *l = item_list(c + 5, &n, &k);
+        if (!strncmp(c + 5, "now", 3)) { l = &g_now; n = 1; k = 0; }
+        int r = l && k >= 0 && k < n && l[k].key[0] ? item_fav(&l[k]) : -2;
+        m = snprintf(a, sizeof a, "%s", r == 1 ? "1" : r == 0 ? "0" : r == -1 ? "full" : "?");
+    }
     else if (!strncmp(c, "favs ", 5)) {            /* "favs N": "<favourites> <the playing one or -1>", then 8 rows from N */
-        int first = atoi(c + 5), g0 = g_nt ? cur_index() : -1;
+        int first = atoi(c + 5), g0 = now_index();
         if (first < 0 || first > g_nfavlist) first = first < 0 ? 0 : g_nfavlist;
         m = snprintf(a, sizeof a, "%d %d", g_nfavlist, g0 >= 0 ? fav_pos(g0) : -1);
         for (int i = first; i < g_nfavlist && i < first + 8 && m < (int)sizeof a - 560; i++) {   /* a row is at most 555 bytes */
@@ -1088,14 +1521,14 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     else if (!strncmp(c, "add ", 4)) { dir_add(atoi(c + 4)); m = snprintf(a, sizeof a, "ok"); }
     else if (!strncmp(c, "volstep ", 8)) {         /* on foot the direct output's own volume, else the radio's */
         int foot = g_on_foot && !g_room, *v = foot ? &g_foot_vol : &g_volume, d = atoi(c + 8);
-        *v = *v + d < 0 ? 0 : *v + d > 100 ? 100 : *v + d;
+        *v = *v + d < 0 ? 0 : *v + d > VOL_MAX ? VOL_MAX : *v + d;
         if (d) { if (!foot && g_ring) put_gain(); opts_save(); }
         m = snprintf(a, sizeof a, "%d %d", foot, *v);
     } else if (!strncmp(c, "list ", 5)) {
         int f = -1, first = 0;
         if (sscanf(c + 5, "%d %d", &f, &first) >= 1 && f >= 0 && f < g_nf) {
             if (first < 0 || first > g_f[f].n) first = first < 0 ? 0 : g_f[f].n;   /* first + 8 below must not overflow */
-            m = snprintf(a, sizeof a, "%d %d", g_f[f].n, f == g_fcur ? g_f[f].pos : -1);
+            m = snprintf(a, sizeof a, "%d %d", g_f[f].n, now_in(f));
             for (int k = first; k < g_f[f].n && k < first + 8 && m < (int)sizeof a - 540; k++) {   /* a row: 532 bytes at most */
                 char nm[256];
                 const char *e = g_tracks[g_f[f].first + k], *dir = f == g_music ? g_mm[k].folder : "";
@@ -1114,12 +1547,12 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         const int *o = kind >= 0 ? order(f, kind) : NULL;
         if (first < 0 || first > n) first = first < 0 ? 0 : n;
         char line[4200] = "";
-        int l = 0;
+        int l = 0, now = f >= 0 ? now_in(f) : -1;
         for (int i = 0; o && i < n;) {             /* runs of one value in the sorted folder */
             int j = i;
             while (j < n && !strcasecmp(mkey(f, o[j], kind), mkey(f, o[i], kind))) j++;
             if (!mkey(f, o[i], kind)[0]) { i = j; continue; }
-            for (int k = i; k < j && g_fcur == f; k++) if (o[k] == g_f[f].pos) mine = ng;
+            for (int k = i; k < j && now >= 0; k++) if (o[k] == now) mine = ng;
             if (ng >= first && ng < first + 8 && l < (int)sizeof line - 400) {
                 char nm[256];
                 name_of(g_tracks[g_f[f].first + o[i]], nm, sizeof nm);
@@ -1135,8 +1568,8 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
         int f = group_folder(&p), kind = f >= 0 ? kind_of(p, &kl) : -1, first = 0, at = 0;
         if (!f && kind != 5) kind = -1;
         if (kind >= 0 && sscanf(p + kl, " %d %n", &first, &at) == 1 && at) {
-            int n = group_members(f, kind, p + kl + at, g_scope), mine = -1;
-            for (int i = 0; i < n && g_fcur == f; i++) if (g_scope[i] == g_f[f].pos) mine = i;
+            int n = group_members(f, kind, p + kl + at, g_scope), mine = -1, now = now_in(f);
+            for (int i = 0; i < n && now >= 0; i++) if (g_scope[i] == now) mine = i;
             m = snprintf(a, sizeof a, "%d %d", n, mine);
             if (first < 0 || first > n) first = first < 0 ? 0 : n;
             for (int i = first; i < n && i < first + 8 && m < (int)sizeof a - 550; i++) {   /* a row: 538 bytes at most */
@@ -1155,7 +1588,7 @@ static int do_cmd(const char *c, struct sockaddr_in *from, socklen_t fl) {
     else if (!strncmp(c, "cats", 4)) {
         /* "cats [N]": the folder that plays and how many there are, then their names from folder N on, as many as fit */
         int from_k = atoi(c + 4);
-        m = snprintf(a, sizeof a, "%d %d", g_fcur, g_music);
+        m = snprintf(a, sizeof a, "%d %d", now_folder(), g_music);
         for (int k = from_k > 0 ? from_k : 0; k < g_music && m < (int)sizeof a - 80; k++) {   /* a station's line: its name, 1 when a favourite */
             m += snprintf(a + m, sizeof a - (size_t)m, "\n%s", g_f[k].name);
             if (k) m = fav_mark(a, m, sizeof a, g_f[k].first);
@@ -1172,15 +1605,20 @@ static int poll_cmd(void) {
     socklen_t fl = sizeof from;
     ssize_t n;
     int r = C_NONE;
+#ifdef _WIN32
+    if (pc_off) return C_STOP;
+#endif
     if (dir_changed()) load_list();           /* a station added from the menu: the list again, what plays goes on */
+    jobs_tick();
+    if (g_pic_new) { g_pic_new = 0; if (g_pic_entry[0]) set_pic(g_pic_entry); }
     if (g_pad_event) {                            /* a button in the radio wheel */
         int ev = g_pad_event;
         g_pad_event = 0;
         if (ev == PAD_PAUSE) { g_paused = !g_paused; L("pad: %s", g_paused ? "pause" : "resume"); return C_NONE; }
         if (ev == PAD_NEXT) { L("pad: next"); return C_NEXT; }
-        if ((ev == PAD_VOL_DOWN || ev == PAD_VOL_UP) && !g_room) {     /* in the wheel: the volume in the vehicle, five at a time */
-            int v = g_volume + (ev == PAD_VOL_UP ? 5 : -5);
-            g_volume = v < 0 ? 0 : v > 100 ? 100 : v;
+        if ((ev == PAD_VOL_DOWN || ev == PAD_VOL_UP) && !g_room) {     /* in the wheel: the volume in the vehicle */
+            int v = g_volume + (ev == PAD_VOL_UP ? VOL_STEP : -VOL_STEP);
+            g_volume = v < 0 ? 0 : v > VOL_MAX ? VOL_MAX : v;
             put_gain();
             opts_save();
             L("pad: volume %d", g_volume);
@@ -1198,6 +1636,15 @@ static int poll_cmd(void) {
     return r;
 }
 
+/* Waits, and on the PC only until the menu asks: it asks some ten things for each key pressed, one after the other. */
+static void nap(int us) {
+#ifdef _WIN32
+    struct pollfd p = { .fd = g_ctl, .events = POLLIN };
+    if (g_ctl >= 0) { poll(&p, 1, us / 1000); return; }
+#endif
+    usleep((useconds_t)us);
+}
+
 // ---------------- playing one entry ----------------
 /* Sends what is in out[0..k) once the game has room. Returns a command, or C_NONE. A live stream that nobody
    hears is not held back: its audio is dropped so it stays live; a track waits. */
@@ -1213,22 +1660,58 @@ static int deliver(const int16_t *out, int k, int live) {
             long oq = r ? foot_audio_fill() : -1;
             if (oq >= 0 && oq < OUT_HIGH) {
                 static int16_t loud[PKT * 2];         /* the game applies the volume for the radio; here it is ours to do */
-                for (int j = 0; j < k * 2; j++) loud[j] = (int16_t)(out[j] * g_foot_vol / 100);
+                for (int j = 0; j < k * 2; j++) loud[j] = (int16_t)(out[j] * (g_foot_vol > 100 ? 100 : g_foot_vol) / 100);
                 foot_audio_write(loud, (uint32_t)k);
-                g_played += (uint64_t)k;
+                g_played += k * (live ? 1.0 : g_speed / 100.0);
                 return C_NONE;
             }
             usleep(oq < 0 ? 20000 : 4000);
             continue;
         }
         if (g_paused || (g_on_foot && !g_room && !live && (g_foot_pause || g_direct))) q = RI_HIGH;   /* a track waits; a station's audio is dropped below */
-        if (q >= 0 && q < RI_HIGH) { ri_write(out, (uint32_t)k); g_played += (uint64_t)k; return C_NONE; }
+        if (q >= 0 && q < RI_HIGH) { ri_write(out, (uint32_t)k); g_played += k * (live ? 1.0 : g_speed / 100.0); return C_NONE; }
         if (live) {                               /* no ring, paused, or the station is not heard */
             if (full_since == 0) full_since = now_s();
             if (now_s() - full_since > 0.08) return C_NONE;   /* about one packet's time: drop it and read on */
         }
-        usleep(q < 0 ? 50000 : 8000);
+        nap(q < 0 ? 50000 : 8000);
     }
+}
+
+/* One packet through the effects and out. */
+static int send_packet(float *f, int live) {
+    static int16_t out[PKT * 2];
+    int v = g_direct && g_on_foot && !g_room ? g_foot_vol : g_volume;
+    struct fx_set s = { g_bass, g_reverb, v > 100 ? (float)v / 100 : 1 };
+    fx_run(f, PKT, &s);
+    for (int j = 0; j < PKT * 2; j++) out[j] = (int16_t)(f[j] > 32767 ? 32767 : f[j] < -32768 ? -32768 : f[j]);
+    return deliver(out, PKT, live);
+}
+
+/* The end of a track, kept while the next one opens and faded out under its first seconds. */
+static struct { as_stream *s; struct resampler rs; unsigned ch; int over, k; float rest[PKT * 2]; } g_tail;   /* rest: k frames that were ready already */
+static void tail_close(void) {
+    if (!g_tail.s) return;
+    as_close(g_tail.s);
+    resampler_close(&g_tail.rs);
+    memset(&g_tail, 0, sizeof g_tail);
+}
+/* Up to n frames of it. 0 when it has none right now; it is closed once it ended. */
+static int tail_read(float *f, int n) {
+    static int16_t in[CHUNK * 8];
+    int k = g_tail.s ? g_tail.k : 0;                 /* fewer than a packet, and n is one */
+    if (k) memcpy(f, g_tail.rest, (size_t)k * 2 * sizeof *f);
+    g_tail.k = 0;
+    while (g_tail.s && k < n) {
+        int got = (int)resampler_read(&g_tail.rs, f + 2 * k, (size_t)(n - k));
+        k += got;
+        if (got) continue;
+        if (g_tail.over) { tail_close(); break; }
+        long r = as_read(g_tail.s, in, CHUNK);
+        if (r == AS_WAIT) break;
+        if (r > 0) resampler_write(&g_tail.rs, in, (size_t)r, g_tail.ch); else { resampler_finish(&g_tail.rs); g_tail.over = 1; }
+    }
+    return k;
 }
 
 /* Opening an address takes up to a minute (playlist, SoundCloud, TLS, the first audio). A thread of its own does it,
@@ -1295,26 +1778,64 @@ static void open_drop(struct opening *o) {
 static as_stream *open_wait(struct opening *o, unsigned *rate, unsigned *ch, int *cmd) {
     for (; o;) {
         if (open_done(o)) { *rate = o->rate; *ch = o->ch; pthread_mutex_destroy(&o->mx); return o->s; }
-        int c = poll_cmd();
-        if (c) {
+        static float f[PKT * 2];
+        int n = tail_read(f, PKT);              /* the track before plays on meanwhile */
+        memset(f + 2 * n, 0, (size_t)(PKT - n) * 2 * sizeof *f);
+        int c = n ? send_packet(f, 0) : poll_cmd();
+        if (c && c != C_SEEK) {
             open_drop(o);
             *cmd = c;
             return NULL;
         }
+        if (n) continue;
         ri_fill();                              /* the pad and the game's state, as while playing */
         usleep(20000);
     }
     return NULL;
 }
 
+/* The loudness of a SoundCloud track for the web page and the menu, beside the playing: nothing waits for it. */
+struct wave { char page[400], name[256]; unsigned nr; };
+static volatile unsigned g_wave_nr;             /* counts the tracks: one skipped over needs none any more */
+static void *wave_thread(void *arg) {
+    static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
+    struct wave *w = arg;
+    pthread_mutex_lock(&mx);
+    int want = w->nr == g_wave_nr;
+#ifdef _WIN32
+    if (pc_off) want = 0;
+#endif
+    if (want && sc_art_large(DATA, w->page, w->name)) g_pic_new = 1;   /* the lists' small picture is not enough for the wheel */
+    if (want && !sc_wave(DATA, w->page, w->name)) L("soundcloud: no waveform for %s", w->name);
+    pthread_mutex_unlock(&mx);
+    free(w);
+    return NULL;
+}
+static void wave_start(const char *page, const char *name) {
+    pthread_t t;
+    struct wave *w = sc_is_soundcloud(page) ? malloc(sizeof *w) : NULL;
+    if (!w) return;
+    w->nr = ++g_wave_nr;
+    snprintf(w->page, sizeof w->page, "%s", page);
+    snprintf(w->name, sizeof w->name, "%s", name);
+    if (pthread_create(&t, NULL, wave_thread, w)) free(w); else pthread_detach(t);
+}
+
+/* The rate the resampler is told, so that the entry plays at `speed` percent. */
+static unsigned rate_at(unsigned rate, int speed) {
+    unsigned r = rate * (unsigned)speed / 100;
+    return speed == 100 ? rate : r < 8000 ? 8000 : r > 192000 ? 192000 : r;
+}
 static int play(const char *entry, int live) {
     unsigned rate = 0, ch = 0;
     char name[256];
     name_of(entry, name, sizeof name);
     snprintf(g_title, sizeof g_title, "%s", name);
+    g_pic_new = 0;
     set_pic(name);
     wheel_label(g_label, sizeof g_label, wheel_src_name(), live ? "" : name);
     put_label();
+    wave_start(url_of(entry), name);
     const char *key = strstr(url_of(entry), "api_key=");   /* a sign-in token stays out of the log */
     L("open %.*s", key ? (int)(key - url_of(entry)) : (int)strlen(url_of(entry)), url_of(entry));
     g_played = 0;
@@ -1333,6 +1854,7 @@ static int play(const char *entry, int live) {
     if (cmd) return cmd;
     if (!s) {
         L("cannot open: %s", o ? o->why : "out of memory");
+        tail_close();
         if (++fails >= 2 && o && o->probed) {
             asked = now_s();
             g_offline = o->offline;
@@ -1345,22 +1867,31 @@ static int play(const char *entry, int live) {
     }
     free(o);
     struct resampler rs, rs2;
-    if (resampler_open(&rs, rate)) { L("cannot resample %u Hz", rate); as_close(s); return C_NONE; }
+    int speed = live ? 100 : g_speed;
+    if (resampler_open(&rs, rate_at(rate, speed))) { L("cannot resample %u Hz", rate); as_close(s); return C_NONE; }
     g_dur_s = live ? 0 : (int)(as_length_ms(s) / 1000);
     if (!live && !g_dur_s) g_dur_s = listed_s;   /* a server's stream that sends no length: the length it listed */
     L("playing %s (%u Hz, %u ch, %d s)", name, rate, ch, g_dur_s);
     g_offline = 0;
     g_note_pending = 1;
-    static int16_t in[CHUNK * 8], out[PKT * 2];
-    static float outf[PKT * 2];
+    recent_add();
+    static int16_t in[CHUNK * 8];
+    static float outf[PKT * 2], under[PKT * 2];
+    int fade = g_tail.s ? g_fade * 48000 : 0, faded = 0;   /* the track before goes under this one */
     char shown[256] = "";
     int k = 0, end = 0;
     as_origin from;
     struct opening *seek = NULL;            /* the stream opened anew at g_seek_ms; this one plays until it is ready */
     long seek_asked = -1;
     g_can_seek = !live && g_dur_s > 0 && as_origin_of(s, &from);
-    ri_flush();
+    if (!fade) tail_close();                /* switched off meanwhile */
+    if (!g_tail.s) ri_flush();
+    g_played = 0;
     while (!end && !cmd) {
+        if (!live && speed != g_speed) {        /* slower or faster from here on; the pitch goes with it */
+            if (!resampler_open(&rs2, rate_at(rate, g_speed))) { resampler_close(&rs); rs = rs2; }
+            speed = g_speed;
+        }
         if (cmd == C_NONE && g_seek_ms >= 0 && !seek) {
             seek_asked = g_seek_ms;
             seek = open_start("", 0, &from, seek_asked);
@@ -1374,15 +1905,17 @@ static int play(const char *entry, int live) {
             free(seek);
             seek = NULL;
             if (n && g_seek_ms != seek_asked) { as_close(n); n = NULL; }   /* another press came meanwhile: that one */
-            if (n && !resampler_open(&rs2, nrate)) {
+            if (n && !resampler_open(&rs2, rate_at(nrate, speed))) {
                 as_close(s);
+                tail_close();
                 s = n;
                 ch = nch;
+                rate = nrate;
                 resampler_close(&rs);
                 rs = rs2;
                 k = 0;
                 ri_flush();
-                g_played = (uint64_t)at * 48;
+                g_played = at * 48.0;
                 L("seek: %ld s", at / 1000);
             } else if (n) { L("cannot resample %u Hz", nrate); as_close(n); }
             if (g_seek_ms == seek_asked) g_seek_ms = -1;
@@ -1392,9 +1925,24 @@ static int play(const char *entry, int live) {
         else if (got > 0) resampler_write(&rs, in, (size_t)got, ch); else { resampler_finish(&rs); end = 1; }
         for (int n; !cmd && (n = (int)resampler_read(&rs, outf + 2 * k, PKT - k)) > 0;) {
             if ((k += n) < PKT) continue;
-            for (int j = 0; j < PKT * 2; j++) { float v = outf[j]; out[j] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
-            cmd = deliver(out, PKT, live);
+            if (faded < fade) {                   /* equal power: as loud in the middle as at both ends */
+                int n2 = tail_read(under, PKT);
+                float a = (float)faded / (float)fade * 1.5707963f, in_g = sinf(a), out_g = cosf(a);
+                for (int j = 0; j < PKT * 2; j++) outf[j] = outf[j] * in_g + (j < n2 * 2 ? under[j] * out_g : 0);
+                if ((faded += PKT) >= fade) tail_close();
+            }
+            cmd = send_packet(outf, live);
             k = 0;
+        }
+        /* near its end, with time for the next one to open: it goes on as the tail of that one */
+        if (!cmd && !end && !live && !seek && g_seek_ms < 0 && g_fade && !g_repeat && g_dur_s > 4 * g_fade + 20 && !g_tail.s &&
+            g_played / 48000 > g_dur_s - g_fade - 4) {
+            g_tail.s = s;
+            g_tail.rs = rs;
+            g_tail.ch = ch;
+            memcpy(g_tail.rest, outf, (size_t)(g_tail.k = k) * 2 * sizeof *outf);
+            g_can_seek = 0;
+            return C_NONE;
         }
         if (cmd == C_SEEK) cmd = C_NONE;    /* g_seek_ms holds where to: opened at the top of the loop */
         if (live) {                               /* a station: the song its stream names */
@@ -1469,6 +2017,7 @@ static int check_station(const char *url, char *why, size_t cap) {
 /* What plays now is what the next start begins with. */
 static void remember(void) {
     char name[256];
+    if (g_ext_on) return;
     name_of(g_tracks[cur_index()], name, sizeof name);
     if (is_live(g_fcur)) name[0] = 0;               /* a station is its folder */
     if (!strcmp(g_f[g_fcur].name, g_last_folder) && !strcmp(name, g_last_track)) return;
@@ -1492,7 +2041,7 @@ static int net_op(const char *op, char *body, char *out, size_t cap) {
     if (!strcmp(op, "dirs")) return netfs_dirs(f[0], f[1], f[2], f[3], f[4], out, cap);
     if (!strcmp(op, "sources")) return netfs_sources(out, cap);
     if (!strcmp(op, "add")) return netfs_add(f[0], f[1], f[2], f[3], out, cap);   /* address, user, password, name */
-    if (!strcmp(op, "del")) return netfs_del(atoi(f[0]), out, cap);
+    if (!strcmp(op, "del")) return netfs_del_named(atoi(f[0]), f[1], out, cap);
     if (!strcmp(op, "scan")) return netfs_scan(out, cap);
     if (!strcmp(op, "progress")) return netfs_progress(out, cap);
     if (!strcmp(op, "jf_find")) return jf_find(out, cap);
@@ -1523,6 +2072,18 @@ static int dir_hold(void) {
 /* The PS5's plain text notice, as other payloads show it when they load. */
 int sceKernelSendNotificationRequest(int device, void *req, size_t size, int blocking);
 static void ps5_notice(const char *head, const char *second);
+#ifdef _WIN32                           /* no nanoDNS there; the menu's key and the page's address */
+#define HINT_OFFLINE(lang) ((void)(lang), "")
+#include "../pc/ingame.h"
+static const char *HINT_LOADED(int lang) {
+    static char t[160];
+    tr_fmt(t, sizeof t, tr_in(lang, T_LOADED_HINT), ingame_key(KEY_MENU));
+    return t;
+}
+#else
+#define HINT_OFFLINE(lang) tr_in(lang, T_CHECK_DNS)
+#define HINT_LOADED(lang) tr_in(lang, T_LOADED_HINT)
+#endif
 
 /* The internet, asked at the start and every minute while it is away. The radio resolves public names itself over
    this same address, so the PS5's own name service is not asked: a blocker there does not stop the music. */
@@ -1547,7 +2108,7 @@ static void net_warn(void) {
     char head[96];
     int lang = player_lang();
     snprintf(head, sizeof head, "Free Radio FM: %s", tr_in(lang, T_NO_INTERNET));
-    ps5_notice(head, tr_in(lang, T_CHECK_DNS));
+    ps5_notice(head, HINT_OFFLINE(lang));
 }
 
 static void ps5_notice(const char *head, const char *second) {
@@ -1576,11 +2137,19 @@ static void ask_running(const char *cmd, char *reply, size_t cap) {
 #ifdef RADIO_ONE
 int radio_one_started(void);                      /* src/one/main.c: starts the menu's thread */
 #endif
+#ifdef _WIN32
+#define LOCK_TRIES 150                  /* a copy just switched off may still be opening a station */
+void radio_one_wait(void);              /* src/pc/ingame.c: until the menu's thread has ended */
+#else
+#define LOCK_TRIES 30
+#endif
 
 int main(void) {
     /* The ELF loader calls every payload "payload.elf". A name of its own tells a payload manager and a log which
        process this is. The kernel keeps 19 signs, so the name goes without its ending. */
+#ifndef _WIN32
     (void)syscall(SYS_thr_set_name, -1, !strcmp(RADIO_BUILD, "one") ? "gta6-free-radio-fm" : "gta6-frfm-player");
+#endif
     mkdir(DATA, 0777);
     mkdir(DATA "/music", 0755);
     netfs_http_get = http_get;
@@ -1595,9 +2164,12 @@ int main(void) {
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     int lock = socket(AF_INET, SOCK_DGRAM, 0);
     for (int i = 0;; i++) {                       /* an older copy of either build, or VI-Patch's own player, may hold the lock: ask it to stop */
+#ifdef _WIN32
+        if (pc_off) { if (lock >= 0) close(lock); return 0; }   /* a still newer copy came: this one must not stop it */
+#endif
         a.sin_port = htons(RADIO_LOCK_PORT);
         if (lock >= 0 && !bind(lock, (struct sockaddr *)&a, sizeof a)) break;
-        if (i >= 30) return 1;
+        if (i >= LOCK_TRIES) return 1;
         int c = socket(AF_INET, SOCK_DGRAM, 0);
         a.sin_port = htons(RADIO_CTL_PORT);
         if (c >= 0) { sendto(c, "stop", 4, 0, (struct sockaddr *)&a, sizeof a); close(c); }
@@ -1616,7 +2188,7 @@ int main(void) {
         int lang = player_lang();
         char head[128];
         tr_fmt(head, sizeof head, tr_in(lang, T_LOADED), RADIO_VERSION);
-        ps5_notice(head, tr_in(lang, T_LOADED_HINT));
+        ps5_notice(head, HINT_LOADED(lang));
     }
     { pthread_t th; if (!pthread_create(&th, NULL, net_watch, NULL)) pthread_detach(th); }
     g_seed = (unsigned)time(NULL) ^ (unsigned)getpid() << 16;
@@ -1629,6 +2201,8 @@ int main(void) {
     foot_audio_init(L);
     dir_init(DATA, check_station, fetch_icon, dir_hold, L);
     mkdir(DATA "/icons", 0755);
+    mkdir(DATA "/xcovers", 0755);
+    recent_load();
     g_ctl = socket(AF_INET, SOCK_DGRAM, 0);
     a.sin_port = htons(RADIO_CTL_PORT);           /* loopback only: the web page and the menu run on the PS5 itself */
     if (g_ctl < 0 || bind(g_ctl, (struct sockaddr *)&a, sizeof a)) { L("control port busy"); if (g_ctl >= 0) close(g_ctl); g_ctl = -1; }
@@ -1645,19 +2219,29 @@ int main(void) {
     web_http = web_get;
     web_net = net_op;
     web_log = L;
-    if (web_start(DATA, 9180)) L("web: could not start"); else L("web: page on port 9180");
+    if (web_start(DATA, RADIO_WEB_PORT)) L("web: could not start"); else L("web: page on port %d", RADIO_WEB_PORT);
     if (!g_nt) { L("nothing to play: " DATA "/stations.txt and soundcloud.list are empty"); }
 
     for (int fails = 0;;) {
-        if (!g_nt) { int c = poll_cmd(); if (c == C_STOP) break; if (c == C_RELOAD) load_list(); usleep(200000); continue; }
-        int pv = g_preview[0] != 0, live = pv || is_live(g_fcur);
-        if (!pv) remember();
-        int c = play(pv ? g_preview : g_tracks[cur_index()], live);
+        if (!g_nt && !g_ext_on) { int c = poll_cmd(); if (c == C_EXT) { g_ext_on = 1; continue; } if (c == C_STOP) break; if (c == C_RELOAD) load_list(); nap(20000); continue; }   /* the menu asks several things in a row and waits for each */
+        static char ext[2400];
+        int pv = g_preview[0] != 0, live = pv || (!g_ext_on && is_live(g_fcur));
+        if (!pv && g_ext_on) {
+            item_entry(&g_ext, ext, sizeof ext);
+            if (!ext[0]) { g_ext_on = g_set_on = g_from_queue = 0; continue; }
+            g_now = g_ext;
+        } else if (!pv) { remember(); item_of(&g_now, cur_index()); }
+        else { memset(&g_now, 0, sizeof g_now); g_now.kind = 1; }   /* a station listened to: not among what played last */
+        if (!pv) radio_tick();
+        int c = play(pv ? g_preview : g_ext_on ? ext : g_tracks[cur_index()], live);
+        if (c != C_NONE) tail_close();
         struct folder *f = &g_f[g_fcur];
         if (c == C_PREVIEW) continue;               /* (another) station to listen to */
         if (pv) { g_preview[0] = 0; if (c == C_NONE) continue; }   /* it ended or did not open: back to what played before */
         if (c == C_STOP) break;
         if (c == C_RELOAD) { load_list(); continue; }
+        if (c == C_EXT) { g_ext_on = 1; g_from_queue = 0; continue; }
+        if (c == C_FOLDER || c == C_PLAY) g_ext_on = g_set_on = g_from_queue = 0;
         if (c == C_FOLDER && g_want_folder >= 0) {
             g_fcur = g_want_folder;
             g_want_folder = -1;
@@ -1673,6 +2257,13 @@ int main(void) {
         }
         if (c == C_PLAY && g_want_play >= 0) { f->pos = g_want_play; g_want_play = -1; g_in_favs = g_want_favs; g_want_favs = 0; continue; }
         g_want_favs = 0;
+        if (c == C_NONE && g_repeat && !live && !g_open_failed) continue;   /* the same one again */
+        if (c == C_NONE || c == C_NEXT || c == C_PREV) {
+            int was_ext = g_ext_on, x = ext_step(c);
+            if (x == 1) continue;
+            if (!g_nt || x == 2) continue;
+            if (was_ext && c == C_NONE) c = C_NEXT;             /* a queued one ended: on in the folder */
+        }
         if (!g_open_failed || c != C_NONE) fails = 0;
         if (c == C_NONE && f->n == 1) {             /* a station's stream ended or failed: the same station again, */
             if (!g_open_failed || ++fails < 2) continue;
@@ -1690,5 +2281,17 @@ int main(void) {
         }
     }
     L("stopped");
+#ifdef _WIN32                           /* no process ends here: what the next copy needs is given back, the lock last */
+    pc_off = 1;
+    web_stop();
+    radio_one_wait();
+    pthread_mutex_lock(&g_log_mx);
+    if (g_log) fclose(g_log);
+    g_log = NULL;
+    pthread_mutex_unlock(&g_log_mx);
+    if (g_ctl >= 0) close(g_ctl);
+    g_ctl = -1;
+    if (lock >= 0) close(lock);
+#endif
     return 0;
 }

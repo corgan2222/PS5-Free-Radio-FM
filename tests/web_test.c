@@ -267,6 +267,14 @@ int main(int argc, char **argv) {
     assert(!strcmp(file, "New|Pop=https://example.org/n\n"));
     assert(http(port, "POST", "/api/stations", "New|Pop=https://example.org/n\nFine=http://ok.example/s\n", out, sizeof out) == 200);
     assert(g_checked == 2);
+    /* one line added: checked too, comments and the other stations stay, an address that is there is not added again */
+    f = fopen(p, "w"); fputs("# mine\nNew|Pop=https://example.org/n", f); fclose(f);
+    assert(http(port, "POST", "/api/station/add", "Gone=http://dead.example/s", out, sizeof out) == 422 && g_checked == 3);
+    assert(http(port, "POST", "/api/station/add", "Fine=http://ok.example/s", out, sizeof out) == 200 && g_checked == 4);
+    assert(http(port, "POST", "/api/station/add", "Again=http://ok.example/s\nx", out, sizeof out) == 200 && g_checked == 4);
+    assert(http(port, "POST", "/api/station/add", "no address", out, sizeof out) == 422);
+    f = fopen(p, "r"); memset(file, 0, sizeof file); fread(file, 1, sizeof file - 1, f); fclose(f);
+    assert(!strcmp(file, "# mine\nNew|Pop=https://example.org/n\nFine=http://ok.example/s\n"));
     web_check_station = NULL;
 
     /* a station's picture: name and address reach the player's fetch; without both, or when it fails, an error */
@@ -348,6 +356,10 @@ int main(int argc, char **argv) {
 
     assert(http(port, "POST", "/api/soundcloud", "https://soundcloud.com/someone\nhttps://evil.example/x\n", out, sizeof out) == 200);
     assert(http(port, "GET", "/api/state", "", out, sizeof out) == 200 && strstr(out, "\"profiles\":[\"https://soundcloud.com/someone\"]"));
+    assert(http(port, "POST", "/api/soundcloud/add", "https://soundcloud.com/other", out, sizeof out) == 200);
+    assert(http(port, "POST", "/api/soundcloud/add", "https://evil.example/x", out, sizeof out) == 422);
+    assert(http(port, "POST", "/api/soundcloud/del", "https://soundcloud.com/someone", out, sizeof out) == 200);
+    assert(http(port, "GET", "/api/state", "", out, sizeof out) == 200 && strstr(out, "\"profiles\":[\"https://soundcloud.com/other\"]"));
     snprintf(p, sizeof p, "%s/soundcloud.sources", dir);   /* what the last sync brought per source */
     f = fopen(p, "w");
     fputs("https://soundcloud.com/someone\tSome \"One\"\t600\tcap\nhttps://soundcloud.com/x/sets/y\thttps://soundcloud.com/x/sets/y\t0\tunreachable\nbroken line\n", f);

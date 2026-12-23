@@ -12,6 +12,7 @@
 
 #include "dlna.h"
 #include "netfs.h"
+#include "radio_version.h"
 
 #define DL_BUF (2u * 1024 * 1024)        /* a Browse answer of 200 children */
 #define DL_PAGE 200
@@ -172,7 +173,7 @@ static int browse(const char *control, const char *id, int start, char *buf, cha
              "<RequestedCount>%d</RequestedCount><SortCriteria></SortCriteria></u:Browse></s:Body></s:Envelope>", eid, start, DL_PAGE);
     long st = netfs_http_req ? netfs_http_req(control, hdr, body, buf, DL_BUF, &len) : -1;
     if (st != 200 || !dlna_tag(buf, buf + len, "Result", didl, DL_BUF)) {
-        if (err && st < 0) snprintf(err, ecap, "The media server %s cannot be reached from the PS5", control);
+        if (err && st < 0) snprintf(err, ecap, "The media server %s cannot be reached from the " RADIO_HOME, control);
         else if (err) snprintf(err, ecap, "The media server %s did not list this folder (HTTP %ld)", control, st);
         return -1;
     }
@@ -283,7 +284,7 @@ int dlna_find(char *out, size_t cap) {
     unsigned char ttl = 2;
     struct sockaddr_in a, me;
     socklen_t ml = sizeof me;
-    if (s < 0) return netfs_fail(out, cap, "The PS5 could not open a network socket");
+    if (s < 0) return netfs_fail(out, cap, "The " RADIO_HOME " could not open a network socket");
     memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;
     a.sin_port = htons(53);
